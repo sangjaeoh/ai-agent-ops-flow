@@ -76,6 +76,43 @@ FORBIDDEN_MCP_MODULES: frozenset[str] = frozenset(
 OPS_SLICE_NAMES: tuple[str, ...] = ("chat", "posts", "policies", "employees", "rag", "system")
 
 
+def _collect_ast_imports(tree: ast.AST) -> list[tuple[int, str]]:
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.extend((node.lineno, alias.name) for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            found.append((node.lineno, node.module))
+    return found
+
+
+def _scan_layer_violations(
+    rel_paths: tuple[str, ...],
+    *,
+    forbidden_prefixes: tuple[str, ...],
+    forbidden_suffixes: tuple[str, ...] = (),
+    forbidden_calls: tuple[str, ...] = (),
+    label: str,
+) -> list[str]:
+    violations: list[str] = []
+    for rel_path in rel_paths:
+        path = REPO_ROOT / rel_path
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for lineno, mod in _collect_ast_imports(tree):
+            has_bad_suffix = any(mod.endswith(suffix) for suffix in forbidden_suffixes)
+            has_bad_prefix = any(mod == prefix or mod.startswith(prefix + ".") for prefix in forbidden_prefixes)
+            if has_bad_suffix or has_bad_prefix:
+                violations.append(f"{rel_path}:{lineno} forbidden {label} import {mod}")
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in forbidden_calls
+            ):
+                violations.append(f"{rel_path}:{node.lineno} forbidden {label} call .{node.func.attr}()")
+    return violations
+
+
 class TestApiImportIsolation:
     def test_ops_api_imports_do_not_load_forbidden_ml_or_broker_modules(self) -> None:
         probe_script = (
@@ -99,13 +136,16 @@ class TestApiImportIsolation:
             "import app.ops.posts.models\n"
             "import app.ops.posts.schemas\n"
             "import app.ops.posts.repository\n"
+            "import app.ops.posts.service\n"
             "import app.ops.posts.router\n"
             "import app.ops.policies.models\n"
             "import app.ops.policies.schemas\n"
             "import app.ops.policies.repository\n"
+            "import app.ops.policies.service\n"
             "import app.ops.policies.router\n"
             "import app.ops.employees.models\n"
             "import app.ops.rag.schemas\n"
+            "import app.ops.rag.service\n"
             "import app.ops.rag.router\n"
             "import app.ops.chat.models\n"
             "import app.ops.chat.schemas\n"
@@ -156,6 +196,7 @@ class TestApiImportIsolation:
         probe_script = (
             "import json, sys\n"
             "import app.relay.config\n"
+            "import app.relay.repository\n"
             "import app.relay.worker\n"
             "import app.relay.main\n"
             "import app.shared.contracts.enums\n"
@@ -188,6 +229,9 @@ class TestApiImportIsolation:
             "import app.knowledge.common.config\n"
             "import app.knowledge.common.ml_client\n"
             "import app.knowledge.common.tokenizer\n"
+            "import app.knowledge.api.schemas\n"
+            "import app.knowledge.api.runtime\n"
+            "import app.knowledge.api.router\n"
             "import app.knowledge.api.main\n"
             "import app.knowledge.api.retriever\n"
             "import app.knowledge.api.sync_status\n"
@@ -222,6 +266,7 @@ class TestApiImportIsolation:
             "import app.knowledge.common.tokenizer\n"
             "import app.knowledge.worker.chunker\n"
             "import app.knowledge.worker.models\n"
+            "import app.knowledge.worker.repository\n"
             "import app.knowledge.worker.indexer\n"
             "import app.knowledge.worker.main\n"
             "import app.shared.contracts.content\n"
@@ -361,3 +406,46 @@ class TestApiImportIsolation:
         ]
         assert payload["registered_by_env"] == expected
         assert payload["all_ops_tables"] == expected
+
+    def test_layering_srp_boundaries(self) -> None:
+        """전 프로젝트 repository / router / mcp registry의 SOLID SRP 계층 경계를 AST로 강제한다."""
+        violations = [
+            *_scan_layer_violations(
+                (
+                    "app/ops/posts/repository.py",
+                    "app/ops/policies/repository.py",
+                    "app/ops/chat/repository.py",
+                    "app/knowledge/worker/repository.py",
+                    "app/relay/repository.py",
+                ),
+                forbidden_prefixes=(
+                    "app.ops.core.outbox",
+                    "app.shared.contracts.events",
+                    "fastapi",
+                    "starlette",
+                ),
+                forbidden_suffixes=(".schemas",),
+                forbidden_calls=("begin",),
+                label="repository",
+            ),
+            *_scan_layer_violations(
+                (
+                    "app/ops/posts/router.py",
+                    "app/ops/policies/router.py",
+                    "app/ops/rag/router.py",
+                    "app/ops/chat/router.py",
+                    "app/knowledge/api/router.py",
+                ),
+                forbidden_prefixes=("sqlalchemy", "app.ops.core.outbox"),
+                forbidden_suffixes=(".repository",),
+                forbidden_calls=("begin",),
+                label="router",
+            ),
+            *_scan_layer_violations(
+                ("mcp_server/tools/registry.py",),
+                forbidden_prefixes=("starlette",),
+                forbidden_calls=("custom_route",),
+                label="mcp_registry",
+            ),
+        ]
+        assert violations == [], f"SRP layering boundary violations detected: {violations}"

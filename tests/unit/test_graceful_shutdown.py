@@ -10,7 +10,7 @@ import httpx
 import pytest
 from langchain_core.messages import AIMessageChunk
 
-from app.knowledge.api.main import RetrievalRuntime
+from app.knowledge.api.runtime import RetrievalRuntime
 from app.knowledge.common.config import RetrievalSettings
 from app.ops.core import runtime as ops_runtime_module
 from app.ops.core.config import OpsSettings

@@ -25,7 +25,7 @@ from app.ops.core.config import OpsSettings
 from app.ops.infra.llm import ModelRouter
 from app.ops.infra.mcp_client import McpClient
 from app.ops.infra.retrieval_client import RetrievalClient
-from app.ops.policies.repository import list_active_policies
+from app.ops.policies.service import list_active_policies
 from app.relay.config import RelaySettings, validate_relay_settings
 from app.shared.runtime import config as shared_config
 from app.shared.runtime.config import (

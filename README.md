@@ -79,7 +79,7 @@ flowchart LR
 | **3** | **채팅 서비스 & SSE** | [`app/ops/chat/service.py`](app/ops/chat/service.py) · [`app/ops/chat/sse_protocol.py`](app/ops/chat/sse_protocol.py) · [`app/ops/chat/sse.py`](app/ops/chat/sse.py) | `ChatService` 단명 DB 세션·IDOR 선검증, `LockReleasingStreamingResponse` 단일 락 해제, `obs.trace_span()` 단일 진입점·15s keepalive |
 | **4** | **5노드 LangGraph 에이전트** | [`app/ops/chat/agent/graph.py`](app/ops/chat/agent/graph.py) · [`app/ops/chat/agent/nodes/reasoning.py`](app/ops/chat/agent/nodes/reasoning.py) · [`app/ops/chat/agent/nodes/tool_execution.py`](app/ops/chat/agent/nodes/tool_execution.py) | 5노드 ReAct, `trim_conversation_window` 경계 안전 8턴 슬라이딩, Bounded ReAct(`max_iterations=3`), 1건 pop HITL(`interrupt()`) |
 | **5** | **분산 락 & 관측성** | [`app/ops/infra/locks.py`](app/ops/infra/locks.py) · [`app/ops/infra/observability.py`](app/ops/infra/observability.py) · [`app/ops/infra/retrieval_client.py`](app/ops/infra/retrieval_client.py) | `RedisThreadLock` EVALSHA Lua CAS(`120s` TTL), 비침투 Langfuse v5 어댑터(`LiteLLMAwareCallbackHandler`), 순수 RAG HTTP 클라이언트 |
-| **6** | **Outbox & Hybrid RAG** | [`app/relay/worker.py`](app/relay/worker.py) · [`app/knowledge/worker/indexer.py`](app/knowledge/worker/indexer.py) · [`app/knowledge/api/retriever.py`](app/knowledge/api/retriever.py) | `SKIP LOCKED` 2단계 클레임, `(source_version, op_rank)` 단조 Atomic Swap, 3채널 RRF + Rerank + Abstention |
+| **6** | **Outbox & Hybrid RAG** | [`app/relay/worker.py`](app/relay/worker.py) · [`app/relay/repository.py`](app/relay/repository.py) · [`app/knowledge/worker/indexer.py`](app/knowledge/worker/indexer.py) · [`app/knowledge/worker/repository.py`](app/knowledge/worker/repository.py) · [`app/knowledge/api/retriever.py`](app/knowledge/api/retriever.py) | `SKIP LOCKED` 2단계 클레임·영속성 분리, `(source_version, op_rank)` 단조 Atomic Swap, 3채널 RRF + Rerank + Abstention |
 | **7** | **독립 MCP & 마이그레이션** | [`mcp_server/server.py`](mcp_server/server.py) · [`mcp_server/core/logging.py`](mcp_server/core/logging.py) · [`migrations/runner.py`](migrations/runner.py) | `app/shared/` 비의존 MCP 서버·VIEW 3종 Core 쿼리, Alembic + `AsyncPostgresSaver` + 3-Role 권한 원자 부트스트랩 |
 
 ---
@@ -92,18 +92,18 @@ ai-agent-ops-flow/
 ├── app/
 │   ├── shared/        # contracts/{content,enums,events,retrieval}, runtime/{config,heartbeat,logging,version},
 │   │                  # http/{errors,middleware}, db/{outbox,pool,sqlalchemy}, broker/{protocol,rabbitmq}
-│   ├── ops/           # Vertical Slice: main, server, core/{auth,config,dependencies,errors,metrics,outbox,runtime},
+│   ├── ops/           # Vertical Slice (일관 3계층 router->service->repository): main, server, core/{auth,config,dependencies,errors,metrics,outbox,runtime},
 │   │                  # infra/{llm,locks,mcp_client,observability,retrieval_client}, system/{router,schemas},
-│   │                  # posts/{models,schemas,repository,router}, policies/{models,schemas,repository,router}, employees/models,
-│   │                  # rag/{router,schemas}, chat/{models,schemas,repository,dependencies,guards,service,sse_protocol,sse,router,agent/}
-│   ├── relay/         # outbox-relay (SQLAlchemy 2.0 Async 2-Phase Claim + Confirm, shared/db/outbox 사용)
-│   ├── knowledge/     # common/{config,ml_client,tokenizer}, worker/{chunker,indexer,main,models}, api/{main,retriever,sync_status}
+│   │                  # posts/{models,schemas,repository,service,router}, policies/{models,schemas,repository,service,router}, employees/models,
+│   │                  # rag/{router,schemas,service}, chat/{models,schemas,repository,dependencies,guards,service,sse_protocol,sse,router,agent/}
+│   ├── relay/         # outbox-relay (config, repository, worker, main — SQLAlchemy 2.0 Async 2-Phase Claim + Confirm, shared/db/outbox 사용)
+│   ├── knowledge/     # common/{config,ml_client,tokenizer}, worker/{chunker,indexer,main,models,repository}, api/{main,retriever,router,runtime,schemas,sync_status}
 │   └── static/        # 번들러 없는 정적 콘솔 (채팅/게시글/규정/동기화 4개 뷰, index.html, css/, js/ — innerHTML 0건)
 ├── docker/            # postgres/, rabbitmq/, litellm/litellm_config.yaml
-├── mcp_server/        # 완전 독립 Docker 이미지 (server.py, core/{config,database,logging,runtime,views}, tools/{external,rdb,registry})
+├── mcp_server/        # 완전 독립 Docker 이미지 (server.py[/health·/ready], core/{config,database,logging,runtime,views}, tools/{external,rdb,registry})
 ├── migrations/        # Alembic env/versions + runner.py 단일 부트스트랩 진입점
 ├── scripts/           # 11파일 1,767줄: _common, prepare_infinity_onnx, seed_data, eval_benchmark, eval/{__init__,config,metrics,retrieval,report,runner}
-└── tests/             # helpers.py, unit/(14개 모듈, 144 passed, 0 warnings), integration/(helpers.py + 8개 모듈, 30 default + 2 special), frontend/(3개 *.test.mjs, 15 passed)
+└── tests/             # helpers.py, unit/(14개 모듈, 147 passed, 0 warnings), integration/(helpers.py + 8개 모듈, 30 default + 2 special), frontend/(3개 *.test.mjs, 15 passed)
 ```
 
 ---
@@ -126,7 +126,7 @@ make lint              # uv run ruff check . (C901<=15 & 보안 린트 포함)
 make format-check      # uv run ruff format --check .
 make lock-check        # uv lock --check && uv lock --directory mcp_server --check
 make typecheck         # uv run mypy app mcp_server migrations scripts
-make test-unit         # uv run pytest tests/unit (144 passed, 0 warnings)
+make test-unit         # uv run pytest tests/unit (147 passed, 0 warnings)
 make test-frontend     # node --test tests/frontend/*.test.mjs (15 passed)
 POSTGRES_HOST_PORT=5433 LITELLM_HOST_PORT=4001 make test-int  # 기본 통합 테스트 (30 passed; live_llm/infra_chaos 제외)
 ```

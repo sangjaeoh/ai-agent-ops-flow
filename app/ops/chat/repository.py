@@ -9,7 +9,6 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ops.chat.models import ChatAuditLog
-from app.ops.chat.schemas import ChatHistoryItem
 
 logger = logging.getLogger(__name__)
 
@@ -46,8 +45,7 @@ async def insert_chat_audit_log(
         )
         .on_conflict_do_nothing(index_elements=["thread_id", "turn_id", "role"])
     )
-    async with session.begin():
-        await session.execute(stmt)
+    await session.execute(stmt)
 
 
 async def get_chat_thread_owner(session: AsyncSession, thread_id: str) -> str | None:
@@ -80,7 +78,7 @@ async def list_chat_history(
     thread_id: str,
     *,
     limit: int = DEFAULT_LIST_LIMIT,
-) -> list[ChatHistoryItem]:
+) -> list[ChatAuditLog]:
     capped_limit = max(1, limit)
     rows = list(
         (
@@ -102,17 +100,4 @@ async def list_chat_history(
             extra={"event": "chat_history_limit_reached", "limit": capped_limit},
         )
     rows.reverse()
-
-    return [
-        ChatHistoryItem(
-            turn_id=str(row.turn_id),
-            role=row.role,  # type: ignore[arg-type]
-            content=row.content,
-            route=row.route,
-            trace_id=row.trace_id,
-            sources_json=list(row.sources_json) if isinstance(row.sources_json, list) else [],
-            latency_ms=row.latency_ms,
-            created_at=row.created_at,
-        )
-        for row in rows
-    ]
+    return rows

@@ -10,11 +10,8 @@ from typing import Any, Protocol, TypeVar
 
 from fastmcp import FastMCP
 from fastmcp.tools.function_tool import FunctionTool
-from starlette.requests import Request
-from starlette.responses import JSONResponse
 
 from mcp_server.core.config import McpServerSettings
-from mcp_server.core.database import check_mcp_engine_health
 from mcp_server.core.logging import trace_id_var
 from mcp_server.core.runtime import McpRuntime
 from mcp_server.tools.external import (
@@ -85,23 +82,6 @@ def make_traced_tool_decorator(
         return _decorator
 
     return _traced_tool
-
-
-def register_health_routes(mcp: FastMCP, runtime: McpRuntime) -> None:
-    @mcp.custom_route("/health", methods=["GET"])
-    async def health_check(_request: Request) -> JSONResponse:
-        return JSONResponse({"status": "ok"})
-
-    @mcp.custom_route("/ready", methods=["GET"])
-    async def ready_check(_request: Request) -> JSONResponse:
-        healthy, reason = await check_mcp_engine_health(runtime.engine, timeout_sec=3.0)
-        if not healthy:
-            return JSONResponse(
-                {"status": "not_ready", "reason": reason or "database_unavailable"},
-                status_code=503,
-                headers={"Retry-After": "5"},
-            )
-        return JSONResponse({"status": "ready"})
 
 
 def register_mcp_tools(

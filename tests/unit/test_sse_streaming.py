@@ -120,9 +120,20 @@ class TestChatSseStreamingAndErrors:
         async def _fake_get_owner(_session: Any, _thread_id: str) -> str | None:
             return None
 
+        class _FakeTxCtx:
+            async def __aenter__(self) -> None:
+                return None
+
+            async def __aexit__(self, *_args: Any) -> None:
+                return None
+
+        class _FakeSession:
+            def begin(self) -> _FakeTxCtx:
+                return _FakeTxCtx()
+
         class _FakeSessionCtx:
-            async def __aenter__(self) -> object:
-                return object()
+            async def __aenter__(self) -> _FakeSession:
+                return _FakeSession()
 
             async def __aexit__(self, *_args: Any) -> None:
                 return None
@@ -513,3 +524,116 @@ class TestChatSseStreamingAndErrors:
         translator.final_assistant_text = "다른 문자열"
         assert translator.assistant_content == "최종 답변"
         assert LockReleasingStreamingResponse is not None
+
+    async def test_rag_sync_status_service_releases_db_before_http_and_fails_open(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from app.ops.infra.retrieval_client import RetrievalServiceUnavailableError
+        from app.ops.rag import service as rag_service_module
+        from app.ops.rag.service import get_rag_sync_status
+
+        events: list[str] = []
+
+        class _SessionCtx:
+            async def __aenter__(self) -> object:
+                events.append("db:enter")
+                return object()
+
+            async def __aexit__(self, *_args: Any) -> None:
+                events.append("db:exit")
+
+        async def _fake_outbox_summary(_session: Any) -> dict[str, int]:
+            events.append("db:query")
+            return {"outbox_pending": 2, "outbox_publishing": 1, "outbox_dead_letter": 0}
+
+        class _FailingRetrievalClient:
+            async def get_sync_status(self, *, limit: int = 20) -> Any:
+                events.append(f"http:call:{limit}")
+                raise RetrievalServiceUnavailableError("retrieval down")
+
+        monkeypatch.setattr(rag_service_module, "get_ops_outbox_summary", _fake_outbox_summary)
+
+        resp_none = await get_rag_sync_status(
+            session_factory=lambda: _SessionCtx(),  # type: ignore[arg-type]
+            retrieval_client=None,
+            limit=10,
+        )
+        assert resp_none.knowledge_status == "unavailable"
+        assert resp_none.outbox_pending == 2
+        assert resp_none.outbox_publishing == 1
+        assert resp_none.worker_counts is None
+
+        events.clear()
+        resp_fail = await get_rag_sync_status(
+            session_factory=lambda: _SessionCtx(),  # type: ignore[arg-type]
+            retrieval_client=_FailingRetrievalClient(),  # type: ignore[arg-type]
+            limit=15,
+        )
+        assert resp_fail.knowledge_status == "unavailable"
+        assert resp_fail.outbox_pending == 2
+        assert events == ["db:enter", "db:query", "db:exit", "http:call:15"]
+
+    async def test_chat_service_get_history_maps_orm_rows_to_dto(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from datetime import UTC, datetime
+        from types import SimpleNamespace
+
+        settings = OpsSettings(_env_file=None, app_env="local", langfuse_public_key="", langfuse_secret_key="")
+        runtime = OpsRuntime(settings=settings)
+        await runtime.startup(open_db_pool=False, open_redis=False)
+        try:
+
+            class _SessionCtx:
+                async def __aenter__(self) -> object:
+                    return object()
+
+                async def __aexit__(self, *_args: Any) -> None:
+                    return None
+
+            created = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+            fake_rows = [
+                SimpleNamespace(
+                    turn_id="11111111-1111-1111-1111-111111111111",
+                    role="user",
+                    content="경비 규정 알려줘",
+                    route=None,
+                    trace_id="a" * 32,
+                    sources_json=[],
+                    latency_ms=None,
+                    created_at=created,
+                ),
+                SimpleNamespace(
+                    turn_id="11111111-1111-1111-1111-111111111111",
+                    role="assistant",
+                    content="1인당 5만원입니다.",
+                    route=None,
+                    trace_id="a" * 32,
+                    sources_json=[{"source_id": "policy:POL-EXPENSE:v1#c0"}],
+                    latency_ms=420,
+                    created_at=created,
+                ),
+            ]
+
+            async def _fake_owner(_session: Any, _thread_id: str) -> str | None:
+                return "EMP-001"
+
+            async def _fake_history(_session: Any, _thread_id: str) -> list[Any]:
+                return fake_rows
+
+            monkeypatch.setattr(chat_service_module, "get_chat_thread_owner", _fake_owner)
+            monkeypatch.setattr(chat_service_module, "list_chat_history", _fake_history)
+            runtime.ops_session_factory = lambda: _SessionCtx()  # type: ignore[assignment]
+
+            history = await ChatService(runtime).get_history("th-dto", user_id="EMP-001")
+            assert history.thread_id == "th-dto"
+            assert len(history.items) == 2
+            assert history.items[0].role == "user"
+            assert history.items[0].content == "경비 규정 알려줘"
+            assert history.items[1].role == "assistant"
+            assert history.items[1].latency_ms == 420
+            assert history.items[1].sources_json == [{"source_id": "policy:POL-EXPENSE:v1#c0"}]
+        finally:
+            await runtime.aclose()

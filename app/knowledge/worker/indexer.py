@@ -5,18 +5,24 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any
 
 from psycopg import Error as PsycopgError
-from sqlalchemy import CursorResult, func, insert, select, text, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.knowledge.common.ml_client import EmbeddingsProtocol, MLServiceUnavailableError
 from app.knowledge.common.tokenizer import tokenize_for_index
 from app.knowledge.worker.chunker import TextChunk, chunk_document
-from app.knowledge.worker.models import RagChunk, SourceSyncState
+from app.knowledge.worker.repository import (
+    deactivate_active_chunks,
+    fetch_sync_watermark,
+    insert_failure_sentinel_state,
+    lock_and_fetch_sync_watermark,
+    update_failure_state,
+    upsert_rag_chunks,
+    upsert_synced_state,
+)
 from app.shared.broker.protocol import (
     DeliveryContext,
     NonRetryableConsumerError,
@@ -28,8 +34,6 @@ from app.shared.contracts.enums import OpType, SourceType, SyncErrorCode, SyncSt
 from app.shared.contracts.events import KnowledgeSyncEvent
 
 logger = logging.getLogger(__name__)
-
-UPSERT_CHUNK_BATCH_SIZE = 32
 
 
 @dataclass(frozen=True)
@@ -64,10 +68,6 @@ def _chunk_and_tokenize_sync(
         )
         for chunk in raw_chunks
     ]
-
-
-def _logical_lock_key(event: KnowledgeSyncEvent) -> str:
-    return f"knowledge:{event.source_type}:{event.source_key}"
 
 
 class KnowledgeIndexer:
@@ -146,20 +146,13 @@ class KnowledgeIndexer:
     async def _is_stale_pre_embed(self, event: KnowledgeSyncEvent) -> bool:
         # 커밋된 SYNCED 워터마크가 이벤트 버전 이상일 때만 임베딩 전에 건너뛴다.
         async with self._session_factory() as session:
-            row = (
-                await session.execute(
-                    select(
-                        SourceSyncState.last_source_version,
-                        SourceSyncState.last_op_rank,
-                    ).where(
-                        SourceSyncState.source_type == event.source_type,
-                        SourceSyncState.source_key == event.source_key,
-                    )
-                )
-            ).one_or_none()
-        if row is None:
+            committed_order = await fetch_sync_watermark(
+                session,
+                source_type=event.source_type,
+                source_key=event.source_key,
+            )
+        if committed_order is None:
             return False
-        committed_order = (int(row.last_source_version), int(row.last_op_rank))
         event_order = (event.source_version, event.op_rank)
         return event_order <= committed_order
 
@@ -213,106 +206,6 @@ class KnowledgeIndexer:
                 )
             vectors.extend(batch_vectors)
         return vectors
-
-    @staticmethod
-    async def _lock_and_fetch_sync_state(
-        session: AsyncSession,
-        event: KnowledgeSyncEvent,
-    ) -> tuple[int, int] | None:
-        await session.execute(
-            text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
-            {"lock_key": _logical_lock_key(event)},
-        )
-        state_row = (
-            await session.execute(
-                select(
-                    SourceSyncState.last_source_version,
-                    SourceSyncState.last_op_rank,
-                )
-                .where(
-                    SourceSyncState.source_type == event.source_type,
-                    SourceSyncState.source_key == event.source_key,
-                )
-                .with_for_update()
-            )
-        ).one_or_none()
-        if state_row is None:
-            return None
-        return int(state_row.last_source_version), int(state_row.last_op_rank)
-
-    @staticmethod
-    async def _deactivate_active_chunks(session: AsyncSession, event: KnowledgeSyncEvent) -> int:
-        result = await session.execute(
-            update(RagChunk)
-            .where(
-                RagChunk.source_type == event.source_type,
-                RagChunk.source_key == event.source_key,
-                RagChunk.is_active.is_(True),
-            )
-            .values(is_active=False)
-        )
-        return int(cast(CursorResult[Any], result).rowcount or 0)
-
-    @staticmethod
-    async def _upsert_rag_chunks(session: AsyncSession, chunk_rows: list[dict[str, Any]]) -> None:
-        # 생성 컬럼 tsv_content는 DB가 자동 갱신하므로 명시적으로 제외한다.
-        for start in range(0, len(chunk_rows), UPSERT_CHUNK_BATCH_SIZE):
-            batch = chunk_rows[start : start + UPSERT_CHUNK_BATCH_SIZE]
-            insert_stmt = pg_insert(RagChunk).values(batch)
-            upsert_stmt = insert_stmt.on_conflict_do_update(
-                index_elements=["source_type", "source_key", "source_version", "chunk_index"],
-                set_={
-                    "source_record_id": insert_stmt.excluded.source_record_id,
-                    "section_title": insert_stmt.excluded.section_title,
-                    "content": insert_stmt.excluded.content,
-                    "tokenized_content": insert_stmt.excluded.tokenized_content,
-                    "embedding": insert_stmt.excluded.embedding,
-                    "content_hash": insert_stmt.excluded.content_hash,
-                    "is_active": True,
-                    "metadata": insert_stmt.excluded.metadata,
-                },
-            )
-            # 마지막 자투리 배치는 SQLAlchemy 컴파일 캐시 오염을 막기 위해 캐시를 우회한다.
-            if len(batch) < UPSERT_CHUNK_BATCH_SIZE:
-                await session.execute(upsert_stmt, execution_options={"compiled_cache": None})
-            else:
-                await session.execute(upsert_stmt)
-
-    @staticmethod
-    async def _upsert_synced_state(
-        session: AsyncSession,
-        event: KnowledgeSyncEvent,
-        *,
-        op_rank: int,
-        content_hash: str | None,
-    ) -> None:
-        state_insert = pg_insert(SourceSyncState).values(
-            source_type=event.source_type,
-            source_key=event.source_key,
-            last_source_version=event.source_version,
-            last_op_rank=op_rank,
-            last_content_hash=content_hash,
-            last_event_id=event.event_id,
-            last_status=SyncStatus.SYNCED,
-            last_error_code=None,
-            retry_count=0,
-            updated_at=func.now(),
-        )
-        await session.execute(
-            state_insert.on_conflict_do_update(
-                index_elements=["source_type", "source_key"],
-                set_={
-                    "last_source_version": state_insert.excluded.last_source_version,
-                    "last_op_rank": op_rank,
-                    "last_content_hash": content_hash,
-                    "last_event_id": state_insert.excluded.last_event_id,
-                    "last_status": SyncStatus.SYNCED,
-                    "last_error_code": None,
-                    "retry_count": 0,
-                    "updated_at": func.now(),
-                },
-            )
-        )
 
     async def _handle_upsert(self, event: KnowledgeSyncEvent) -> None:
         if event.payload is None:
@@ -374,7 +267,11 @@ class KnowledgeIndexer:
 
         # 4. 직렬 쓰기 트랜잭션에서 버전 확인 뒤 청크 교체
         async with self._session_factory() as session, session.begin():
-            committed_order = await self._lock_and_fetch_sync_state(session, event)
+            committed_order = await lock_and_fetch_sync_watermark(
+                session,
+                source_type=event.source_type,
+                source_key=event.source_key,
+            )
             if committed_order is not None and (event.source_version, event.op_rank) <= committed_order:
                 logger.info(
                     "오래되었거나 중복된 UPSERT 트랜잭션 내 건너뜀: %s:%s v%d (커밋됨 v%d rank=%d)",
@@ -392,14 +289,21 @@ class KnowledgeIndexer:
                 )
                 return
 
-            await self._deactivate_active_chunks(session, event)
-            if chunk_rows:
-                await self._upsert_rag_chunks(session, chunk_rows)
-            await self._upsert_synced_state(
+            await deactivate_active_chunks(
                 session,
-                event,
+                source_type=event.source_type,
+                source_key=event.source_key,
+            )
+            if chunk_rows:
+                await upsert_rag_chunks(session, chunk_rows)
+            await upsert_synced_state(
+                session,
+                source_type=event.source_type,
+                source_key=event.source_key,
+                source_version=event.source_version,
                 op_rank=event.op_rank,
                 content_hash=doc_hash,
+                event_id=event.event_id,
             )
 
         logger.info(
@@ -420,7 +324,11 @@ class KnowledgeIndexer:
     async def _handle_delete(self, event: KnowledgeSyncEvent) -> None:
         # DELETE는 ML 호출과 토크나이징을 건너뛰어 UPSERT 적체와 무관하게 처리한다.
         async with self._session_factory() as session, session.begin():
-            committed_order = await self._lock_and_fetch_sync_state(session, event)
+            committed_order = await lock_and_fetch_sync_watermark(
+                session,
+                source_type=event.source_type,
+                source_key=event.source_key,
+            )
             if committed_order is not None and (event.source_version, event.op_rank) <= committed_order:
                 logger.info(
                     "오래되었거나 중복된 DELETE 트랜잭션 내 건너뜀: %s:%s v%d (커밋됨 v%d rank=%d)",
@@ -438,13 +346,20 @@ class KnowledgeIndexer:
                 )
                 return
 
-            deactivated_count = await self._deactivate_active_chunks(session, event)
-            # 동일 본문 재등록을 허용하기 위해 last_op_rank=1, last_content_hash=NULL 툼스톤을 기록한다.
-            await self._upsert_synced_state(
+            deactivated_count = await deactivate_active_chunks(
                 session,
-                event,
+                source_type=event.source_type,
+                source_key=event.source_key,
+            )
+            # 동일 본문 재등록을 허용하기 위해 last_op_rank=1, last_content_hash=NULL 툼스톤을 기록한다.
+            await upsert_synced_state(
+                session,
+                source_type=event.source_type,
+                source_key=event.source_key,
+                source_version=event.source_version,
                 op_rank=1,
                 content_hash=None,
+                event_id=event.event_id,
             )
 
         logger.info(
@@ -476,37 +391,30 @@ class KnowledgeIndexer:
 
         with suppress(SQLAlchemyError, PsycopgError, OSError, TimeoutError):
             async with self._session_factory() as session, session.begin():
-                committed_order = await self._lock_and_fetch_sync_state(session, event)
+                committed_order = await lock_and_fetch_sync_watermark(
+                    session,
+                    source_type=event.source_type,
+                    source_key=event.source_key,
+                )
                 if committed_order is None:
-                    # 첫 실패 시 (0, 0) 센티넬을 삽입해 재시도나 DLQ 재처리가 stale로 오판되지 않게 한다.
-                    await session.execute(
-                        insert(SourceSyncState).values(
-                            source_type=event.source_type,
-                            source_key=event.source_key,
-                            last_source_version=0,
-                            last_op_rank=0,
-                            last_content_hash=None,
-                            last_event_id=event.event_id,
-                            last_status=last_status,
-                            last_error_code=error_code,
-                            retry_count=next_retry_count,
-                            updated_at=func.now(),
-                        )
+                    await insert_failure_sentinel_state(
+                        session,
+                        source_type=event.source_type,
+                        source_key=event.source_key,
+                        event_id=event.event_id,
+                        last_status=last_status,
+                        error_code=error_code,
+                        retry_count=next_retry_count,
                     )
                     return
 
                 if (event.source_version, event.op_rank) > committed_order:
-                    await session.execute(
-                        update(SourceSyncState)
-                        .where(
-                            SourceSyncState.source_type == event.source_type,
-                            SourceSyncState.source_key == event.source_key,
-                        )
-                        .values(
-                            last_event_id=event.event_id,
-                            last_status=last_status,
-                            last_error_code=error_code,
-                            retry_count=next_retry_count,
-                            updated_at=func.now(),
-                        )
+                    await update_failure_state(
+                        session,
+                        source_type=event.source_type,
+                        source_key=event.source_key,
+                        event_id=event.event_id,
+                        last_status=last_status,
+                        error_code=error_code,
+                        retry_count=next_retry_count,
                     )

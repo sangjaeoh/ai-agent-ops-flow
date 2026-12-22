@@ -16,6 +16,7 @@ from app.ops.chat.guards import (
     resolve_chat_trace_id,
     snapshot_exists,
 )
+from app.ops.chat.models import ChatAuditLog
 from app.ops.chat.repository import (
     get_chat_thread_owner,
     get_latest_pending_turn_id,
@@ -23,6 +24,7 @@ from app.ops.chat.repository import (
     list_chat_history,
 )
 from app.ops.chat.schemas import (
+    ChatHistoryItem,
     ChatHistoryResponse,
     ChatResumeRequest,
     ChatStreamRequest,
@@ -31,6 +33,19 @@ from app.ops.chat.sse import create_sse_stream_response
 from app.ops.core.runtime import OpsRuntime
 from app.ops.infra.locks import release_lock_bounded
 from app.shared.http.errors import ApiError
+
+
+def _to_chat_history_item(row: ChatAuditLog) -> ChatHistoryItem:
+    return ChatHistoryItem(
+        turn_id=str(row.turn_id),
+        role=row.role,  # type: ignore[arg-type]
+        content=row.content,
+        route=row.route,
+        trace_id=row.trace_id,
+        sources_json=list(row.sources_json) if isinstance(row.sources_json, list) else [],
+        latency_ms=row.latency_ms,
+        created_at=row.created_at,
+    )
 
 
 class ChatService:
@@ -98,7 +113,7 @@ class ChatService:
                 )
 
             if ops_session_factory is not None:
-                async with ops_session_factory() as session:
+                async with ops_session_factory() as session, session.begin():
                     await insert_chat_audit_log(
                         session,
                         thread_id=thread_id,
@@ -264,5 +279,6 @@ class ChatService:
         )
 
         async with ops_session_factory() as session:
-            items = await list_chat_history(session, thread_id)
+            rows = await list_chat_history(session, thread_id)
+        items = [_to_chat_history_item(row) for row in rows]
         return ChatHistoryResponse(thread_id=thread_id, items=items)

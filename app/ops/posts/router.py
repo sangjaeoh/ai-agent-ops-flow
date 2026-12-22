@@ -6,17 +6,17 @@ from fastapi import APIRouter, Depends, Query, Response, status
 
 from app.ops.core.auth import require_admin_key
 from app.ops.core.dependencies import OpsSessionDep
-from app.ops.posts.repository import (
-    create_post,
-    delete_post,
-    list_posts,
-    update_post,
-)
 from app.ops.posts.schemas import (
     PostCategory,
     PostCreateRequest,
     PostResponse,
     PostUpdateRequest,
+)
+from app.ops.posts.service import (
+    create_post,
+    delete_post,
+    list_posts,
+    update_post,
 )
 
 router = APIRouter(prefix="/api/v1/posts", tags=["posts"])

@@ -4,12 +4,12 @@ from fastapi import APIRouter, Depends, Response, status
 
 from app.ops.core.auth import require_admin_key
 from app.ops.core.dependencies import OpsSessionDep
-from app.ops.policies.repository import (
+from app.ops.policies.schemas import PolicyCreateRequest, PolicyResponse
+from app.ops.policies.service import (
     create_or_revise_policy,
     delete_policy,
     list_active_policies,
 )
-from app.ops.policies.schemas import PolicyCreateRequest, PolicyResponse
 
 router = APIRouter(prefix="/api/v1/policies", tags=["policies"])
 

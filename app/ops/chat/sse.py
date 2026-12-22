@@ -102,7 +102,7 @@ async def _persist_assistant_audit_log(
     route: str | None = None,
 ) -> str | None:
     try:
-        async with session_factory() as session:
+        async with session_factory() as session, session.begin():
             await insert_chat_audit_log(
                 session,
                 thread_id=thread_id,

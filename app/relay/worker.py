@@ -4,48 +4,33 @@ import asyncio
 import logging
 import time
 from contextlib import suppress
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC
 from pathlib import Path
-from typing import Any, cast
-from uuid import UUID
 
 from pydantic import ValidationError
-from sqlalchemy import CursorResult, and_, case, func, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.relay.repository import (
+    ClaimedOutboxRow,
+    claim_outbox_batch,
+    expire_exhausted_leases,
+    mark_outbox_dead_letter,
+    mark_outbox_published,
+    release_claimed_rows,
+    schedule_outbox_retry,
+)
 from app.shared.broker.protocol import EventPublisher
-from app.shared.contracts.enums import OpType, OutboxStatus, SourceType
+from app.shared.contracts.enums import OpType, SourceType
 from app.shared.contracts.events import (
     EventPayload,
     EventPayloadTooLargeError,
     KnowledgeSyncEvent,
     serialize_event_checked,
 )
-from app.shared.db.outbox import DomainOutbox
 from app.shared.runtime.heartbeat import touch_heartbeat_file
 from app.shared.runtime.logging import trace_id_var
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class ClaimedOutboxRow:
-    id: int
-    event_id: UUID
-    source_type: str
-    source_key: str
-    source_record_id: int
-    source_version: int
-    op_type: str
-    routing_key: str
-    trace_id: str
-    payload_json: dict[str, Any] | None
-    content_hash: str | None
-    retry_count: int
-    max_retries: int
-    lock_token: UUID
-    created_at: datetime
 
 
 class OutboxRelay:
@@ -301,167 +286,37 @@ class OutboxRelay:
         )
 
     async def _claim_batch(self) -> list[ClaimedOutboxRow]:
-        lease_interval = func.make_interval(0, 0, 0, 0, 0, 0, self._lease_timeout_sec)
-
         async with self._session_factory() as session, session.begin():
-            # 리스가 만료되고 재시도 한도에 도달한 행을 DEAD_LETTER로 전환한다.
-            expired_subq = (
-                select(DomainOutbox.id)
-                .where(
-                    DomainOutbox.status == OutboxStatus.PUBLISHING,
-                    DomainOutbox.locked_at < func.now() - lease_interval,
-                    DomainOutbox.retry_count + 1 >= DomainOutbox.max_retries,
-                )
-                .order_by(DomainOutbox.id.asc())
-                .with_for_update(skip_locked=True)
+            await expire_exhausted_leases(session, lease_timeout_sec=self._lease_timeout_sec)
+            return await claim_outbox_batch(
+                session,
+                batch_size=self._batch_size,
+                lease_timeout_sec=self._lease_timeout_sec,
             )
-            await session.execute(
-                update(DomainOutbox)
-                .where(DomainOutbox.id.in_(expired_subq))
-                .values(
-                    status=OutboxStatus.DEAD_LETTER,
-                    retry_count=DomainOutbox.retry_count + 1,
-                    lock_token=None,
-                    locked_at=None,
-                    last_error=func.coalesce(
-                        DomainOutbox.last_error,
-                        "Lease expired after maximum retries",
-                    ),
-                )
-            )
-
-            # 발행 예정 PENDING 행과 리스가 만료된 재시도 가능 행을 선점한다.
-            claimable_cte = (
-                select(DomainOutbox.id)
-                .where(
-                    or_(
-                        and_(
-                            DomainOutbox.status == OutboxStatus.PENDING,
-                            DomainOutbox.next_retry_at <= func.now(),
-                        ),
-                        and_(
-                            DomainOutbox.status == OutboxStatus.PUBLISHING,
-                            DomainOutbox.locked_at < func.now() - lease_interval,
-                            DomainOutbox.retry_count + 1 < DomainOutbox.max_retries,
-                        ),
-                    )
-                )
-                .order_by(DomainOutbox.next_retry_at.asc(), DomainOutbox.id.asc())
-                .with_for_update(skip_locked=True)
-                .limit(self._batch_size)
-                .cte("claimable")
-            )
-
-            claim_stmt = (
-                update(DomainOutbox)
-                .where(DomainOutbox.id == claimable_cte.c.id)
-                .values(
-                    status=OutboxStatus.PUBLISHING,
-                    retry_count=case(
-                        (DomainOutbox.status == OutboxStatus.PUBLISHING, DomainOutbox.retry_count + 1),
-                        else_=DomainOutbox.retry_count,
-                    ),
-                    lock_token=func.gen_random_uuid(),
-                    locked_at=func.now(),
-                )
-                .returning(
-                    DomainOutbox.id,
-                    DomainOutbox.event_id,
-                    DomainOutbox.source_type,
-                    DomainOutbox.source_key,
-                    DomainOutbox.source_record_id,
-                    DomainOutbox.source_version,
-                    DomainOutbox.op_type,
-                    DomainOutbox.routing_key,
-                    DomainOutbox.trace_id,
-                    DomainOutbox.payload_json,
-                    DomainOutbox.content_hash,
-                    DomainOutbox.retry_count,
-                    DomainOutbox.max_retries,
-                    DomainOutbox.lock_token,
-                    DomainOutbox.created_at,
-                    DomainOutbox.next_retry_at,
-                )
-            )
-            rows = list((await session.execute(claim_stmt)).mappings().all())
-
-        rows.sort(key=lambda row: (row["next_retry_at"], int(row["id"])))
-        return [
-            ClaimedOutboxRow(
-                id=int(row["id"]),
-                event_id=row["event_id"],
-                source_type=str(row["source_type"]),
-                source_key=str(row["source_key"]),
-                source_record_id=int(row["source_record_id"]),
-                source_version=int(row["source_version"]),
-                op_type=str(row["op_type"]),
-                routing_key=str(row["routing_key"]),
-                trace_id=str(row["trace_id"]),
-                payload_json=dict(row["payload_json"]) if row["payload_json"] is not None else None,
-                content_hash=str(row["content_hash"]) if row["content_hash"] is not None else None,
-                retry_count=int(row["retry_count"]),
-                max_retries=int(row["max_retries"]),
-                lock_token=row["lock_token"],
-                created_at=row["created_at"],
-            )
-            for row in rows
-        ]
 
     async def _release_unstarted_jobs(self, jobs: list[ClaimedOutboxRow]) -> None:
         if not jobs:
             return
         pairs = [(job.id, job.lock_token) for job in jobs]
         async with self._session_factory() as session, session.begin():
-            await session.execute(
-                update(DomainOutbox)
-                .where(
-                    tuple_(DomainOutbox.id, DomainOutbox.lock_token).in_(pairs),
-                    DomainOutbox.status == OutboxStatus.PUBLISHING,
-                )
-                .values(
-                    status=OutboxStatus.PENDING,
-                    lock_token=None,
-                    locked_at=None,
-                )
-            )
+            await release_claimed_rows(session, pairs)
 
     async def _mark_published(self, job: ClaimedOutboxRow) -> bool:
-        # PostgreSQL TOAST 비대화를 막기 위해 확정 시 payload_json을 비운다.
         async with self._session_factory() as session, session.begin():
-            result = await session.execute(
-                update(DomainOutbox)
-                .where(
-                    DomainOutbox.id == job.id,
-                    DomainOutbox.status == OutboxStatus.PUBLISHING,
-                    DomainOutbox.lock_token == job.lock_token,
-                )
-                .values(
-                    status=OutboxStatus.PUBLISHED,
-                    published_at=func.now(),
-                    payload_json=None,
-                    lock_token=None,
-                    locked_at=None,
-                    last_error=None,
-                )
+            return await mark_outbox_published(
+                session,
+                outbox_id=job.id,
+                lock_token=job.lock_token,
             )
-            return int(cast(CursorResult[Any], result).rowcount or 0) == 1
 
     async def _mark_dead_letter(self, job: ClaimedOutboxRow, error_message: str) -> None:
         truncated_err = error_message[:2000]
         async with self._session_factory() as session, session.begin():
-            await session.execute(
-                update(DomainOutbox)
-                .where(
-                    DomainOutbox.id == job.id,
-                    DomainOutbox.status == OutboxStatus.PUBLISHING,
-                    DomainOutbox.lock_token == job.lock_token,
-                )
-                .values(
-                    status=OutboxStatus.DEAD_LETTER,
-                    lock_token=None,
-                    locked_at=None,
-                    last_error=truncated_err,
-                )
+            await mark_outbox_dead_letter(
+                session,
+                outbox_id=job.id,
+                lock_token=job.lock_token,
+                last_error=truncated_err,
             )
 
     async def _record_publish_failure(self, job: ClaimedOutboxRow, error_message: str) -> None:
@@ -470,39 +325,23 @@ class OutboxRelay:
 
         async with self._session_factory() as session, session.begin():
             if next_retry >= job.max_retries:
-                await session.execute(
-                    update(DomainOutbox)
-                    .where(
-                        DomainOutbox.id == job.id,
-                        DomainOutbox.status == OutboxStatus.PUBLISHING,
-                        DomainOutbox.lock_token == job.lock_token,
-                    )
-                    .values(
-                        status=OutboxStatus.DEAD_LETTER,
-                        retry_count=next_retry,
-                        lock_token=None,
-                        locked_at=None,
-                        last_error=truncated_err,
-                    )
+                await mark_outbox_dead_letter(
+                    session,
+                    outbox_id=job.id,
+                    lock_token=job.lock_token,
+                    last_error=truncated_err,
+                    retry_count=next_retry,
                 )
             else:
                 backoff_secs = min(
                     self._backoff_max_sec,
                     self._backoff_min_sec * (2**job.retry_count),
                 )
-                await session.execute(
-                    update(DomainOutbox)
-                    .where(
-                        DomainOutbox.id == job.id,
-                        DomainOutbox.status == OutboxStatus.PUBLISHING,
-                        DomainOutbox.lock_token == job.lock_token,
-                    )
-                    .values(
-                        status=OutboxStatus.PENDING,
-                        retry_count=next_retry,
-                        lock_token=None,
-                        locked_at=None,
-                        next_retry_at=func.now() + func.make_interval(0, 0, 0, 0, 0, 0, backoff_secs),
-                        last_error=truncated_err,
-                    )
+                await schedule_outbox_retry(
+                    session,
+                    outbox_id=job.id,
+                    lock_token=job.lock_token,
+                    next_retry_count=next_retry,
+                    backoff_sec=backoff_secs,
+                    last_error=truncated_err,
                 )
