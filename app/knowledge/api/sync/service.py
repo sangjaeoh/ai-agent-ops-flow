@@ -4,7 +4,10 @@ from typing import Any
 
 from psycopg_pool import AsyncConnectionPool
 
-from app.knowledge.api.sync.repository import fetch_sync_status_snapshot
+from app.knowledge.api.sync.repository import (
+    DEFAULT_DB_STATEMENT_TIMEOUT_MS,
+    fetch_sync_status_snapshot,
+)
 from app.shared.contracts.enums import SyncErrorCode, SyncStatus
 from app.shared.contracts.retrieval import (
     KnowledgeSyncStatusResponse,
@@ -30,9 +33,14 @@ async def get_knowledge_sync_status(
     pool: AsyncConnectionPool[Any],
     *,
     limit: int = 20,
+    statement_timeout_ms: int = DEFAULT_DB_STATEMENT_TIMEOUT_MS,
 ) -> KnowledgeSyncStatusResponse:
     capped_limit = max(1, min(100, limit))
-    count_rows, recent_rows = await fetch_sync_status_snapshot(pool, limit=capped_limit)
+    count_rows, recent_rows = await fetch_sync_status_snapshot(
+        pool,
+        limit=capped_limit,
+        statement_timeout_ms=statement_timeout_ms,
+    )
 
     counts_map = {str(row["last_status"]): int(row["cnt"]) for row in count_rows}
     worker_counts = WorkerSyncCounts(

@@ -97,7 +97,7 @@ async def list_chat_history(
             "대화 감사 이력 조회가 안전 상한(%d건)에 도달해 최근 이력만 반환함 (thread_id=%s)",
             capped_limit,
             thread_id,
-            extra={"event": "chat_history_limit_reached", "limit": capped_limit},
+            extra={"event": "chat_history_limit_reached", "limit": capped_limit, "thread_id": thread_id},
         )
     rows.reverse()
     return rows

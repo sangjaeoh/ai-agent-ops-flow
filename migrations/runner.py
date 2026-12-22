@@ -11,7 +11,7 @@ import psycopg
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import dict_row
 
-from app.shared.runtime.config import BaseServiceSettings, validate_production_dsn
+from app.shared.runtime.config import PG_DSN_SCHEMES, BaseServiceSettings, validate_production_dsn
 from app.shared.runtime.logging import configure_logging
 
 logger = logging.getLogger(__name__)
@@ -50,7 +50,7 @@ def validate_migration_dsn(settings: _MigrationSettings, dsn: str) -> None:
         validate_production_dsn(
             "MIGRATION_DB_DSN",
             dsn,
-            allowed_schemes=("postgresql", "postgres", "postgresql+psycopg"),
+            allowed_schemes=PG_DSN_SCHEMES,
         )
 
 

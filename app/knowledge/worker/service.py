@@ -357,7 +357,7 @@ class KnowledgeIndexer:
                 source_type=event.source_type,
                 source_key=event.source_key,
                 source_version=event.source_version,
-                op_rank=1,
+                op_rank=event.op_rank,
                 content_hash=None,
                 event_id=event.event_id,
             )

@@ -14,4 +14,10 @@ def touch_heartbeat_file(path: Path | None, *, label: str = "worker") -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(datetime.now(tz=UTC).isoformat(), encoding="utf-8")
     except OSError as exc:
-        logger.warning("%s 하트비트 파일 갱신 실패 (%s): %s", label, path, exc)
+        logger.warning(
+            "%s 하트비트 파일 갱신 실패 (%s): %s",
+            label,
+            path,
+            exc,
+            extra={"event": "heartbeat_touch_failed", "label": label},
+        )

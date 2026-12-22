@@ -4,14 +4,16 @@ import math
 from functools import lru_cache
 
 from app.shared.runtime.config import (
+    PG_DSN_SCHEMES,
     BaseServiceSettings,
+    require_non_negative_finite,
+    require_positive_finite,
     validate_http_url,
     validate_production_dsn,
     validate_production_redis_url,
     validate_production_secret,
 )
 
-_PG_SCHEMES = ("postgresql", "postgres", "postgresql+psycopg")
 _AMQP_SCHEMES = ("amqp", "amqps")
 
 # 90초 종료 예산 중 고정 오버헤드: Uvicorn SSE 버퍼 5s + Langfuse 종료 3s + DB/리소스 정리 5s = 13s
@@ -19,21 +21,11 @@ _SHUTDOWN_FIXED_OVERHEAD_SEC = 5 + 3 + 5
 _SHUTDOWN_TOTAL_BUDGET_CAP_SEC = 85
 
 
-def _require_positive_finite(name: str, value: float) -> None:
-    if not math.isfinite(value) or value <= 0:
-        raise RuntimeError(f"{name} must be a positive finite number.")
-
-
-def _require_non_negative_finite(name: str, value: float) -> None:
-    if not math.isfinite(value) or value < 0:
-        raise RuntimeError(f"{name} must be a non-negative finite number.")
-
-
 class BaseOpsSettings(BaseServiceSettings):
     ops_db_dsn: str = "postgresql://ops_api_rw:ops_rw_pass@postgres:5432/ops_flow"
 
     def validate_production_startup(self) -> None:
-        validate_production_dsn("OPS_DB_DSN", self.ops_db_dsn, allowed_schemes=_PG_SCHEMES)
+        validate_production_dsn("OPS_DB_DSN", self.ops_db_dsn, allowed_schemes=PG_DSN_SCHEMES)
 
 
 class OpsSettings(BaseOpsSettings):
@@ -103,13 +95,13 @@ class OpsSettings(BaseOpsSettings):
             ("MCP_POOL_TIMEOUT_SEC", self.mcp_pool_timeout_sec),
             ("SSE_KEEPALIVE_INTERVAL_SEC", self.sse_keepalive_interval_sec),
         ):
-            _require_positive_finite(env_name, val)
+            require_positive_finite(env_name, val)
 
         for env_name, val in (
             ("MCP_RETRY_COOLDOWN_SEC", self.mcp_retry_cooldown_sec),
             ("MCP_EMPTY_TOOLS_RETRY_SEC", self.mcp_empty_tools_retry_sec),
         ):
-            _require_non_negative_finite(env_name, val)
+            require_non_negative_finite(env_name, val)
 
     def _validate_shutdown_budget(self) -> None:
         if self.lame_duck_timeout_sec < 0 or self.sse_drain_timeout_sec < 0:
@@ -176,13 +168,18 @@ class RelaySettings(BaseOpsSettings):
             raise RuntimeError("RELAY_DB_POOL_SIZE must be at least 1.")
         if self.relay_db_max_overflow < 0:
             raise RuntimeError("RELAY_DB_MAX_OVERFLOW must be non-negative.")
-        if self.poll_interval_sec <= 0:
+        if not math.isfinite(self.poll_interval_sec) or self.poll_interval_sec <= 0:
             raise RuntimeError("POLL_INTERVAL_SEC must be positive.")
         if self.batch_size < 1:
             raise RuntimeError("BATCH_SIZE must be at least 1.")
         if self.lease_timeout_sec < 1:
             raise RuntimeError("LEASE_TIMEOUT_SEC must be at least 1.")
-        if self.backoff_min_sec <= 0 or self.backoff_max_sec < self.backoff_min_sec:
+        if (
+            not math.isfinite(self.backoff_min_sec)
+            or not math.isfinite(self.backoff_max_sec)
+            or self.backoff_min_sec <= 0
+            or self.backoff_max_sec < self.backoff_min_sec
+        ):
             raise RuntimeError("BACKOFF_MIN_SEC must be positive and <= BACKOFF_MAX_SEC.")
 
     def validate_production_startup(self) -> None:

@@ -18,7 +18,7 @@ class OptimisticLockConflictError(Exception):
     """낙관적 버전 잠금 또는 개정판 고유 제약이 충돌할 때 발생한다."""
 
 
-DB_POOL_TIMEOUT_ERRORS: tuple[type[BaseException], ...] = (PoolTimeout, SQLAlchemyTimeoutError)
+DB_POOL_TIMEOUT_ERRORS: tuple[type[Exception], ...] = (PoolTimeout, SQLAlchemyTimeoutError)
 
 __all__ = [
     "DB_POOL_TIMEOUT_ERRORS",
@@ -67,7 +67,7 @@ def register_error_handlers(app: FastAPI) -> None:
             headers={"Retry-After": "5"},
         )
 
-    async def _handle_db_pool_timeout(request: Request, _exc: BaseException) -> JSONResponse:
+    async def _handle_db_pool_timeout(request: Request, _exc: Exception) -> JSONResponse:
         runtime = getattr(request.app.state, "runtime", None)
         metrics = getattr(runtime, "metrics", None)
         if metrics is not None:
@@ -82,4 +82,4 @@ def register_error_handlers(app: FastAPI) -> None:
         )
 
     for timeout_exc_type in DB_POOL_TIMEOUT_ERRORS:
-        app.add_exception_handler(timeout_exc_type, _handle_db_pool_timeout)  # type: ignore[arg-type]
+        app.add_exception_handler(timeout_exc_type, _handle_db_pool_timeout)

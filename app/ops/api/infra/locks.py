@@ -117,7 +117,12 @@ class RedisThreadLock:
                 str(self._ttl_ms),
             )
         except (RedisError, OSError, TimeoutError) as exc:
-            logger.warning("Redis 락 획득 실패 (thread_id=%s): %s", thread_id, exc)
+            logger.warning(
+                "Redis 락 획득 실패 (thread_id=%s): %s",
+                thread_id,
+                exc,
+                extra={"event": "redis_lock_acquire_failed", "thread_id": thread_id},
+            )
             raise ThreadLockUnavailableError(f"Failed to acquire distributed lock for thread '{thread_id}'.") from exc
 
         if int(acquired or 0) != 1:
@@ -139,7 +144,12 @@ class RedisThreadLock:
                 lease.owner_token,
             )
         except (RedisError, OSError, TimeoutError) as exc:
-            logger.warning("Redis 락 해제 실패 (thread_id=%s): %s", lease.thread_id, exc)
+            logger.warning(
+                "Redis 락 해제 실패 (thread_id=%s): %s",
+                lease.thread_id,
+                exc,
+                extra={"event": "redis_lock_release_failed", "thread_id": lease.thread_id},
+            )
             raise ThreadLockUnavailableError(
                 f"Failed to release distributed lock for thread '{lease.thread_id}'."
             ) from exc
@@ -222,4 +232,5 @@ async def release_lock_bounded(
                 "스레드 락 해제 실패 (thread_id=%s): %s",
                 lease.thread_id,
                 exc,
+                extra={"event": "thread_lock_release_failed", "thread_id": lease.thread_id},
             )

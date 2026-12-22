@@ -51,7 +51,7 @@ class SecurityHeadersMiddleware:
     def _is_csp_exempt(self, path: str) -> bool:
         if path in self._csp_exempt_paths:
             return True
-        return path.startswith("/docs/") or path.startswith("/redoc/")
+        return path.startswith(("/docs/", "/redoc/"))
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":

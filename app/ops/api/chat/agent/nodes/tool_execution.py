@@ -166,19 +166,15 @@ async def _invoke_read_tool(
     return msg, extracted_sources
 
 
-async def _run_write_decision(
+async def _execute_approved_write_tool(
     *,
     tool: BaseTool | None,
     tool_name: str,
     tool_call_id: str,
     approval_id: str,
-    hitl_decision: Literal["approved", "rejected"],
     display_args: dict[str, Any],
     user_id: str,
-) -> ToolMessage | None:
-    if hitl_decision == "rejected":
-        return None
-
+) -> ToolMessage:
     if tool is None:
         detail = f"Write tool '{tool_name}' is not available."
         return _build_write_failure_message(
@@ -330,25 +326,13 @@ class ToolExecutionNodes:
     async def _handle_rejected_write(
         self,
         *,
-        ctx: AgentContext,
         turn_messages: list[AnyMessage],
         tool_name: str,
         tool_call_id: str,
-        approval_id: str,
-        display_args: dict[str, Any],
         remaining_calls: list[dict[str, Any]],
         comment: str,
         new_iteration: int,
     ) -> dict[str, Any]:
-        await _run_write_decision(
-            tool=None,
-            tool_name=tool_name,
-            tool_call_id=tool_call_id,
-            approval_id=approval_id,
-            hitl_decision="rejected",
-            display_args=display_args,
-            user_id=ctx.user_id,
-        )
         reason_suffix = f" (사유: {comment})" if comment else ""
         rejected_messages: list[AnyMessage] = [
             ToolMessage(
@@ -384,17 +368,14 @@ class ToolExecutionNodes:
     ) -> dict[str, Any]:
         # 승인 확정 직후 결정적 SHA-256 멱등성 키를 바인딩해 쓰기 도구 1건을 실행한다.
         tools_by_name = {t.name: t for t in await self._tool_provider()}
-        tool_msg = await _run_write_decision(
+        tool_msg = await _execute_approved_write_tool(
             tool=tools_by_name.get(tool_name),
             tool_name=tool_name,
             tool_call_id=tool_call_id,
             approval_id=approval_id,
-            hitl_decision="approved",
             display_args=display_args,
             user_id=ctx.user_id,
         )
-        if tool_msg is None:
-            raise RuntimeError("Expected ToolMessage from tool execution")
 
         appended_messages: list[AnyMessage] = [tool_msg]
         if remaining_calls and new_iteration >= ctx.max_iterations:
@@ -442,12 +423,9 @@ class ToolExecutionNodes:
 
         if decision_raw not in ("approve", "approved"):
             return await self._handle_rejected_write(
-                ctx=ctx,
                 turn_messages=turn_messages,
                 tool_name=tool_name,
                 tool_call_id=tool_call_id,
-                approval_id=approval_id,
-                display_args=display_args,
                 remaining_calls=remaining_calls,
                 comment=comment_raw,
                 new_iteration=new_iteration,

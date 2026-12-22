@@ -104,10 +104,19 @@ async def check_engine_health(
     try:
         ok = await asyncio.wait_for(_ping(), timeout=timeout_sec)
     except TimeoutError:
-        logger.warning("SQLAlchemy 엔진 헬스체크 타임아웃 (%.1f초 초과)", timeout_sec)
+        logger.warning(
+            "SQLAlchemy 엔진 헬스체크 타임아웃 (%.1f초 초과)",
+            timeout_sec,
+            extra={"event": "db_healthcheck_timeout"},
+        )
         return False, "database_timeout"
     except (SQLAlchemyError, PsycopgError, OSError) as exc:
-        logger.warning("SQLAlchemy 엔진 헬스체크 실패 (%s): %s", type(exc).__name__, exc)
+        logger.warning(
+            "SQLAlchemy 엔진 헬스체크 실패 (%s): %s",
+            type(exc).__name__,
+            exc,
+            extra={"event": "db_healthcheck_failed"},
+        )
         return False, "database_unavailable"
 
     if not ok:

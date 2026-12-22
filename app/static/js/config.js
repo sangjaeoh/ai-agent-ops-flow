@@ -1,6 +1,9 @@
 export const APP_VERSION = "v0.1.0";
 export const DEFAULT_DEPARTMENT = "총무팀";
 export const MAX_CHAT_CHARS = 4000;
+export const CHAT_WARN_CHARS = 3600;
+export const THREAD_TITLE_MAX_CHARS = 60;
+export const MAX_SESSION_THREADS = 20;
 export const MAX_PAYLOAD_BYTES = 204_800;
 export const ADMIN_KEY_SESSION = "ops_hub_admin_key";
 export const THREADS_SESSION_PREFIX = "ops_hub_threads_v1:";

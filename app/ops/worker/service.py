@@ -77,7 +77,11 @@ class OutboxRelay:
         try:
             await asyncio.wait_for(self._task, timeout=drain_timeout_sec)
         except TimeoutError:
-            logger.warning("OutboxRelay가 %.1f초 안에 종료되지 않아 태스크를 강제 취소함", drain_timeout_sec)
+            logger.warning(
+                "OutboxRelay가 %.1f초 안에 종료되지 않아 태스크를 강제 취소함",
+                drain_timeout_sec,
+                extra={"event": "relay_stop_timeout"},
+            )
             self._task.cancel()
             with suppress(asyncio.CancelledError):
                 await self._task
@@ -142,7 +146,7 @@ class OutboxRelay:
         if self._backoff_min_sec <= 0:
             return 0.0
         exponent = max(0, consecutive_errors - 1)
-        return min(self._backoff_max_sec, self._backoff_min_sec * (2**exponent))
+        return float(min(self._backoff_max_sec, self._backoff_min_sec * (2**exponent)))
 
     async def drain_until_empty(self, *, max_batches: int = 100) -> int:
         total = 0

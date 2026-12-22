@@ -1,5 +1,11 @@
 import { buildUserHeaders, extractApiError } from "../api.js";
-import { MAX_CHAT_CHARS, THREADS_SESSION_PREFIX } from "../config.js";
+import {
+  CHAT_WARN_CHARS,
+  MAX_CHAT_CHARS,
+  MAX_SESSION_THREADS,
+  THREADS_SESSION_PREFIX,
+  THREAD_TITLE_MAX_CHARS,
+} from "../config.js";
 import { createIcon, formatShortTime } from "../dom.js";
 import { renderMarkdownInto } from "../markdown.js";
 import { consumeSseStream } from "../sse.js";
@@ -84,7 +90,7 @@ function setComposerStreamingState(streaming, { abortable = false } = {}) {
 export function updateCharCounter() {
   const len = messageInput.value.length;
   charCounterEl.textContent = `${len.toLocaleString("ko-KR")} / ${MAX_CHAT_CHARS.toLocaleString("ko-KR")}`;
-  charCounterEl.dataset.warn = String(len >= 3600);
+  charCounterEl.dataset.warn = String(len >= CHAT_WARN_CHARS);
 }
 
 function scrollChatToBottom() {
@@ -108,7 +114,7 @@ export function loadSessionThreads() {
 
 function saveSessionThreads() {
   try {
-    window.sessionStorage.setItem(threadStorageKey(), JSON.stringify(state.threads.slice(0, 20)));
+    window.sessionStorage.setItem(threadStorageKey(), JSON.stringify(state.threads.slice(0, MAX_SESSION_THREADS)));
   } catch {
     // sessionStorage 용량 초과 오류는 무시
   }
@@ -630,7 +636,7 @@ async function loadThreadHistoryById(targetId) {
     const items = Array.isArray(data.items) ? data.items : [];
     const firstUser = items.find((i) => i.role === "user");
     state.currentThreadId = data.thread_id || targetId;
-    state.pendingThreadTitle = firstUser ? String(firstUser.content || "").slice(0, 60) : "";
+    state.pendingThreadTitle = firstUser ? String(firstUser.content || "").slice(0, THREAD_TITLE_MAX_CHARS) : "";
     upsertThreadHistoryEntry(state.currentThreadId, state.pendingThreadTitle);
     updateThreadDisplay();
 
@@ -773,7 +779,7 @@ export function initChatView({ getUserId, switchView, onCloseMobileDrawer }) {
     }
 
     if (!state.currentThreadId) {
-      state.pendingThreadTitle = message.slice(0, 60);
+      state.pendingThreadTitle = message.slice(0, THREAD_TITLE_MAX_CHARS);
     }
 
     const controller = new AbortController();

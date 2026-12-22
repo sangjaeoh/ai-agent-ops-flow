@@ -70,15 +70,50 @@ target-version = "py312"
 line-length = 120
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "ASYNC", "BLE", "S105", "S106", "S107", "S110", "S112", "S608", "C901", "RUF"]
+select = [
+    "E",
+    "F",
+    "I",
+    "UP",
+    "B",
+    "ASYNC",
+    "BLE",
+    "RET",
+    "C4",
+    "DTZ",
+    "G",
+    "PGH",
+    "PLE",
+    "PIE",
+    "T20",
+    "S102",
+    "S105",
+    "S106",
+    "S107",
+    "S110",
+    "S112",
+    "S301",
+    "S307",
+    "S324",
+    "S501",
+    "S506",
+    "S602",
+    "S605",
+    "S606",
+    "S608",
+    "C901",
+    "RUF",
+]
 ignore = ["E501"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 15
 
 [tool.ruff.lint.per-file-ignores]
+"scripts/**" = ["T201"]
 "scripts/seed_data.py" = ["E402"]
 "scripts/eval_benchmark.py" = ["E402"]
+"scripts/eval/config.py" = ["E402"]
 "tests/**" = ["S105", "S106", "S107", "S608"]
 
 [tool.mypy]
@@ -88,6 +123,13 @@ disallow_untyped_defs = true
 check_untyped_defs = true
 warn_unused_ignores = true
 warn_redundant_casts = true
+strict_equality = true
+disallow_untyped_calls = true
+disallow_incomplete_defs = true
+no_implicit_reexport = true
+disallow_any_generics = true
+disallow_subclassing_any = true
+warn_return_any = true
 
 [[tool.mypy.overrides]]
 module = [

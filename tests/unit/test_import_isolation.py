@@ -9,6 +9,31 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
+_NON_SLICE_DIRS: frozenset[str] = frozenset({"core", "infra", "__pycache__"})
+
+
+def _discover_slice_names(api_root_rel: str) -> tuple[str, ...]:
+    api_root = REPO_ROOT / api_root_rel
+    return tuple(
+        sorted(
+            entry.name
+            for entry in api_root.iterdir()
+            if entry.is_dir() and not entry.name.startswith(".") and entry.name not in _NON_SLICE_DIRS
+        )
+    )
+
+
+def _discover_package_modules(*rel_roots: str) -> tuple[str, ...]:
+    modules: list[str] = []
+    for rel_root in rel_roots:
+        root_dir = REPO_ROOT / rel_root
+        for py_file in sorted(root_dir.rglob("*.py")):
+            if ".venv" in py_file.parts or "__pycache__" in py_file.parts or py_file.name == "__init__.py":
+                continue
+            modules.append(".".join(py_file.relative_to(REPO_ROOT).with_suffix("").parts))
+    return tuple(modules)
+
+
 FORBIDDEN_API_MODULES: frozenset[str] = frozenset(
     {
         "kiwipiepy",
@@ -74,8 +99,65 @@ FORBIDDEN_MCP_MODULES: frozenset[str] = frozenset(
     }
 )
 
-OPS_SLICE_NAMES: tuple[str, ...] = ("chat", "posts", "policies", "employees", "rag", "system")
-KNOWLEDGE_SLICE_NAMES: tuple[str, ...] = ("search", "sync", "system")
+EXPECTED_OPS_SLICE_NAMES: tuple[str, ...] = ("chat", "employees", "policies", "posts", "rag", "system")
+EXPECTED_KNOWLEDGE_SLICE_NAMES: tuple[str, ...] = ("search", "sync", "system")
+
+OPS_SLICE_NAMES: tuple[str, ...] = _discover_slice_names("app/ops/api")
+KNOWLEDGE_SLICE_NAMES: tuple[str, ...] = _discover_slice_names("app/knowledge/api")
+
+_API_SHARED_ALLOWLIST: tuple[str, ...] = (
+    "app.shared.contracts.content",
+    "app.shared.contracts.enums",
+    "app.shared.contracts.events",
+    "app.shared.contracts.retrieval",
+    "app.shared.runtime.config",
+    "app.shared.runtime.heartbeat",
+    "app.shared.runtime.logging",
+    "app.shared.runtime.version",
+    "app.shared.http.errors",
+    "app.shared.http.middleware",
+    "app.shared.db.pool",
+    "app.shared.db.sqlalchemy",
+    "app.shared.broker.protocol",
+    "app.shared.broker.rabbitmq",
+)
+
+_RELAY_SHARED_ALLOWLIST: tuple[str, ...] = (
+    "app.shared.contracts.enums",
+    "app.shared.contracts.events",
+    "app.shared.runtime.config",
+    "app.shared.runtime.heartbeat",
+    "app.shared.runtime.logging",
+    "app.shared.runtime.version",
+    "app.shared.db.sqlalchemy",
+    "app.shared.broker.protocol",
+    "app.shared.broker.rabbitmq",
+)
+
+_RETRIEVAL_SHARED_ALLOWLIST: tuple[str, ...] = (
+    "app.shared.contracts.enums",
+    "app.shared.contracts.retrieval",
+    "app.shared.runtime.config",
+    "app.shared.runtime.heartbeat",
+    "app.shared.runtime.logging",
+    "app.shared.runtime.version",
+    "app.shared.http.errors",
+    "app.shared.http.middleware",
+    "app.shared.db.pool",
+)
+
+_RAG_WORKER_SHARED_ALLOWLIST: tuple[str, ...] = (
+    "app.shared.contracts.content",
+    "app.shared.contracts.enums",
+    "app.shared.contracts.events",
+    "app.shared.runtime.config",
+    "app.shared.runtime.heartbeat",
+    "app.shared.runtime.logging",
+    "app.shared.runtime.version",
+    "app.shared.db.sqlalchemy",
+    "app.shared.broker.protocol",
+    "app.shared.broker.rabbitmq",
+)
 
 EXPECTED_REPOSITORY_FILES: tuple[str, ...] = (
     "app/knowledge/api/search/repository.py",
@@ -99,6 +181,10 @@ EXPECTED_ROUTER_FILES: tuple[str, ...] = (
     "app/ops/api/system/router.py",
 )
 
+FORBIDDEN_SERVICE_SYMBOLS: frozenset[str] = frozenset(
+    {"APIRouter", "FastAPI", "Request", "Depends", "Query", "Path", "Header"}
+)
+
 
 def _collect_ast_imports(tree: ast.AST) -> list[tuple[int, str]]:
     found: list[tuple[int, str]] = []
@@ -108,6 +194,54 @@ def _collect_ast_imports(tree: ast.AST) -> list[tuple[int, str]]:
         elif isinstance(node, ast.ImportFrom) and node.module:
             found.append((node.lineno, node.module))
     return found
+
+
+def _collect_ast_import_details(tree: ast.AST) -> list[tuple[int, str, tuple[str, ...]]]:
+    found: list[tuple[int, str, tuple[str, ...]]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.extend((node.lineno, alias.name, ()) for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            names = tuple(alias.name for alias in node.names)
+            found.append((node.lineno, node.module, names))
+    return found
+
+
+def _matches_prefix(mod: str, prefixes: tuple[str, ...]) -> bool:
+    return any(mod == prefix or mod.startswith(prefix + ".") for prefix in prefixes)
+
+
+def _run_import_probe(
+    modules: tuple[str, ...],
+    forbidden: frozenset[str],
+    *,
+    label: str,
+    python_exe: Path | None = None,
+) -> None:
+    assert modules, f"No modules discovered for {label}"
+    import_lines = "\n".join(f"import {mod}" for mod in modules)
+    probe_script = (
+        "import json, sys\n"
+        f"{import_lines}\n"
+        f"forbidden = {sorted(forbidden)!r}\n"
+        "loaded = sorted(m for m in forbidden if m in sys.modules or any(k.startswith(m + '.') for k in sys.modules))\n"
+        "print(json.dumps({'loaded': loaded}))\n"
+    )
+    exe = str(python_exe) if python_exe is not None else sys.executable
+    env = dict(os.environ)
+    if python_exe is not None:
+        env["PYTHONPATH"] = str(REPO_ROOT)
+    result = subprocess.run(
+        [exe, "-c", probe_script],
+        cwd=str(REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, f"Subprocess failed ({label}):\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
+    payload = json.loads(result.stdout.strip().splitlines()[-1])
+    assert payload["loaded"] == [], f"Forbidden modules loaded in {label} process: {payload['loaded']}"
 
 
 def _scan_cross_slice_violations(api_root_rel: str, slice_names: tuple[str, ...]) -> list[str]:
@@ -121,7 +255,7 @@ def _scan_cross_slice_violations(api_root_rel: str, slice_names: tuple[str, ...]
         for py_file in sorted(slice_dir.rglob("*.py")):
             tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
             for lineno, mod in _collect_ast_imports(tree):
-                if any(mod == prefix or mod.startswith(prefix + ".") for prefix in forbidden_prefixes):
+                if _matches_prefix(mod, forbidden_prefixes):
                     rel = py_file.relative_to(REPO_ROOT)
                     violations.append(f"{rel}:{lineno} imports {mod}")
     return violations
@@ -141,7 +275,7 @@ def _scan_layer_violations(
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for lineno, mod in _collect_ast_imports(tree):
             has_bad_suffix = any(mod.endswith(suffix) for suffix in forbidden_suffixes)
-            has_bad_prefix = any(mod == prefix or mod.startswith(prefix + ".") for prefix in forbidden_prefixes)
+            has_bad_prefix = _matches_prefix(mod, forbidden_prefixes)
             if has_bad_suffix or has_bad_prefix:
                 violations.append(f"{rel_path}:{lineno} forbidden {label} import {mod}")
         for node in ast.walk(tree):
@@ -154,251 +288,111 @@ def _scan_layer_violations(
     return violations
 
 
+def _scan_service_violations(rel_paths: tuple[str, ...]) -> list[str]:
+    violations: list[str] = []
+    for rel_path in rel_paths:
+        path = REPO_ROOT / rel_path
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        allow_fastapi = rel_path == "app/ops/api/chat/service.py"
+        for lineno, mod, names in _collect_ast_import_details(tree):
+            if not allow_fastapi and _matches_prefix(mod, ("fastapi",)):
+                violations.append(f"{rel_path}:{lineno} forbidden service import {mod}")
+            if _matches_prefix(mod, ("starlette", "mcp_server")):
+                violations.append(f"{rel_path}:{lineno} forbidden service import {mod}")
+            if mod == "router" or mod.endswith(".router"):
+                violations.append(f"{rel_path}:{lineno} forbidden service router import {mod}")
+            if mod == "core.dependencies" or mod.endswith(".core.dependencies") or ".core.dependencies." in mod:
+                violations.append(f"{rel_path}:{lineno} forbidden service dependencies import {mod}")
+            if _matches_prefix(mod, ("fastapi", "starlette")):
+                bad_names = [name for name in names if name in FORBIDDEN_SERVICE_SYMBOLS]
+                if bad_names or mod.split(".")[-1] in FORBIDDEN_SERVICE_SYMBOLS:
+                    violations.append(f"{rel_path}:{lineno} forbidden service FastAPI symbol {bad_names or mod}")
+    return violations
+
+
+def _scan_core_boundary_violations() -> list[str]:
+    violations: list[str] = []
+    ops_core_files = (
+        "app/ops/api/core/auth.py",
+        "app/ops/api/core/dependencies.py",
+        "app/ops/api/core/errors.py",
+        "app/ops/api/core/metrics.py",
+        "app/ops/api/core/outbox.py",
+    )
+    ops_forbidden = (*(f"app.ops.api.{name}" for name in OPS_SLICE_NAMES), "app.ops.api.infra")
+    for rel_path in ops_core_files:
+        tree = ast.parse((REPO_ROOT / rel_path).read_text(encoding="utf-8"), filename=rel_path)
+        for lineno, mod, names in _collect_ast_import_details(tree):
+            if rel_path == "app/ops/api/core/errors.py" and mod == "app.ops.api.infra.locks":
+                if names != ("ThreadLockUnavailableError",):
+                    violations.append(f"{rel_path}:{lineno} unexpected infra import names {names}")
+                continue
+            if _matches_prefix(mod, ops_forbidden):
+                violations.append(f"{rel_path}:{lineno} forbidden core import {mod}")
+
+    knowledge_core_files = (
+        "app/knowledge/api/core/auth.py",
+        "app/knowledge/api/core/dependencies.py",
+        "app/knowledge/api/core/errors.py",
+    )
+    knowledge_forbidden = (*(f"app.knowledge.api.{name}" for name in KNOWLEDGE_SLICE_NAMES), "app.knowledge.api.infra")
+    violations.extend(
+        _scan_layer_violations(
+            knowledge_core_files,
+            forbidden_prefixes=knowledge_forbidden,
+            label="knowledge_core",
+        )
+    )
+    return violations
+
+
+def _discover_non_init_files(rel_root: str) -> tuple[str, ...]:
+    return tuple(
+        sorted(
+            p.relative_to(REPO_ROOT).as_posix()
+            for p in (REPO_ROOT / rel_root).rglob("*.py")
+            if ".venv" not in p.parts and "__pycache__" not in p.parts and p.name != "__init__.py"
+        )
+    )
+
+
 class TestApiImportIsolation:
     def test_ops_api_imports_do_not_load_forbidden_ml_or_broker_modules(self) -> None:
-        probe_script = (
-            "import json, sys\n"
-            "import app.ops.common.config\n"
-            "import app.ops.common.models\n"
-            "import app.ops.api.server\n"
-            "import app.ops.api.main\n"
-            "import app.ops.api.core.auth\n"
-            "import app.ops.api.core.errors\n"
-            "import app.ops.api.core.metrics\n"
-            "import app.ops.api.core.outbox\n"
-            "import app.ops.api.core.runtime\n"
-            "import app.ops.api.core.dependencies\n"
-            "import app.ops.api.infra.llm\n"
-            "import app.ops.api.infra.locks\n"
-            "import app.ops.api.infra.mcp_client\n"
-            "import app.ops.api.infra.observability\n"
-            "import app.ops.api.infra.retrieval_client\n"
-            "import app.ops.api.system.schemas\n"
-            "import app.ops.api.system.router\n"
-            "import app.ops.api.posts.models\n"
-            "import app.ops.api.posts.schemas\n"
-            "import app.ops.api.posts.repository\n"
-            "import app.ops.api.posts.service\n"
-            "import app.ops.api.posts.router\n"
-            "import app.ops.api.policies.models\n"
-            "import app.ops.api.policies.schemas\n"
-            "import app.ops.api.policies.repository\n"
-            "import app.ops.api.policies.service\n"
-            "import app.ops.api.policies.router\n"
-            "import app.ops.api.employees.models\n"
-            "import app.ops.api.rag.schemas\n"
-            "import app.ops.api.rag.repository\n"
-            "import app.ops.api.rag.service\n"
-            "import app.ops.api.rag.router\n"
-            "import app.ops.api.chat.models\n"
-            "import app.ops.api.chat.schemas\n"
-            "import app.ops.api.chat.repository\n"
-            "import app.ops.api.chat.dependencies\n"
-            "import app.ops.api.chat.guards\n"
-            "import app.ops.api.chat.service\n"
-            "import app.ops.api.chat.sse_protocol\n"
-            "import app.ops.api.chat.sse\n"
-            "import app.ops.api.chat.router\n"
-            "import app.ops.api.chat.agent.state\n"
-            "import app.ops.api.chat.agent.prompts\n"
-            "import app.ops.api.chat.agent.tools\n"
-            "import app.ops.api.chat.agent.nodes.streaming\n"
-            "import app.ops.api.chat.agent.nodes.tool_execution\n"
-            "import app.ops.api.chat.agent.nodes.reasoning\n"
-            "import app.ops.api.chat.agent.graph\n"
-            "import app.shared.contracts.content\n"
-            "import app.shared.contracts.enums\n"
-            "import app.shared.contracts.events\n"
-            "import app.shared.contracts.retrieval\n"
-            "import app.shared.runtime.config\n"
-            "import app.shared.runtime.heartbeat\n"
-            "import app.shared.runtime.logging\n"
-            "import app.shared.runtime.version\n"
-            "import app.shared.http.errors\n"
-            "import app.shared.http.middleware\n"
-            "import app.shared.db.pool\n"
-            "import app.shared.db.sqlalchemy\n"
-            "import app.shared.broker.protocol\n"
-            "import app.shared.broker.rabbitmq\n"
-            f"forbidden = {sorted(FORBIDDEN_API_MODULES)!r}\n"
-            "loaded = sorted(m for m in forbidden if m in sys.modules or any(k.startswith(m + '.') for k in sys.modules))\n"
-            "print(json.dumps({'loaded': loaded}))\n"
-        )
-        result = subprocess.run(
-            [sys.executable, "-c", probe_script],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert result.returncode == 0, f"Subprocess failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
-        payload = json.loads(result.stdout.strip().splitlines()[-1])
-        assert payload["loaded"] == [], f"Forbidden modules loaded in api process: {payload['loaded']}"
+        modules = _discover_package_modules("app/ops/api", "app/ops/common") + _API_SHARED_ALLOWLIST
+        _run_import_probe(modules, FORBIDDEN_API_MODULES, label="api")
 
     def test_outbox_relay_imports_do_not_load_forbidden_modules(self) -> None:
-        probe_script = (
-            "import json, sys\n"
-            "import app.ops.common.config\n"
-            "import app.ops.common.models\n"
-            "import app.ops.worker.repository\n"
-            "import app.ops.worker.service\n"
-            "import app.ops.worker.main\n"
-            "import app.shared.contracts.enums\n"
-            "import app.shared.contracts.events\n"
-            "import app.shared.runtime.config\n"
-            "import app.shared.runtime.heartbeat\n"
-            "import app.shared.runtime.logging\n"
-            "import app.shared.runtime.version\n"
-            "import app.shared.db.sqlalchemy\n"
-            "import app.shared.broker.protocol\n"
-            "import app.shared.broker.rabbitmq\n"
-            f"forbidden = {sorted(FORBIDDEN_RELAY_MODULES)!r}\n"
-            "loaded = sorted(m for m in forbidden if m in sys.modules or any(k.startswith(m + '.') for k in sys.modules))\n"
-            "print(json.dumps({'loaded': loaded}))\n"
-        )
-        result = subprocess.run(
-            [sys.executable, "-c", probe_script],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert result.returncode == 0, f"Subprocess failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
-        payload = json.loads(result.stdout.strip().splitlines()[-1])
-        assert payload["loaded"] == [], f"Forbidden modules loaded in outbox-relay process: {payload['loaded']}"
+        modules = _discover_package_modules("app/ops/worker", "app/ops/common") + _RELAY_SHARED_ALLOWLIST
+        _run_import_probe(modules, FORBIDDEN_RELAY_MODULES, label="outbox-relay")
 
     def test_retrieval_service_imports_do_not_load_sqlalchemy_or_alembic(self) -> None:
-        probe_script = (
-            "import json, sys\n"
-            "import app.knowledge.common.config\n"
-            "import app.knowledge.common.ml_client\n"
-            "import app.knowledge.common.tokenizer\n"
-            "import app.knowledge.api.core.auth\n"
-            "import app.knowledge.api.core.dependencies\n"
-            "import app.knowledge.api.core.errors\n"
-            "import app.knowledge.api.core.runtime\n"
-            "import app.knowledge.api.system.schemas\n"
-            "import app.knowledge.api.system.router\n"
-            "import app.knowledge.api.search.repository\n"
-            "import app.knowledge.api.search.service\n"
-            "import app.knowledge.api.search.router\n"
-            "import app.knowledge.api.sync.repository\n"
-            "import app.knowledge.api.sync.service\n"
-            "import app.knowledge.api.sync.router\n"
-            "import app.knowledge.api.main\n"
-            "import app.shared.contracts.enums\n"
-            "import app.shared.contracts.retrieval\n"
-            "import app.shared.runtime.config\n"
-            "import app.shared.runtime.heartbeat\n"
-            "import app.shared.runtime.logging\n"
-            "import app.shared.runtime.version\n"
-            "import app.shared.http.errors\n"
-            "import app.shared.http.middleware\n"
-            "import app.shared.db.pool\n"
-            f"forbidden = {sorted(FORBIDDEN_RETRIEVAL_MODULES)!r}\n"
-            "loaded = sorted(m for m in forbidden if m in sys.modules or any(k.startswith(m + '.') for k in sys.modules))\n"
-            "print(json.dumps({'loaded': loaded}))\n"
-        )
-        result = subprocess.run(
-            [sys.executable, "-c", probe_script],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert result.returncode == 0, f"Subprocess failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
-        payload = json.loads(result.stdout.strip().splitlines()[-1])
-        assert payload["loaded"] == [], f"Forbidden modules loaded in retrieval-service process: {payload['loaded']}"
+        modules = _discover_package_modules("app/knowledge/api", "app/knowledge/common") + _RETRIEVAL_SHARED_ALLOWLIST
+        _run_import_probe(modules, FORBIDDEN_RETRIEVAL_MODULES, label="retrieval-service")
 
     def test_rag_worker_imports_do_not_load_forbidden_modules(self) -> None:
-        probe_script = (
-            "import json, sys\n"
-            "import app.knowledge.common.config\n"
-            "import app.knowledge.common.ml_client\n"
-            "import app.knowledge.common.tokenizer\n"
-            "import app.knowledge.worker.chunker\n"
-            "import app.knowledge.worker.models\n"
-            "import app.knowledge.worker.repository\n"
-            "import app.knowledge.worker.service\n"
-            "import app.knowledge.worker.main\n"
-            "import app.shared.contracts.content\n"
-            "import app.shared.contracts.enums\n"
-            "import app.shared.contracts.events\n"
-            "import app.shared.runtime.config\n"
-            "import app.shared.runtime.heartbeat\n"
-            "import app.shared.runtime.logging\n"
-            "import app.shared.runtime.version\n"
-            "import app.shared.db.sqlalchemy\n"
-            "import app.shared.broker.protocol\n"
-            "import app.shared.broker.rabbitmq\n"
-            f"forbidden = {sorted(FORBIDDEN_RAG_WORKER_MODULES)!r}\n"
-            "loaded = sorted(m for m in forbidden if m in sys.modules or any(k.startswith(m + '.') for k in sys.modules))\n"
-            "print(json.dumps({'loaded': loaded}))\n"
+        modules = (
+            _discover_package_modules("app/knowledge/worker", "app/knowledge/common") + _RAG_WORKER_SHARED_ALLOWLIST
         )
-        result = subprocess.run(
-            [sys.executable, "-c", probe_script],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert result.returncode == 0, f"Subprocess failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
-        payload = json.loads(result.stdout.strip().splitlines()[-1])
-        assert payload["loaded"] == [], f"Forbidden modules loaded in rag-worker process: {payload['loaded']}"
+        _run_import_probe(modules, FORBIDDEN_RAG_WORKER_MODULES, label="rag-worker")
 
     def test_mcp_server_isolated_venv_imports_do_not_load_forbidden_modules(self) -> None:
         mcp_python = REPO_ROOT / "mcp_server" / ".venv" / "bin" / "python"
         assert mcp_python.exists(), f"Expected independent mcp_server venv at {mcp_python}. Run 'make setup' first."
-        probe_script = (
-            "import json, sys\n"
-            "import mcp_server.core.config\n"
-            "import mcp_server.core.database\n"
-            "import mcp_server.core.logging\n"
-            "import mcp_server.core.runtime\n"
-            "import mcp_server.core.views\n"
-            "import mcp_server.tools.rdb\n"
-            "import mcp_server.tools.external\n"
-            "import mcp_server.tools.registry\n"
-            "import mcp_server.server\n"
-            f"forbidden = {sorted(FORBIDDEN_MCP_MODULES)!r}\n"
-            "loaded = sorted(m for m in forbidden if m in sys.modules or any(k.startswith(m + '.') for k in sys.modules))\n"
-            "print(json.dumps({'loaded': loaded}))\n"
-        )
-        env = dict(os.environ)
-        env["PYTHONPATH"] = str(REPO_ROOT)
-        result = subprocess.run(
-            [str(mcp_python), "-c", probe_script],
-            cwd=str(REPO_ROOT),
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert result.returncode == 0, f"Subprocess failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
-        payload = json.loads(result.stdout.strip().splitlines()[-1])
-        assert payload["loaded"] == [], f"Forbidden modules loaded in mcp-server process: {payload['loaded']}"
+        modules = _discover_package_modules("mcp_server")
+        _run_import_probe(modules, FORBIDDEN_MCP_MODULES, label="mcp-server", python_exe=mcp_python)
 
     def test_tests_conftest_does_not_eagerly_load_forbidden_modules(self) -> None:
-        probe_script = (
-            "import json, sys\n"
-            "import tests.conftest\n"
-            f"forbidden = {sorted(FORBIDDEN_API_MODULES)!r}\n"
-            "loaded = sorted(m for m in forbidden if m in sys.modules or any(k.startswith(m + '.') for k in sys.modules))\n"
-            "print(json.dumps({'loaded': loaded}))\n"
-        )
-        result = subprocess.run(
-            [sys.executable, "-c", probe_script],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert result.returncode == 0, f"Subprocess failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
-        payload = json.loads(result.stdout.strip().splitlines()[-1])
-        assert payload["loaded"] == [], f"Forbidden modules loaded via tests.conftest: {payload['loaded']}"
+        _run_import_probe(("tests.conftest",), FORBIDDEN_API_MODULES, label="tests.conftest")
 
     def test_ops_domain_slices_do_not_cross_import(self) -> None:
         """`app/ops/api/` 내 도메인·기능 슬라이스끼리 서로 직접 import하지 않음을 AST로 강제한다."""
+        assert OPS_SLICE_NAMES == EXPECTED_OPS_SLICE_NAMES
         violations = _scan_cross_slice_violations("app/ops/api", OPS_SLICE_NAMES)
         assert violations == [], f"Cross-slice imports detected in app/ops/api: {violations}"
 
     def test_knowledge_domain_slices_do_not_cross_import(self) -> None:
         """`app/knowledge/api/` 내 도메인·기능 슬라이스끼리 서로 직접 import하지 않음을 AST로 강제한다."""
+        assert KNOWLEDGE_SLICE_NAMES == EXPECTED_KNOWLEDGE_SLICE_NAMES
         violations = _scan_cross_slice_violations("app/knowledge/api", KNOWLEDGE_SLICE_NAMES)
         assert violations == [], f"Cross-slice imports detected in app/knowledge/api: {violations}"
 
@@ -445,15 +439,27 @@ class TestApiImportIsolation:
         assert payload["all_ops_tables"] == expected
 
     def test_layering_srp_boundaries(self) -> None:
-        """전 프로젝트 repository / router / mcp registry의 SOLID SRP 계층 경계를 AST로 강제한다."""
+        """전 프로젝트 repository / router / service / schemas / models / common / shared / core / mcp 계층 경계를 AST로 강제한다."""
         discovered_repos = tuple(
             sorted(p.relative_to(REPO_ROOT).as_posix() for p in (REPO_ROOT / "app").rglob("repository.py"))
         )
         discovered_routers = tuple(
             sorted(p.relative_to(REPO_ROOT).as_posix() for p in (REPO_ROOT / "app").rglob("router.py"))
         )
+        discovered_services = tuple(
+            sorted(p.relative_to(REPO_ROOT).as_posix() for p in (REPO_ROOT / "app").rglob("service.py"))
+        )
+        discovered_schemas = tuple(
+            sorted(p.relative_to(REPO_ROOT).as_posix() for p in (REPO_ROOT / "app").rglob("schemas.py"))
+        )
+        discovered_models = tuple(
+            sorted(p.relative_to(REPO_ROOT).as_posix() for p in (REPO_ROOT / "app").rglob("models.py"))
+        )
         assert discovered_repos == EXPECTED_REPOSITORY_FILES
         assert discovered_routers == EXPECTED_ROUTER_FILES
+        assert discovered_services
+        assert discovered_schemas
+        assert discovered_models
 
         violations = [
             *_scan_layer_violations(
@@ -475,17 +481,49 @@ class TestApiImportIsolation:
                 forbidden_calls=("begin",),
                 label="router",
             ),
+            *_scan_service_violations(discovered_services),
+            *_scan_layer_violations(
+                discovered_schemas,
+                forbidden_prefixes=("sqlalchemy", "psycopg", "psycopg_pool", "fastapi", "starlette"),
+                label="schemas",
+            ),
+            *_scan_layer_violations(
+                discovered_models,
+                forbidden_prefixes=("fastapi", "starlette", "pydantic", "aio_pika"),
+                label="models",
+            ),
+            *_scan_layer_violations(
+                _discover_non_init_files("app/shared"),
+                forbidden_prefixes=("app.ops", "app.knowledge", "mcp_server"),
+                label="shared",
+            ),
+            *_scan_layer_violations(
+                _discover_non_init_files("app/ops/common"),
+                forbidden_prefixes=("app.ops.api", "app.ops.worker", "fastapi", "langgraph", "aio_pika"),
+                label="ops_common",
+            ),
+            *_scan_layer_violations(
+                _discover_non_init_files("app/knowledge/common"),
+                forbidden_prefixes=("app.knowledge.api", "app.knowledge.worker", "fastapi", "sqlalchemy"),
+                label="knowledge_common",
+            ),
+            *_scan_core_boundary_violations(),
             *_scan_layer_violations(
                 ("mcp_server/tools/registry.py",),
                 forbidden_prefixes=("starlette",),
                 forbidden_calls=("custom_route",),
                 label="mcp_registry",
             ),
+            *_scan_layer_violations(
+                ("mcp_server/tools/rdb.py", "mcp_server/tools/external.py"),
+                forbidden_prefixes=("fastmcp", "starlette"),
+                label="mcp_tools_impl",
+            ),
         ]
         assert violations == [], f"SRP layering boundary violations detected: {violations}"
 
     def test_symmetric_layout_invariants_zero_byte_inits_and_no_legacy_paths(self) -> None:
-        """구 경로 완전 제거 및 app/·mcp_server/ 모든 __init__.py 0바이트 규칙을 검증한다."""
+        """구 경로 완전 제거 및 app/·mcp_server/·migrations/·scripts/ 모든 __init__.py 0바이트 규칙을 검증한다."""
         legacy_paths = (
             "app/relay",
             "app/shared/db/outbox.py",
@@ -500,7 +538,7 @@ class TestApiImportIsolation:
         assert existing_legacy == [], f"Legacy paths still exist: {existing_legacy}"
 
         non_empty_inits: list[str] = []
-        for root_name in ("app", "mcp_server"):
+        for root_name in ("app", "mcp_server", "migrations", "scripts"):
             for init_file in sorted((REPO_ROOT / root_name).rglob("__init__.py")):
                 if ".venv" in init_file.parts:
                     continue

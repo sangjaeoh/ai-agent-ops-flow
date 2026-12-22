@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 from functools import lru_cache
 
 from app.knowledge.common.ml_client import (
@@ -10,19 +9,16 @@ from app.knowledge.common.ml_client import (
 )
 from app.shared.broker.protocol import DEFAULT_MAX_RETRIES
 from app.shared.runtime.config import (
+    PG_DSN_SCHEMES,
     BaseServiceSettings,
+    require_non_negative_finite,
+    require_positive_finite,
     validate_http_url,
     validate_production_dsn,
     validate_production_secret,
 )
 
-_PG_SCHEMES = ("postgresql", "postgres", "postgresql+psycopg")
 _AMQP_SCHEMES = ("amqp", "amqps")
-
-
-def _validate_positive_finite(name: str, value: float) -> None:
-    if not math.isfinite(value) or value <= 0.0:
-        raise RuntimeError(f"{name} must be a positive finite number.")
 
 
 class BaseKnowledgeSettings(BaseServiceSettings):
@@ -38,13 +34,13 @@ class BaseKnowledgeSettings(BaseServiceSettings):
 
     def validate_common_startup(self) -> None:
         validate_http_url("LITELLM_ML_BASE_URL", self.litellm_ml_base_url)
-        _validate_positive_finite("ML_CONNECT_TIMEOUT_SEC", self.ml_connect_timeout_sec)
-        _validate_positive_finite("EMBED_QUERY_TIMEOUT_SEC", self.embed_query_timeout_sec)
-        _validate_positive_finite("EMBED_BATCH_TIMEOUT_SEC", self.embed_batch_timeout_sec)
+        require_positive_finite("ML_CONNECT_TIMEOUT_SEC", self.ml_connect_timeout_sec)
+        require_positive_finite("EMBED_QUERY_TIMEOUT_SEC", self.embed_query_timeout_sec)
+        require_positive_finite("EMBED_BATCH_TIMEOUT_SEC", self.embed_batch_timeout_sec)
 
     def validate_production_startup(self) -> None:
         validate_production_secret("LITELLM_MASTER_KEY", self.litellm_master_key)
-        validate_production_dsn("KNOWLEDGE_DB_DSN", self.knowledge_db_dsn, allowed_schemes=_PG_SCHEMES)
+        validate_production_dsn("KNOWLEDGE_DB_DSN", self.knowledge_db_dsn, allowed_schemes=PG_DSN_SCHEMES)
 
 
 class KnowledgeWorkerSettings(BaseKnowledgeSettings):
@@ -77,7 +73,7 @@ class KnowledgeWorkerSettings(BaseKnowledgeSettings):
             raise RuntimeError("EMBED_BATCH_SIZE must be between 1 and 32.")
         if self.embed_max_concurrency < 1:
             raise RuntimeError("EMBED_MAX_CONCURRENCY must be at least 1.")
-        _validate_positive_finite("WORKER_DRAIN_TIMEOUT_SEC", self.worker_drain_timeout_sec)
+        require_positive_finite("WORKER_DRAIN_TIMEOUT_SEC", self.worker_drain_timeout_sec)
         if self.broker_max_retries < 0:
             raise RuntimeError("BROKER_MAX_RETRIES must be non-negative.")
 
@@ -121,10 +117,9 @@ class RetrievalSettings(BaseKnowledgeSettings):
             raise RuntimeError("VECTOR_SCORE_THRESHOLD must be within [0.0, 1.0].")
         if not (0.0 <= self.rerank_score_threshold <= 1.0):
             raise RuntimeError("RERANK_SCORE_THRESHOLD must be within [0.0, 1.0].")
-        _validate_positive_finite("RERANK_READ_TIMEOUT_SEC", self.rerank_read_timeout_sec)
-        _validate_positive_finite("SEARCH_TIMEOUT_SEC", self.search_timeout_sec)
-        if not math.isfinite(self.rerank_min_remaining_sec) or self.rerank_min_remaining_sec < 0.0:
-            raise RuntimeError("RERANK_MIN_REMAINING_SEC must be a non-negative finite number.")
+        require_positive_finite("RERANK_READ_TIMEOUT_SEC", self.rerank_read_timeout_sec)
+        require_positive_finite("SEARCH_TIMEOUT_SEC", self.search_timeout_sec)
+        require_non_negative_finite("RERANK_MIN_REMAINING_SEC", self.rerank_min_remaining_sec)
         if self.db_statement_timeout_ms < 100:
             raise RuntimeError("DB_STATEMENT_TIMEOUT_MS must be at least 100.")
 

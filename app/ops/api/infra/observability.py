@@ -91,7 +91,11 @@ class ObservabilityManager:
             )
             self._public_key, self._enabled = pk, True
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Langfuse 클라이언트 초기화 실패; No-Op 모드로 전환: %s", exc)
+            logger.warning(
+                "Langfuse 클라이언트 초기화 실패; No-Op 모드로 전환: %s",
+                exc,
+                extra={"event": "langfuse_init_failed"},
+            )
 
     @property
     def enabled(self) -> bool:
@@ -128,7 +132,11 @@ class ObservabilityManager:
             )
             entered = True
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Langfuse trace_span 시작 실패 (fail-open): %s", exc)
+            logger.warning(
+                "Langfuse trace_span 시작 실패 (fail-open): %s",
+                exc,
+                extra={"event": "langfuse_trace_span_start_failed"},
+            )
             with suppress(Exception):
                 stack.close()
         if entered:
@@ -139,21 +147,34 @@ class ObservabilityManager:
                     else LiteLLMAwareCallbackHandler()
                 )
             except Exception as exc:  # noqa: BLE001
-                logger.warning("LiteLLMAwareCallbackHandler 생성 실패 (fail-open): %s", exc)
+                logger.warning(
+                    "LiteLLMAwareCallbackHandler 생성 실패 (fail-open): %s",
+                    exc,
+                    extra={"event": "langfuse_callback_init_failed"},
+                )
         try:
             yield callback
         finally:
             try:
                 stack.close()
             except Exception as exc:  # noqa: BLE001
-                logger.warning("Langfuse trace_span 종료 실패 (fail-open): %s", exc)
+                logger.warning(
+                    "Langfuse trace_span 종료 실패 (fail-open): %s",
+                    exc,
+                    extra={"event": "langfuse_trace_span_close_failed"},
+                )
 
     def _call_client(self, method: str) -> None:
         if self._enabled and self._client is not None:
             try:
                 getattr(self._client, method)()
             except Exception as exc:  # noqa: BLE001
-                logger.warning("Langfuse %s 실패 (fail-open): %s", method, exc)
+                logger.warning(
+                    "Langfuse %s 실패 (fail-open): %s",
+                    method,
+                    exc,
+                    extra={"event": "langfuse_client_call_failed", "method": method},
+                )
 
     def flush(self) -> None:
         self._call_client("flush")

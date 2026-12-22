@@ -8,7 +8,7 @@ import sys
 from collections.abc import Mapping
 from contextvars import ContextVar
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import structlog
@@ -181,7 +181,7 @@ def _redact_event_dict(
     _method_name: str,
     event_dict: structlog.typing.EventDict,
 ) -> structlog.typing.EventDict:
-    return redact_sensitive_value(event_dict)
+    return cast(structlog.typing.EventDict, redact_sensitive_value(event_dict))
 
 
 def build_log_formatter(
@@ -254,6 +254,6 @@ def configure_logging(
 
 
 async def inject_trace_id_header(request: httpx.Request) -> None:
-    trace_id = trace_id_var.get()
+    trace_id = (trace_id_var.get() or "").strip()
     if trace_id and "x-trace-id" not in request.headers:
         request.headers["X-Trace-Id"] = trace_id

@@ -142,8 +142,8 @@ async def upsert_synced_state(
             index_elements=["source_type", "source_key"],
             set_={
                 "last_source_version": state_insert.excluded.last_source_version,
-                "last_op_rank": op_rank,
-                "last_content_hash": content_hash,
+                "last_op_rank": state_insert.excluded.last_op_rank,
+                "last_content_hash": state_insert.excluded.last_content_hash,
                 "last_event_id": state_insert.excluded.last_event_id,
                 "last_status": SyncStatus.SYNCED,
                 "last_error_code": None,

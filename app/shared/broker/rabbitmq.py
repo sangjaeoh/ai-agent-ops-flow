@@ -27,7 +27,7 @@ from app.shared.broker.protocol import (
     RequeueMessageError,
     RetryableConsumerError,
 )
-from app.shared.contracts.enums import SyncErrorCode
+from app.shared.contracts.enums import OpType, SyncErrorCode
 from app.shared.contracts.events import (
     ROUTING_KEY_DELETE,
     ROUTING_KEY_UPSERT,
@@ -71,7 +71,7 @@ def _parse_retry_count(raw: Any) -> int:
 
 
 def _source_queue_for_event(event: KnowledgeSyncEvent) -> str:
-    return QUEUE_UPSERT if event.op_type == "UPSERT" else QUEUE_DELETE
+    return QUEUE_UPSERT if event.op_type == OpType.UPSERT else QUEUE_DELETE
 
 
 def _build_amqp_message(
@@ -555,6 +555,7 @@ class RabbitMQEventConsumer:
             logger.exception(
                 "AMQP 메시지 확정·이관 실패 (queue=%s); 브로커 재전달을 위해 unacked 상태로 복귀",
                 queue_name,
+                extra={"event": "broker_ack_or_route_failed", "queue_name": queue_name},
             )
             if not channel.is_closed:
                 await asyncio.sleep(0.5)

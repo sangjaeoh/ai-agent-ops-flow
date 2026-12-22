@@ -6,10 +6,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol, runtime_checkable
 
-from fastapi import status
 from pgvector import Vector
 from psycopg_pool import AsyncConnectionPool
 
+from app.knowledge.api.core.errors import EvalSearchModeDisabledError
 from app.knowledge.api.search.repository import (
     DEFAULT_DB_STATEMENT_TIMEOUT_MS,
     fetch_hybrid_rrf_candidates,
@@ -20,7 +20,6 @@ from app.knowledge.common.ml_client import EmbeddingsProtocol, MLServiceUnavaila
 from app.knowledge.common.tokenizer import build_tsquery, extract_bigm_patterns
 from app.shared.contracts.enums import RetrievalSignal, SearchMode, SourceType
 from app.shared.contracts.retrieval import SearchItem, SearchRequest, SearchResponse
-from app.shared.http.errors import ApiError
 
 DEFAULT_SEARCH_TIMEOUT_SEC = 14.5
 DEFAULT_RERANK_MIN_REMAINING_SEC = 1.0
@@ -335,12 +334,8 @@ async def execute_search(
     resolve_retriever: Callable[[], HybridRetriever],
 ) -> SearchResponse:
     if not allow_eval_search_mode and payload.mode != SearchMode.HYBRID_RERANK:
-        raise ApiError(
-            status_code=status.HTTP_403_FORBIDDEN,
-            code="forbidden",
-            detail=(
-                f"Search mode '{payload.mode}' is disabled when ALLOW_EVAL_SEARCH_MODE=false. Use 'hybrid_rerank'."
-            ),
+        raise EvalSearchModeDisabledError(
+            f"Search mode '{payload.mode}' is disabled when ALLOW_EVAL_SEARCH_MODE=false. Use 'hybrid_rerank'."
         )
 
     retriever_instance = resolve_retriever()

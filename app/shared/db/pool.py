@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from typing import Any
 
 from psycopg import AsyncConnection
 from psycopg import Error as PsycopgError
@@ -20,7 +21,7 @@ DEFAULT_POOL_MAX_LIFETIME_SEC = 1800.0
 DEFAULT_POOL_MAX_IDLE_SEC = 300.0
 
 
-async def _configure_vector(conn: AsyncConnection) -> None:
+async def _configure_vector(conn: AsyncConnection[Any]) -> None:
     # pgvector는 knowledge 풀 커넥션에서만 필요하므로 지연 임포트해 의존성을 격리한다.
     from pgvector.psycopg import register_vector_async
 
@@ -33,7 +34,7 @@ def create_ops_pool(
     min_size: int = 1,
     max_size: int = 6,
     timeout: float = DEFAULT_POOL_TIMEOUT_SEC,
-) -> AsyncConnectionPool:
+) -> AsyncConnectionPool[Any]:
     # 통합 테스트 전용 풀. 런타임 ops 서비스는 SQLAlchemy Async 엔진을 사용한다.
     return AsyncConnectionPool(
         conninfo=dsn,
@@ -57,7 +58,7 @@ def create_langgraph_pool(
     min_size: int = 1,
     max_size: int = 8,
     timeout: float = DEFAULT_POOL_TIMEOUT_SEC,
-) -> AsyncConnectionPool:
+) -> AsyncConnectionPool[Any]:
     return AsyncConnectionPool(
         conninfo=dsn,
         min_size=min_size,
@@ -81,7 +82,7 @@ def create_knowledge_pool(
     min_size: int = 1,
     max_size: int = 6,
     timeout: float = DEFAULT_POOL_TIMEOUT_SEC,
-) -> AsyncConnectionPool:
+) -> AsyncConnectionPool[Any]:
     return AsyncConnectionPool(
         conninfo=dsn,
         min_size=min_size,
@@ -98,7 +99,7 @@ def create_knowledge_pool(
     )
 
 
-async def check_db_health(pool: AsyncConnectionPool | None, *, timeout_sec: float = 3.0) -> bool:
+async def check_db_health(pool: AsyncConnectionPool[Any] | None, *, timeout_sec: float = 3.0) -> bool:
     if pool is None:
         return False
     try:
@@ -108,8 +109,8 @@ async def check_db_health(pool: AsyncConnectionPool | None, *, timeout_sec: floa
             if row is None:
                 return False
             if isinstance(row, Mapping):
-                return row.get("ok") == 1
-            return row[0] == 1
+                return bool(row.get("ok") == 1)
+            return bool(row[0] == 1)
     except (PsycopgError, PoolTimeout, OSError, TimeoutError) as exc:
-        logger.warning("DB 헬스체크 실패: %s", exc)
+        logger.warning("DB 헬스체크 실패: %s", exc, extra={"event": "db_healthcheck_failed"})
         return False

@@ -124,6 +124,7 @@ async def _persist_assistant_audit_log(
             thread_id,
             turn_id,
             exc_info=(type(exc), exc, exc.__traceback__),
+            extra={"event": "chat_audit_persist_failed", "thread_id": thread_id, "turn_id": turn_id},
         )
         return format_sse(
             "error",
@@ -392,13 +393,21 @@ class GuardedSseStreamRunner:
         *,
         has_emitted_tokens: bool,
     ) -> str:
+        task_exc: BaseException | None = None
         if not stream_task.cancelled():
             with suppress(BaseException):
-                stream_task.exception()
+                task_exc = stream_task.exception()
+        task_exc_type = type(task_exc).__name__ if task_exc is not None else None
         logger.warning(
-            "그래프 프로듀서 태스크가 예기치 않게 종료됨 (thread_id=%s, cancelled=%s)",
+            "그래프 프로듀서 태스크가 예기치 않게 종료됨 (thread_id=%s, cancelled=%s, error_type=%s)",
             self._thread_id,
             stream_task.cancelled(),
+            task_exc_type,
+            extra={
+                "event": "sse_unexpected_producer_exit",
+                "thread_id": self._thread_id,
+                "error_type": task_exc_type,
+            },
         )
         return format_sse(
             "error",
@@ -543,6 +552,7 @@ class GuardedSseStreamRunner:
                 "SSE 이벤트 제너레이터에서 처리되지 않은 예외 발생 (thread_id=%s)",
                 self._thread_id,
                 exc_info=(type(exc), exc, exc.__traceback__),
+                extra={"event": "sse_generator_error", "thread_id": self._thread_id},
             )
             yield format_sse(
                 "error",

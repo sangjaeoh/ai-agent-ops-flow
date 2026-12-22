@@ -82,6 +82,7 @@ def build_stream_error_frame(
             "채팅 스트림 중 DB 커넥션 풀 고갈 (thread_id=%s): %s",
             thread_id,
             exc,
+            extra={"event": "sse_db_pool_exhausted", "thread_id": thread_id},
         )
         return format_sse(
             "error",
@@ -94,7 +95,11 @@ def build_stream_error_frame(
         )
 
     if isinstance(exc, LLMConfigurationError):
-        logger.error("채팅 스트림 중 LLM 설정 오류 발생: %s", exc)
+        logger.error(
+            "채팅 스트림 중 LLM 설정 오류 발생: %s",
+            exc,
+            extra={"event": "sse_llm_configuration_error", "thread_id": thread_id},
+        )
         return format_sse(
             "error",
             ErrorEventPayload(
@@ -111,6 +116,7 @@ def build_stream_error_frame(
             thread_id,
             has_emitted_tokens,
             exc,
+            extra={"event": "sse_stream_interrupted", "thread_id": thread_id},
         )
         return format_sse(
             "error",
@@ -126,6 +132,7 @@ def build_stream_error_frame(
         "채팅 스트림 중 처리되지 않은 오류 발생 (thread_id=%s)",
         thread_id,
         exc_info=(type(exc), exc, exc.__traceback__),
+        extra={"event": "sse_stream_error", "thread_id": thread_id},
     )
     return format_sse(
         "error",

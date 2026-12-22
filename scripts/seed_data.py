@@ -8,7 +8,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import psycopg
@@ -267,7 +267,7 @@ async def wait_for_sync_completion(
             try:
                 response = await client.get(endpoint)
                 if response.status_code == 200:
-                    payload = response.json()
+                    payload = cast(dict[str, Any], response.json())
                     last_payload = payload
                     last_error = None
 

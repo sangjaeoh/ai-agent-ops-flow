@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Collection
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal
@@ -9,6 +10,7 @@ from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 KST = timezone(timedelta(hours=9))
+PG_DSN_SCHEMES: tuple[str, ...] = ("postgresql", "postgres", "postgresql+psycopg")
 
 DEFAULT_LOCAL_DSN_PASSWORDS: frozenset[str] = frozenset(
     {
@@ -68,6 +70,16 @@ class BaseServiceSettings(BaseSettings):
         self.validate_common_startup()
         if self.is_production:
             self.validate_production_startup()
+
+
+def require_positive_finite(name: str, value: float) -> None:
+    if not math.isfinite(value) or value <= 0.0:
+        raise RuntimeError(f"{name} must be a positive finite number.")
+
+
+def require_non_negative_finite(name: str, value: float) -> None:
+    if not math.isfinite(value) or value < 0.0:
+        raise RuntimeError(f"{name} must be a non-negative finite number.")
 
 
 def validate_http_url(name: str, value: str) -> None:

@@ -66,7 +66,7 @@ class ChatService:
 
         # 분산 락 획득 전에 단명 DB 세션으로 스레드 소유권을 먼저 검증한다.
         if payload.thread_id is not None:
-            pre_snapshot = await get_thread_snapshot(graph, thread_id) if has_checkpointer(graph) else None
+            pre_snapshot = await get_thread_snapshot(graph, thread_id)
             pre_audit_owner: str | None = None
             if ops_session_factory is not None:
                 async with ops_session_factory() as session:
@@ -91,7 +91,7 @@ class ChatService:
         human_msg = HumanMessage(content=payload.message)
 
         try:
-            locked_snapshot = await get_thread_snapshot(graph, thread_id) if has_checkpointer(graph) else None
+            locked_snapshot = await get_thread_snapshot(graph, thread_id)
             locked_audit_owner: str | None = None
             if ops_session_factory is not None:
                 async with ops_session_factory() as session:
@@ -261,7 +261,7 @@ class ChatService:
         async with ops_session_factory() as session:
             audit_owner = await get_chat_thread_owner(session, thread_id)
 
-        snapshot = await get_thread_snapshot(graph, thread_id) if has_checkpointer(graph) else None
+        snapshot = await get_thread_snapshot(graph, thread_id)
         snap_exists = snapshot_exists(snapshot)
 
         if audit_owner is None and not snap_exists:

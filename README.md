@@ -8,6 +8,8 @@
 
 **10컨테이너 이벤트 기반 도메인 분리 · 5노드 Bounded ReAct 에이전트 · SQLAlchemy 2.0 Async + Alembic · LiteLLM Proxy(`ops-chat`) · 자체 호스팅 `Infinity` INT8 ONNX**로 구현한 사내 워크스페이스 Ops 허브 AI 에이전트 레퍼런스 아키텍처입니다. (패키지 릴리스 버전 `v0.1.0` · 아키텍처 세대 `v4.1`)
 
+> 팀 규칙·패키지 격리·새 슬라이스 체크리스트 정본: **[CONTRIBUTING.md](CONTRIBUTING.md)** (AI 에이전트 규칙: [`AGENTS.md`](AGENTS.md))
+
 ---
 
 ## 시스템 토폴로지 요약 (10 Resident Containers + 1 Oneshot Migration)
@@ -143,6 +145,7 @@ POSTGRES_HOST_PORT=5433 LITELLM_HOST_PORT=4001 make test-int  # 기본 통합 �
 
 ## 설계 문서 및 ADR 안내
 
+*   **[CONTRIBUTING.md](CONTRIBUTING.md)** — 5분 온보딩, 5서비스 Import 격리, 새 기능 슬라이스 체크리스트, 3계층 SRP·로깅·PR 머지 게이트 정본 ([`AGENTS.md`](AGENTS.md) 동기화)
 *   **[docs/architecture.md](docs/architecture.md)** — v4.1 아키텍처 명세 정본 (패키지 경계, 4+2 DB 매트릭스, 90s 종료 예산, 보안 위협 모델)
 *   **[아키텍처 의사결정 기록 (ADR-1~5)](docs/architecture.md#32-v41-아키텍처-의사결정-기록-4계층-5필드-adr)** — 데이터 접근·Alembic, `structlog`·관측, 기술적 예외 2경계, 기각된 외부 라이브러리 5종, **의도적 단순화 / Non-Goals (ADR-5)** 기록
 *   **[docs/designs/v4_1_standard_stack.md](docs/designs/v4_1_standard_stack.md)** — v4.1 표준 스택 정렬·Alembic·`structlog`·SDK 결합 축소 설계 기록

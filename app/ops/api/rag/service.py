@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import logging
 
-from app.ops.api.core.dependencies import OpsSessionFactory
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
 from app.ops.api.infra.retrieval_client import RetrievalClient, RetrievalServiceUnavailableError
 from app.ops.api.rag.repository import get_ops_outbox_summary
 from app.ops.api.rag.schemas import RagSyncStatusResponse
@@ -23,7 +24,7 @@ def _build_unavailable_sync_status(outbox_summary: dict[str, int]) -> RagSyncSta
 
 async def get_rag_sync_status(
     *,
-    session_factory: OpsSessionFactory,
+    session_factory: async_sessionmaker[AsyncSession],
     retrieval_client: RetrievalClient | None,
     limit: int = 20,
 ) -> RagSyncStatusResponse:

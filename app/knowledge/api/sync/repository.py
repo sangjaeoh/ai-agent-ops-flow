@@ -5,14 +5,18 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
+DEFAULT_DB_STATEMENT_TIMEOUT_MS = 3000
+
 
 async def fetch_sync_status_snapshot(
     pool: AsyncConnectionPool[Any],
     *,
     limit: int,
+    statement_timeout_ms: int = DEFAULT_DB_STATEMENT_TIMEOUT_MS,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    timeout_ms = max(1, int(statement_timeout_ms))
     async with pool.connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute("SET LOCAL statement_timeout = '3s'")
+        await cur.execute(f"SET LOCAL statement_timeout = '{timeout_ms}ms'")
         await cur.execute(
             """
             SELECT last_status, COUNT(*)::int AS cnt
