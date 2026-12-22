@@ -4,9 +4,9 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from app.ops.core.auth import get_current_user, require_admin_key, validate_auth_settings
-from app.ops.core.config import OpsSettings
-from app.ops.main import create_app
+from app.ops.api.core.auth import get_current_user, require_admin_key, validate_auth_settings
+from app.ops.api.main import create_app
+from app.ops.common.config import OpsSettings
 from app.shared.contracts.content import (
     compute_content_hash,
     format_board_post_content,

@@ -16,12 +16,12 @@ import pytest
 from app.knowledge.api.main import create_retrieval_app
 from app.knowledge.common.config import KnowledgeWorkerSettings, validate_worker_settings
 from app.knowledge.common.ml_client import MLServiceUnavailableError
-from app.knowledge.worker.indexer import KnowledgeIndexer
-from app.ops.infra.retrieval_client import RetrievalClient
-from app.ops.main import create_app
-from app.relay.config import RelaySettings
-from app.relay.main import run_relay
-from app.relay.worker import OutboxRelay
+from app.knowledge.worker.service import KnowledgeIndexer
+from app.ops.api.infra.retrieval_client import RetrievalClient
+from app.ops.api.main import create_app
+from app.ops.common.config import RelaySettings
+from app.ops.worker.main import run_relay
+from app.ops.worker.service import OutboxRelay
 from app.shared.broker.protocol import (
     EXCHANGE_KNOWLEDGE_EVENTS,
     QUEUE_DELETE,

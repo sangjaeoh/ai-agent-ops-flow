@@ -21,23 +21,23 @@ from langchain_core.messages import (
 from psycopg_pool import PoolTimeout
 from starlette.requests import ClientDisconnect
 
-from app.ops.chat import service as chat_service_module
-from app.ops.chat import sse as sse_module
-from app.ops.chat.agent.nodes.streaming import (
+from app.ops.api.chat import service as chat_service_module
+from app.ops.api.chat import sse as sse_module
+from app.ops.api.chat.agent.nodes.streaming import (
     STREAMABLE_NODES,
     extract_streamable_text,
     should_stream_chunk,
 )
-from app.ops.chat.agent.nodes.tool_execution import make_approval_id
-from app.ops.chat.schemas import ChatResumeRequest
-from app.ops.chat.service import ChatService
-from app.ops.chat.sse import GraphStreamTranslator, create_sse_stream_response
-from app.ops.chat.sse_protocol import LockReleasingStreamingResponse
-from app.ops.core.config import OpsSettings
-from app.ops.core.runtime import OpsRuntime
-from app.ops.infra.llm import ModelRouter
-from app.ops.infra.locks import InMemoryThreadLock, LockLease
-from app.ops.main import create_app
+from app.ops.api.chat.agent.nodes.tool_execution import make_approval_id
+from app.ops.api.chat.schemas import ChatResumeRequest
+from app.ops.api.chat.service import ChatService
+from app.ops.api.chat.sse import GraphStreamTranslator, create_sse_stream_response
+from app.ops.api.chat.sse_protocol import LockReleasingStreamingResponse
+from app.ops.api.core.runtime import OpsRuntime
+from app.ops.api.infra.llm import ModelRouter
+from app.ops.api.infra.locks import InMemoryThreadLock, LockLease
+from app.ops.api.main import create_app
+from app.ops.common.config import OpsSettings
 from app.shared.contracts.events import MAX_EVENT_PAYLOAD_BYTES, EventPayloadTooLargeError
 from tests.conftest import FakeStreamingChatModel
 from tests.helpers import parse_sse_events
@@ -529,9 +529,9 @@ class TestChatSseStreamingAndErrors:
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        from app.ops.infra.retrieval_client import RetrievalServiceUnavailableError
-        from app.ops.rag import service as rag_service_module
-        from app.ops.rag.service import get_rag_sync_status
+        from app.ops.api.infra.retrieval_client import RetrievalServiceUnavailableError
+        from app.ops.api.rag import service as rag_service_module
+        from app.ops.api.rag.service import get_rag_sync_status
 
         events: list[str] = []
 

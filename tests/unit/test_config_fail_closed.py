@@ -19,14 +19,13 @@ from app.knowledge.common.config import (
     validate_retrieval_settings,
     validate_worker_settings,
 )
-from app.ops.chat.repository import list_chat_history
-from app.ops.chat.sse import compute_recursion_limit
-from app.ops.core.config import OpsSettings
-from app.ops.infra.llm import ModelRouter
-from app.ops.infra.mcp_client import McpClient
-from app.ops.infra.retrieval_client import RetrievalClient
-from app.ops.policies.service import list_active_policies
-from app.relay.config import RelaySettings, validate_relay_settings
+from app.ops.api.chat.repository import list_chat_history
+from app.ops.api.chat.sse import compute_recursion_limit
+from app.ops.api.infra.llm import ModelRouter
+from app.ops.api.infra.mcp_client import McpClient
+from app.ops.api.infra.retrieval_client import RetrievalClient
+from app.ops.api.policies.service import list_active_policies
+from app.ops.common.config import OpsSettings, RelaySettings, validate_relay_settings
 from app.shared.runtime import config as shared_config
 from app.shared.runtime.config import (
     BaseServiceSettings,
@@ -271,7 +270,7 @@ class TestRuntimeContractsComposeAndStaticHygiene:
             assert len(await list_active_policies(_Sess([pol]), limit=1)) == 1  # type: ignore[arg-type]
 
     def test_compose_env_example_parity_and_static_xss_emp001_hygiene(self) -> None:
-        from app.ops.posts.schemas import PostCategory
+        from app.ops.api.posts.schemas import PostCategory
         from app.shared.contracts.events import EventPayloadTooLargeError
         from app.shared.runtime.version import APP_VERSION
         from scripts import prepare_infinity_onnx, seed_data
@@ -289,6 +288,11 @@ class TestRuntimeContractsComposeAndStaticHygiene:
 
         compose = yaml.safe_load(compose_raw)
         services = compose["services"]
+        dockerfile_raw = (ROOT_DIR / "Dockerfile").read_text(encoding="utf-8")
+        assert 'CMD ["python", "-m", "app.ops.api.server"]' in dockerfile_raw
+        assert services["outbox-relay"]["command"] == ["python", "-m", "app.ops.worker.main"]
+        assert services["rag-worker"]["command"] == ["python", "-m", "app.knowledge.worker.main"]
+        assert services["retrieval-service"]["command"] == ["python", "-m", "app.knowledge.api.main"]
         assert "api-2" not in services
         assert services["api"]["ports"] == ["${API_BIND_ADDR:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"]
         assert (

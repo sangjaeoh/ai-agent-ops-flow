@@ -6,9 +6,9 @@ import pytest
 from pgvector import Vector
 from psycopg import errors
 
-from app.ops.core.config import OpsSettings
-from app.ops.infra.locks import LockLease, RedisThreadLock
-from app.ops.main import create_app
+from app.ops.api.infra.locks import LockLease, RedisThreadLock
+from app.ops.api.main import create_app
+from app.ops.common.config import OpsSettings
 from app.shared.db.pool import (
     check_db_health,
     create_knowledge_pool,

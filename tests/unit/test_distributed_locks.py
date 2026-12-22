@@ -9,9 +9,8 @@ from langchain_core.messages import AIMessageChunk
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import NoScriptError
 
-from app.ops.core.config import OpsSettings
-from app.ops.infra.llm import ModelRouter
-from app.ops.infra.locks import (
+from app.ops.api.infra.llm import ModelRouter
+from app.ops.api.infra.locks import (
     DEFAULT_LOCK_TTL_MS,
     InMemoryThreadLock,
     LockLease,
@@ -20,7 +19,8 @@ from app.ops.infra.locks import (
     ThreadLockUnavailableError,
     lock_key_for_thread,
 )
-from app.ops.main import create_app
+from app.ops.api.main import create_app
+from app.ops.common.config import OpsSettings
 from tests.conftest import FakeStreamingChatModel
 from tests.helpers import MockAsyncRedisForLua
 

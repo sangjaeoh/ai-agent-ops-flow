@@ -237,7 +237,7 @@ services:
   outbox-relay:
     build:
       context: .
-    command: ["python", "-m", "app.relay.main"]
+    command: ["python", "-m", "app.ops.worker.main"]
     stop_grace_period: 15s
     mem_limit: 256m
     depends_on:

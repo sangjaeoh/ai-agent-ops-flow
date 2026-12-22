@@ -13,16 +13,16 @@ from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 from langfuse import Langfuse
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from app.ops.chat.agent.graph import build_ops_graph
-from app.ops.chat.agent.state import AgentContext
-from app.ops.chat.agent.tools import NO_RELEVANT_DOCUMENTS_SIGNAL, RAG_SERVICE_UNAVAILABLE_SIGNAL
-from app.ops.core.config import OpsSettings
-from app.ops.core.metrics import MetricsRegistry
-from app.ops.infra.llm import ModelRouter
-from app.ops.infra.mcp_client import McpClient
-from app.ops.infra.observability import LiteLLMAwareCallbackHandler, ObservabilityManager
-from app.ops.infra.retrieval_client import RetrievalClient
-from app.ops.main import create_app
+from app.ops.api.chat.agent.graph import build_ops_graph
+from app.ops.api.chat.agent.state import AgentContext
+from app.ops.api.chat.agent.tools import NO_RELEVANT_DOCUMENTS_SIGNAL, RAG_SERVICE_UNAVAILABLE_SIGNAL
+from app.ops.api.core.metrics import MetricsRegistry
+from app.ops.api.infra.llm import ModelRouter
+from app.ops.api.infra.mcp_client import McpClient
+from app.ops.api.infra.observability import LiteLLMAwareCallbackHandler, ObservabilityManager
+from app.ops.api.infra.retrieval_client import RetrievalClient
+from app.ops.api.main import create_app
+from app.ops.common.config import OpsSettings
 from tests.conftest import FakeStreamingChatModel
 from tests.helpers import ScriptedChatModel, parse_sse_events
 

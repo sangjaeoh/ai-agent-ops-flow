@@ -3,10 +3,11 @@ from __future__ import annotations
 import pytest
 from pgvector import Vector
 
-from app.knowledge.api.retriever import PostgresHybridRetriever, build_hybrid_rrf_sql
+from app.knowledge.api.search.repository import build_hybrid_rrf_sql
+from app.knowledge.api.search.service import PostgresHybridRetriever
 from app.knowledge.common.tokenizer import build_tsquery, extract_bigm_patterns
-from app.knowledge.worker.indexer import KnowledgeIndexer
-from app.relay.worker import OutboxRelay
+from app.knowledge.worker.service import KnowledgeIndexer
+from app.ops.worker.service import OutboxRelay
 from app.shared.broker.protocol import QUEUE_UPSERT
 from app.shared.broker.rabbitmq import RabbitMQEventConsumer, RabbitMQEventPublisher
 from app.shared.db.pool import create_knowledge_pool

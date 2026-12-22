@@ -19,11 +19,11 @@ import pytest
 from langchain_core.messages import AIMessage
 from psycopg import errors as pg_errors
 
-from app.ops.chat.agent.nodes.tool_execution import make_approval_id
-from app.ops.core.config import OpsSettings
-from app.ops.infra.llm import ModelRouter
-from app.ops.infra.mcp_client import McpClient
-from app.ops.main import create_app
+from app.ops.api.chat.agent.nodes.tool_execution import make_approval_id
+from app.ops.api.infra.llm import ModelRouter
+from app.ops.api.infra.mcp_client import McpClient
+from app.ops.api.main import create_app
+from app.ops.common.config import OpsSettings
 from mcp_server.tools.external import (
     get_kr_holidays_and_workdays_impl,
     send_team_webhook_impl,

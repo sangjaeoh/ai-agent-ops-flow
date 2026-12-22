@@ -9,14 +9,12 @@ import httpx
 import pytest
 
 from app.knowledge.api.main import create_retrieval_app
-from app.knowledge.api.retriever import (
+from app.knowledge.api.search.repository import build_hybrid_rrf_sql, build_lexical_rrf_sql
+from app.knowledge.api.search.service import (
     HybridRetriever,
     RetrievalResult,
     RetrievedChunk,
-    SearchMode,
     apply_rerank_cutoff,
-    build_hybrid_rrf_sql,
-    build_lexical_rrf_sql,
 )
 from app.knowledge.common.config import RetrievalSettings
 from app.knowledge.common.ml_client import (
@@ -27,6 +25,7 @@ from app.knowledge.common.ml_client import (
     RerankerProtocol,
     _extract_indexed_items,
 )
+from app.shared.contracts.enums import SearchMode
 from app.shared.runtime.logging import trace_id_var
 
 

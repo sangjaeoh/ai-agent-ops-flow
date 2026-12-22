@@ -12,7 +12,7 @@ from app.knowledge.common.config import (
     validate_worker_settings,
 )
 from app.knowledge.common.ml_client import LiteLLMEmbeddings
-from app.knowledge.worker.indexer import KnowledgeIndexer
+from app.knowledge.worker.service import KnowledgeIndexer
 from app.shared.broker.protocol import QUEUE_DELETE, QUEUE_UPSERT
 from app.shared.broker.rabbitmq import RabbitMQEventConsumer
 from app.shared.db.sqlalchemy import (

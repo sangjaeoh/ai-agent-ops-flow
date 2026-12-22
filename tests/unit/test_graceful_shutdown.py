@@ -10,14 +10,14 @@ import httpx
 import pytest
 from langchain_core.messages import AIMessageChunk
 
-from app.knowledge.api.runtime import RetrievalRuntime
+from app.knowledge.api.core.runtime import RetrievalRuntime
 from app.knowledge.common.config import RetrievalSettings
-from app.ops.core import runtime as ops_runtime_module
-from app.ops.core.config import OpsSettings
-from app.ops.core.runtime import OpsRuntime, run_bounded_obs_shutdown
-from app.ops.infra.llm import ModelRouter
-from app.ops.main import create_app
-from app.ops.server import DrainingUvicornServer, create_server
+from app.ops.api.core import runtime as ops_runtime_module
+from app.ops.api.core.runtime import OpsRuntime, run_bounded_obs_shutdown
+from app.ops.api.infra.llm import ModelRouter
+from app.ops.api.main import create_app
+from app.ops.api.server import DrainingUvicornServer, create_server
+from app.ops.common.config import OpsSettings
 from app.shared.http.errors import ApiError
 from tests.conftest import FakeStreamingChatModel
 from tests.helpers import parse_sse_events

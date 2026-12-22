@@ -4,7 +4,7 @@ import time
 from collections.abc import Sequence
 from typing import Any
 
-from app.ops.infra.retrieval_client import RetrievalClient
+from app.ops.api.infra.retrieval_client import RetrievalClient
 from app.shared.contracts.retrieval import SearchResponse
 from scripts.eval.config import (
     NEGATIVE_ABSTENTION_MIN_RATE,

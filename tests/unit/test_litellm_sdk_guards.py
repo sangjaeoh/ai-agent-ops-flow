@@ -17,10 +17,9 @@ from langfuse import Langfuse
 from langfuse.langchain import CallbackHandler
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from app.ops.chat.agent.graph import build_ops_graph
-from app.ops.chat.agent.state import AgentContext
-from app.ops.core.config import OpsSettings
-from app.ops.infra.llm import (
+from app.ops.api.chat.agent.graph import build_ops_graph
+from app.ops.api.chat.agent.state import AgentContext
+from app.ops.api.infra.llm import (
     LITELLM_MODEL_METADATA_KEY,
     LLMConfigurationError,
     ModelRouter,
@@ -29,11 +28,12 @@ from app.ops.infra.llm import (
     _on_litellm_request,
     _on_litellm_response,
 )
-from app.ops.infra.observability import (
+from app.ops.api.infra.observability import (
     LiteLLMAwareCallbackHandler,
     ObservabilityManager,
     normalize_model_name,
 )
+from app.ops.common.config import OpsSettings
 from app.shared.runtime.logging import trace_id_var
 from tests.conftest import FakeStreamingChatModel
 

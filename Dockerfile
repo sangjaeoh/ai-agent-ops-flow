@@ -28,4 +28,4 @@ USER appuser
 
 EXPOSE 8000
 
-CMD ["python", "-m", "app.ops.server"]
+CMD ["python", "-m", "app.ops.api.server"]

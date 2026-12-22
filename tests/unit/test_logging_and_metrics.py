@@ -15,16 +15,16 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse, StreamingResponse
 from langchain_core.messages import AIMessageChunk
 
-from app.ops.core.config import OpsSettings
-from app.ops.core.metrics import (
+from app.ops.api.core.metrics import (
     HTTP_REQUEST_DURATION_BUCKETS,
     SSE_STREAM_DURATION_BUCKETS,
     SSE_TTFT_BUCKETS,
     MetricsRegistry,
 )
-from app.ops.infra.llm import ModelRouter
-from app.ops.main import create_app
-from app.ops.server import create_server
+from app.ops.api.infra.llm import ModelRouter
+from app.ops.api.main import create_app
+from app.ops.api.server import create_server
+from app.ops.common.config import OpsSettings
 from app.shared.http.middleware import (
     DEFAULT_CSP_POLICY,
     SecurityHeadersMiddleware,

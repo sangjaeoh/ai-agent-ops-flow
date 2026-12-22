@@ -1,0 +1,56 @@
+from __future__ import annotations
+
+import uuid
+from datetime import UTC
+
+from sqlalchemy import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ops.common.models import DomainOutbox
+from app.shared.contracts.enums import OutboxStatus
+from app.shared.contracts.events import (
+    MAX_EVENT_PAYLOAD_BYTES,
+    EventPayloadTooLargeError,
+    KnowledgeSyncEvent,
+    serialize_event_checked,
+)
+from app.shared.runtime.logging import trace_id_var
+
+
+def resolve_trace_id() -> str:
+    current = (trace_id_var.get() or "").strip()
+    return current[:64] if current else uuid.uuid4().hex
+
+
+def precheck_body_size(body: str) -> None:
+    # DB 트랜잭션이나 락을 잡기 전에 200 KiB 초과 본문을 먼저 차단한다.
+    body_bytes = len(body.encode("utf-8"))
+    if body_bytes > MAX_EVENT_PAYLOAD_BYTES:
+        raise EventPayloadTooLargeError(body_bytes, MAX_EVENT_PAYLOAD_BYTES)
+
+
+async def insert_domain_outbox(session: AsyncSession, event: KnowledgeSyncEvent) -> None:
+    occurred_at_utc = (
+        event.occurred_at.astimezone(UTC)
+        if event.occurred_at.tzinfo is not None
+        else event.occurred_at.replace(tzinfo=UTC)
+    )
+    normalized_event = event.model_copy(update={"occurred_at": occurred_at_utc})
+    serialize_event_checked(normalized_event)
+    payload_dict = normalized_event.payload.model_dump(mode="json") if normalized_event.payload is not None else None
+    await session.execute(
+        insert(DomainOutbox).values(
+            event_id=normalized_event.event_id,
+            source_type=normalized_event.source_type,
+            source_key=normalized_event.source_key,
+            source_record_id=normalized_event.source_record_id,
+            source_version=normalized_event.source_version,
+            op_type=normalized_event.op_type,
+            routing_key=normalized_event.routing_key,
+            trace_id=normalized_event.trace_id,
+            payload_json=payload_dict,
+            content_hash=normalized_event.content_hash,
+            status=OutboxStatus.PENDING,
+            created_at=occurred_at_utc,
+        )
+    )
