@@ -75,7 +75,6 @@ def apply_rerank_cutoff(
     threshold: float = 0.35,
     top_k: int = 5,
 ) -> tuple[list[RetrievedChunk], bool]:
-    """리랭커 sigmoid 점수를 반영하고, 비정상·임계값 미만 항목을 제외한 뒤 내림차순으로 상위 top_k개를 반환한다."""
     if len(candidates) != len(scores):
         raise ValueError(f"Candidate/score length mismatch: {len(candidates)} != {len(scores)}")
     if top_k <= 0 or not candidates:
@@ -102,7 +101,6 @@ def format_source_id_and_doc_key(
     section_title: str,
     source_key: str | None = None,
 ) -> tuple[str, str, str]:
-    """출처 인용과 벤치마크 매칭에 쓰는 `(source_id, doc_key, title)` 튜플을 생성한다."""
     if source_type == SourceType.POLICY_DOC:
         doc_code = str(metadata.get("doc_code") or source_key or source_record_id)
         source_id = f"policy:{doc_code}:v{source_version}#c{chunk_index}"
@@ -118,7 +116,6 @@ def format_source_id_and_doc_key(
 
 
 def _build_lexical_ctes(*, has_fts: bool, has_bigm: bool) -> tuple[str, str]:
-    """하이브리드·어휘 검색에서 공통으로 쓰는 FTS GIN과 pg_bigm GIN CTE SQL을 생성한다."""
     fts_cte = (
         """
         fts_raw AS (
@@ -178,7 +175,6 @@ def _build_lexical_ctes(*, has_fts: bool, has_bigm: bool) -> tuple[str, str]:
 
 
 def build_hybrid_rrf_sql(*, has_fts: bool, has_bigm: bool) -> str:
-    """`knowledge.rag_chunks` 대상 3채널(부분 HNSW, FTS GIN, pg_bigm GIN) RRF SQL을 생성한다."""
     fts_cte, bigm_cte = _build_lexical_ctes(has_fts=has_fts, has_bigm=has_bigm)
 
     return """
@@ -232,7 +228,6 @@ def build_hybrid_rrf_sql(*, has_fts: bool, has_bigm: bool) -> str:
 
 
 def build_lexical_rrf_sql(*, has_fts: bool, has_bigm: bool) -> str:
-    """`knowledge.rag_chunks` 대상 2채널 어휘 전용(FTS GIN, pg_bigm GIN) RRF SQL을 생성한다."""
     fts_cte, bigm_cte = _build_lexical_ctes(has_fts=has_fts, has_bigm=has_bigm)
 
     return """
@@ -286,8 +281,6 @@ class HybridRetriever(Protocol):
 
 
 class PostgresHybridRetriever:
-    """PostgreSQL 17 기반 2단계 하이브리드 검색기. 3채널 부분 인덱스 RRF 후 크로스 인코더 리랭크 컷오프를 적용한다."""
-
     def __init__(
         self,
         *,

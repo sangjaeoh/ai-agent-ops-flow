@@ -9,15 +9,13 @@ from app.shared.runtime.logging import trace_id_var
 
 
 class RetrievalServiceUnavailableError(RuntimeError):
-    """`retrieval-service:8002` 연결 실패, 타임아웃, 오류 응답 시 발생한다."""
+    """retrieval-service 연결 실패, 타임아웃, 오류 응답 시 발생한다."""
 
 
 RAG_SERVICE_UNAVAILABLE_SIGNAL = "RAG_SERVICE_UNAVAILABLE"
 
 
 class RetrievalClient:
-    """Bearer 인증과 X-Trace-Id 전파를 적용한 내부 `retrieval-service:8002` 비동기 HTTP 클라이언트."""
-
     def __init__(
         self,
         *,
@@ -105,7 +103,6 @@ class RetrievalClient:
         top_k: int = 5,
         mode: SearchMode = SearchMode.HYBRID_RERANK,
     ) -> SearchResponse:
-        """`retrieval-service` 하이브리드 검색을 실행한다."""
         return await self._execute_search(query, top_k=top_k, mode=mode)
 
     async def get_sync_status(self, *, limit: int = 20) -> KnowledgeSyncStatusResponse:

@@ -1,7 +1,4 @@
-"""`ops` 스키마 선언적 베이스와 `ops.domain_outbox` 최소 ORM 모델.
-
-`app/relay`가 `app/ops` 전체 도메인 모델을 임포트하지 않고 아웃박스 테이블만 참조하도록 분리한다.
-"""
+"""app/relay가 app/ops 전체 도메인 모델을 임포트하지 않고 아웃박스만 참조하도록 분리한 모듈."""
 
 from __future__ import annotations
 
@@ -26,8 +23,6 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class OpsBase(DeclarativeBase):
-    """`ops` 스키마 도메인 테이블을 소유하는 선언적 베이스(Alembic 대상 메타데이터)."""
-
     metadata = MetaData(schema="ops")
 
 

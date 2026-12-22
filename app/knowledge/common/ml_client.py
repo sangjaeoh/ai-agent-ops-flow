@@ -15,12 +15,12 @@ DEFAULT_RERANK_ALIAS = "ops-rerank"
 
 
 class MLServiceUnavailableError(RuntimeError):
-    """LiteLLM·Infinity ML 추론이 실패하거나 응답 형식이 잘못된 경우 발생하는 Fail-Closed 예외."""
+    """LiteLLM 또는 Infinity 추론 실패나 비정상 응답 시 발생하는 예외."""
 
 
 @runtime_checkable
 class EmbeddingsProtocol(Protocol):
-    """임베딩 클라이언트 프로토콜. Knowledge 도메인을 LangChain 코어와 분리한다."""
+    """Knowledge 도메인을 LangChain 코어와 분리하기 위한 임베딩 프로토콜."""
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]: ...
 
@@ -33,8 +33,6 @@ class EmbeddingsProtocol(Protocol):
 
 @runtime_checkable
 class RerankerProtocol(Protocol):
-    """크로스 인코더 리랭커 인터페이스. 테스트에서 FakeReranker 주입에도 사용한다."""
-
     def score(self, query: str, documents: list[str]) -> list[float]: ...
 
     async def ascore(self, query: str, documents: list[str]) -> list[float]: ...
@@ -96,11 +94,7 @@ def _extract_indexed_items(
     label: str,
     allow_implicit_index: bool,
 ) -> list[dict[str, Any]]:
-    """배치 응답 배열을 원본 입력 인덱스 순으로 검증·재정렬한다.
-
-    - 임베딩(`allow_implicit_index=True`)은 `index` 필드 생략 시 배열 위치를 암묵 인덱스로 허용한다.
-    - 리랭크(`allow_implicit_index=False`)는 점수 오매핑을 막기 위해 명시적 정수 `index`를 강제한다.
-    """
+    # 임베딩은 index 생략 시 배열 위치를 허용하고, 리랭크는 점수 오매핑을 막기 위해 명시적 index를 강제한다.
     if not isinstance(payload, dict):
         raise MLServiceUnavailableError(f"{label} response body must be a JSON object.")
     raw_items = payload.get(list_key)
@@ -189,8 +183,6 @@ def _parse_rerank_response(payload: Any, *, expected_count: int) -> list[float]:
 
 
 class _LiteLLMHttpTransport:
-    """LiteLLM ML 엔드포인트용 sync/async httpx 전송·타임아웃·오류 정규화 공용 컴포넌트."""
-
     def __init__(
         self,
         *,
@@ -306,8 +298,6 @@ class _LiteLLMHttpTransport:
 
 
 class LiteLLMEmbeddings:
-    """LiteLLM Proxy `/v1/embeddings`로 Infinity 임베딩을 호출하는 클라이언트(`EmbeddingsProtocol` 구현)."""
-
     def __init__(
         self,
         *,
@@ -416,8 +406,6 @@ class LiteLLMEmbeddings:
 
 
 class LiteLLMReranker:
-    """LiteLLM Proxy `/v1/rerank`(Cohere 포맷)로 Infinity 크로스 인코더를 호출하는 리랭커 클라이언트."""
-
     def __init__(
         self,
         *,

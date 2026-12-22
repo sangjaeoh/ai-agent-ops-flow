@@ -13,8 +13,7 @@ from app.ops.chat.schemas import ChatHistoryItem
 
 logger = logging.getLogger(__name__)
 
-# Unbounded-table safety cap for internal list queries (preserves current REST API contract;
-# future cursor-based pagination can replace this bound without schema changes).
+# 무제한 전체 조회를 막기 위한 내부 안전 상한
 DEFAULT_LIST_LIMIT = 500
 
 
@@ -31,7 +30,6 @@ async def insert_chat_audit_log(
     sources_json: list[dict[str, Any]] | None = None,
     latency_ms: int | None = None,
 ) -> None:
-    """`ops.chat_audit_logs`에 append-only 감사 행을 멱등하게 기록한다."""
     normalized_turn_id = uuid.UUID(str(turn_id))
     stmt = (
         pg_insert(ChatAuditLog)
@@ -53,7 +51,6 @@ async def insert_chat_audit_log(
 
 
 async def get_chat_thread_owner(session: AsyncSession, thread_id: str) -> str | None:
-    """`ops.chat_audit_logs`에서 `thread_id`의 최초 소유자 `user_id`를 반환한다(없으면 None)."""
     owner = (
         await session.execute(
             select(ChatAuditLog.user_id)
@@ -66,7 +63,7 @@ async def get_chat_thread_owner(session: AsyncSession, thread_id: str) -> str | 
 
 
 async def get_latest_pending_turn_id(session: AsyncSession, thread_id: str) -> str | None:
-    """`thread_id`의 가장 최근 `user` turn_id를 반환한다(HITL `/resume` 감사 로그 매칭용 폴백)."""
+    # HITL /resume 시 체크포인트에 turn_id가 없을 때 감사 로그 매칭용 폴백으로 사용한다.
     turn_id = (
         await session.execute(
             select(ChatAuditLog.turn_id)
@@ -84,7 +81,6 @@ async def list_chat_history(
     *,
     limit: int = DEFAULT_LIST_LIMIT,
 ) -> list[ChatHistoryItem]:
-    """`thread_id`의 최근 대화 감사 이력(최대 `limit`건, 기본 `DEFAULT_LIST_LIMIT=500`)을 시간순(`ASC`)으로 반환한다."""
     capped_limit = max(1, limit)
     rows = list(
         (

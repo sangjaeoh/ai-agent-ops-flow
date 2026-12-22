@@ -52,7 +52,6 @@ def _extract_block_text(block: Any) -> str:
 
 
 def extract_streamable_text(message_chunk: Any) -> str:
-    """thinking·reasoning·redacted 블록과 도구 호출을 제외하고 사용자 노출 텍스트 토큰만 추출한다."""
     if not isinstance(message_chunk, AIMessage):
         return ""
     if getattr(message_chunk, "tool_calls", None) or getattr(message_chunk, "tool_call_chunks", None):
@@ -80,14 +79,12 @@ def extract_streamable_text(message_chunk: Any) -> str:
 
 
 def should_stream_chunk(node_name: str | None, message_chunk: Any) -> str:
-    """허용된 스트리밍 노드에서 나온 청크일 때만 SSE `token`으로 내보낼 텍스트를 반환한다."""
     if node_name not in STREAMABLE_NODES:
         return ""
     return extract_streamable_text(message_chunk)
 
 
 def to_clean_ai_message(response: Any) -> AIMessage:
-    """응답 객체에서 추론 블록을 제거하고 메타데이터·메시지 ID를 유지한 AIMessage를 반환한다."""
     if not isinstance(response, AIMessage):
         return AIMessage(content=str(response))
     return AIMessage(

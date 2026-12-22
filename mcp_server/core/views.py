@@ -1,5 +1,3 @@
-"""읽기 전용 `ops` 활성 VIEW 3종에 대한 SQLAlchemy Core Table 선언."""
-
 from __future__ import annotations
 
 from sqlalchemy import (

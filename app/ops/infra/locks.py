@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 LOCK_KEY_PREFIX = "lock:thread:"
 DEFAULT_LOCK_TTL_MS = 120_000
 
+# SET NX PX 획득과 owner_token 비교 후 DEL 해제를 Lua CAS로 원자 처리해 타 요청의 락 해제를 막는다.
 _ACQUIRE_LUA = """
 if redis.call("SET", KEYS[1], ARGV[1], "NX", "PX", ARGV[2]) then
     return 1
@@ -43,15 +44,13 @@ class LockLease:
 
 
 class ThreadLockConflictError(Exception):
-    """진행 중인 요청이 이미 논블로킹 스레드 락을 보유하고 있을 때 발생한다."""
-
     def __init__(self, thread_id: str) -> None:
         self.thread_id = thread_id
         super().__init__(f"Thread '{thread_id}' already has an active in-flight request.")
 
 
 class ThreadLockUnavailableError(RuntimeError):
-    """Redis 분산 락 백엔드에 연결할 수 없거나 타임아웃이 발생할 때 발생한다."""
+    """Redis 분산 락 백엔드 연결 실패나 타임아웃 시 발생한다."""
 
 
 class ThreadLock(Protocol):
@@ -67,8 +66,6 @@ class ThreadLock(Protocol):
 
 
 class RedisThreadLock:
-    """Redis Lua CAS 기반 분산 논블로킹 스레드 락(`lock:thread:{thread_id}`)."""
-
     def __init__(
         self,
         redis_url: str | None = None,
@@ -172,8 +169,6 @@ class RedisThreadLock:
 
 
 class InMemoryThreadLock:
-    """Redis 없이 결정적 단위 테스트를 실행할 때 쓰는 인메모리 CAS 스레드 락."""
-
     def __init__(self, *, ttl_ms: int = DEFAULT_LOCK_TTL_MS) -> None:
         self._ttl_ms = ttl_ms
         self._owners: dict[str, str] = {}
@@ -218,7 +213,7 @@ async def release_lock_bounded(
     *,
     timeout_sec: float = 2.0,
 ) -> None:
-    """Starlette/anyio 취소 스코프 하에서도 제한 시간 내 분산 락 해제를 보장한다."""
+    # Starlette/anyio 취소 스코프 안에서도 락 해제가 중단되지 않도록 shield로 감싼다.
     with anyio.move_on_after(timeout_sec, shield=True):
         try:
             await thread_lock.release(lease)

@@ -47,7 +47,6 @@ def _format_retrieval_section(ret: dict[str, Any]) -> list[str]:
 
 
 def format_report_text(report: dict[str, Any]) -> str:
-    """Hybrid RAG 3모드 검색 비교 벤치마크 리포트를 표와 Pass/Fail 요약 텍스트로 포맷한다."""
     lines: list[str] = [
         "=" * 84,
         f"ai-agent-ops-flow {APP_VERSION_SHORT} Hybrid RAG Retrieval Benchmark Report",

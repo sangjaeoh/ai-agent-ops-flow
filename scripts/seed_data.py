@@ -49,7 +49,6 @@ class _SeedSettings(BaseSettings):
 
 
 def resolve_default_api_url() -> str:
-    """환경변수 또는 `.env`의 `API_HOST_PORT`를 반영한 기본 Ops API URL을 반환한다."""
     port_env = os.environ.get("API_HOST_PORT", "").strip()
     if port_env.isdigit():
         return f"http://localhost:{port_env}"
@@ -57,7 +56,6 @@ def resolve_default_api_url() -> str:
 
 
 def resolve_ops_dsn(cli_dsn: str | None = None) -> str:
-    """CLI 인자, 환경변수, `.env` 순으로 OPS_DB_DSN을 결정하며 호스트 포트 오버라이드를 반영한다."""
     settings = _SeedSettings()
     return resolve_postgres_dsn(
         cli_dsn=cli_dsn,
@@ -69,7 +67,6 @@ def resolve_ops_dsn(cli_dsn: str | None = None) -> str:
 
 
 async def seed_database(dsn: str, seed_dir: Path = DEFAULT_SEED_DIR) -> dict[str, int]:
-    """직원, 사내 규정, 게시글과 초기 `ops.domain_outbox` 행을 멱등하게 적재한다."""
     employees: list[dict[str, Any]] = json.loads((seed_dir / "employees.json").read_text(encoding="utf-8"))
     policies: list[dict[str, Any]] = json.loads((seed_dir / "policies.json").read_text(encoding="utf-8"))
     posts: list[dict[str, Any]] = json.loads((seed_dir / "posts.json").read_text(encoding="utf-8"))
@@ -260,7 +257,6 @@ async def wait_for_sync_completion(
     timeout_sec: float = 60.0,
     poll_interval_sec: float = 1.0,
 ) -> dict[str, Any]:
-    """모든 문서가 동기화될 때까지 BFF `GET /api/v1/rag/sync-status`를 폴링하고 DLQ 발생 시 즉시 실패한다."""
     endpoint = f"{api_url.rstrip('/')}/api/v1/rag/sync-status"
     deadline = time.monotonic() + timeout_sec
     last_payload: dict[str, Any] = {}

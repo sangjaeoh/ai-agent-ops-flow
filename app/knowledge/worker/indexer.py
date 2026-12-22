@@ -48,7 +48,6 @@ def _chunk_and_tokenize_sync(
     chunk_overlap: int,
     default_section_title: str,
 ) -> list[_TokenizedChunk]:
-    """CPU 집약적인 청킹과 Kiwi 형태소 토크나이징을 전용 스레드 풀에서 처리한다."""
     raw_chunks: list[TextChunk] = chunk_document(
         canonical_text,
         max_chars=max_chunk_chars,
@@ -72,8 +71,6 @@ def _logical_lock_key(event: KnowledgeSyncEvent) -> str:
 
 
 class KnowledgeIndexer:
-    """Atomic Swap, 삭제 툼스톤, 실패 격리 동기화 상태를 관리하는 단조 증가 이벤트 인덱서."""
-
     def __init__(
         self,
         *,
@@ -104,7 +101,6 @@ class KnowledgeIndexer:
             self._cpu_executor.shutdown(wait=False, cancel_futures=False)
 
     async def handle_event(self, event: KnowledgeSyncEvent, ctx: DeliveryContext) -> None:
-        """`rag.index.upsert` 또는 `rag.index.delete` 큐에서 전달된 `KnowledgeSyncEvent` 1건을 처리한다."""
         try:
             if event.op_type == OpType.DELETE:
                 await self._handle_delete(event)
@@ -124,7 +120,6 @@ class KnowledgeIndexer:
         ctx: DeliveryContext,
         exc: Exception,
     ) -> Exception:
-        """실패 예외를 표준 `SyncErrorCode`와 재시도 가능 여부로 분류해 상태를 기록하고 반환한다."""
         if isinstance(exc, NonRetryableConsumerError):
             await self._record_failure_best_effort(event, ctx, error_code=exc.error_code, non_retryable=True)
             return exc
@@ -149,7 +144,7 @@ class KnowledgeIndexer:
         return RetryableConsumerError(code, str(exc))
 
     async def _is_stale_pre_embed(self, event: KnowledgeSyncEvent) -> bool:
-        """임베딩 전 경량 점검. 커밋된 SYNCED 워터마크가 이벤트 버전 이상일 때만 건너뛴다."""
+        # 커밋된 SYNCED 워터마크가 이벤트 버전 이상일 때만 임베딩 전에 건너뛴다.
         async with self._session_factory() as session:
             row = (
                 await session.execute(
@@ -200,7 +195,6 @@ class KnowledgeIndexer:
         return canonical, chunk_meta
 
     async def _embed_in_micro_batches(self, texts: list[str]) -> list[list[float]]:
-        """종료 경계 재큐잉 검사를 수행하며 청크를 마이크로 배치(기본 16건) 단위로 임베딩한다."""
         if not texts:
             return []
 
@@ -225,7 +219,6 @@ class KnowledgeIndexer:
         session: AsyncSession,
         event: KnowledgeSyncEvent,
     ) -> tuple[int, int] | None:
-        """문서 단위 advisory lock과 FOR UPDATE로 직렬화하고 현재 커밋 워터마크를 반환한다."""
         await session.execute(
             text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
             {"lock_key": _logical_lock_key(event)},
@@ -262,7 +255,7 @@ class KnowledgeIndexer:
 
     @staticmethod
     async def _upsert_rag_chunks(session: AsyncSession, chunk_rows: list[dict[str, Any]]) -> None:
-        """32건 단위 청크 배치 UPSERT를 실행한다(생성 컬럼 `tsv_content`는 제외)."""
+        # 생성 컬럼 tsv_content는 DB가 자동 갱신하므로 명시적으로 제외한다.
         for start in range(0, len(chunk_rows), UPSERT_CHUNK_BATCH_SIZE):
             batch = chunk_rows[start : start + UPSERT_CHUNK_BATCH_SIZE]
             insert_stmt = pg_insert(RagChunk).values(batch)
@@ -293,7 +286,6 @@ class KnowledgeIndexer:
         op_rank: int,
         content_hash: str | None,
     ) -> None:
-        """커밋된 SYNCED 워터마크(또는 삭제 툼스톤)를 갱신한다."""
         state_insert = pg_insert(SourceSyncState).values(
             source_type=event.source_type,
             source_key=event.source_key,
@@ -326,7 +318,7 @@ class KnowledgeIndexer:
         if event.payload is None:
             raise NonRetryableConsumerError(SyncErrorCode.INVALID_EVENT_PAYLOAD, "UPSERT event is missing payload.")
 
-        # 1단계: 임베딩 전 경량 워터마크 확인 (content_hash만으로 단락 건너뛰기 금지)
+        # 1. 임베딩 전 워터마크 확인 (content_hash만으로 건너뛰지 않는다)
         if await self._is_stale_pre_embed(event):
             logger.info(
                 "오래되었거나 중복된 UPSERT 임베딩 전 건너뜀: %s:%s v%d (rank=%d)",
@@ -343,7 +335,7 @@ class KnowledgeIndexer:
             )
             return
 
-        # 2단계: 청킹과 Kiwi 토크나이징을 전용 단일 스레드 CPU 풀에 오프로딩
+        # 2. 청킹과 Kiwi 토크나이징을 전용 CPU 스레드 풀로 오프로딩
         if self._shutdown_event is not None and self._shutdown_event.is_set():
             raise RequeueMessageError("Graceful shutdown signaled before CPU chunking/tokenization.")
         canonical_text, chunk_meta = self._build_canonical_and_metadata(event)
@@ -360,7 +352,7 @@ class KnowledgeIndexer:
             ),
         )
 
-        # 3단계: DB 트랜잭션 밖에서 마이크로 배치 임베딩 호출
+        # 3. DB 트랜잭션 밖에서 마이크로 배치 임베딩 호출
         vectors = await self._embed_in_micro_batches([c.content for c in tokenized_chunks])
         chunk_rows: list[dict[str, Any]] = [
             {
@@ -380,7 +372,7 @@ class KnowledgeIndexer:
             for chunk, vec in zip(tokenized_chunks, vectors, strict=True)
         ]
 
-        # 4단계: 짧은 직렬 쓰기 트랜잭션 (advisory lock + FOR UPDATE + 단조 버전 확인 + Atomic Swap)
+        # 4. 직렬 쓰기 트랜잭션에서 버전 확인 뒤 청크 교체
         async with self._session_factory() as session, session.begin():
             committed_order = await self._lock_and_fetch_sync_state(session, event)
             if committed_order is not None and (event.source_version, event.op_rank) <= committed_order:
@@ -426,7 +418,7 @@ class KnowledgeIndexer:
         )
 
     async def _handle_delete(self, event: KnowledgeSyncEvent) -> None:
-        """ML 호출이나 CPU 토크나이징 없이 DELETE 이벤트를 처리해 UPSERT 적체를 우회한다."""
+        # DELETE는 ML 호출과 토크나이징을 건너뛰어 UPSERT 적체와 무관하게 처리한다.
         async with self._session_factory() as session, session.begin():
             committed_order = await self._lock_and_fetch_sync_state(session, event)
             if committed_order is not None and (event.source_version, event.op_rank) <= committed_order:
@@ -447,7 +439,7 @@ class KnowledgeIndexer:
                 return
 
             deactivated_count = await self._deactivate_active_chunks(session, event)
-            # last_op_rank=1, last_content_hash=NULL 툼스톤 기록 (동일 본문 재등록 허용)
+            # 동일 본문 재등록을 허용하기 위해 last_op_rank=1, last_content_hash=NULL 툼스톤을 기록한다.
             await self._upsert_synced_state(
                 session,
                 event,
@@ -478,7 +470,7 @@ class KnowledgeIndexer:
         error_code: str,
         non_retryable: bool,
     ) -> None:
-        """커밋된 SYNCED 워터마크는 전진시키지 않은 채 FAILED·DEAD_LETTER 상태만 기록한다."""
+        # 커밋된 SYNCED 워터마크는 유지한 채 FAILED 또는 DEAD_LETTER 상태만 기록한다.
         last_status = SyncStatus.DEAD_LETTER if (ctx.will_dead_letter or non_retryable) else SyncStatus.FAILED
         next_retry_count = ctx.retry_count + 1
 

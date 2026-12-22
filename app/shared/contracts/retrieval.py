@@ -9,8 +9,6 @@ from app.shared.contracts.enums import RetrievalSignal, SearchMode, SourceType, 
 
 
 class SearchRequest(BaseModel):
-    """`retrieval-service` `/v1/search` 표준 요청 DTO."""
-
     model_config = ConfigDict(from_attributes=True, use_enum_values=True)
 
     query: str = Field(max_length=4000)
@@ -19,8 +17,6 @@ class SearchRequest(BaseModel):
 
 
 class SearchItem(BaseModel):
-    """`retrieval-service` 검색 결과 청크 1건의 정본 DTO."""
-
     model_config = ConfigDict(from_attributes=True, use_enum_values=True)
 
     source_id: str
@@ -40,8 +36,6 @@ class SearchItem(BaseModel):
 
 
 class SearchResponse(BaseModel):
-    """`retrieval-service` `/v1/search` 정본 응답 DTO."""
-
     model_config = ConfigDict(from_attributes=True, use_enum_values=True)
 
     query: str
@@ -52,8 +46,6 @@ class SearchResponse(BaseModel):
 
 
 class WorkerSyncCounts(BaseModel):
-    """`knowledge.source_sync_state` 상태별 집계 건수."""
-
     model_config = ConfigDict(from_attributes=True, use_enum_values=True)
 
     synced: int = 0
@@ -62,8 +54,6 @@ class WorkerSyncCounts(BaseModel):
 
 
 class SourceSyncStateSummary(BaseModel):
-    """최근 갱신된 문서별 Knowledge 동기화 상태 요약."""
-
     model_config = ConfigDict(from_attributes=True, use_enum_values=True)
 
     source_type: str
@@ -77,8 +67,6 @@ class SourceSyncStateSummary(BaseModel):
 
 
 class KnowledgeSyncStatusResponse(BaseModel):
-    """`retrieval-service` `/v1/sync-status` 정본 응답 DTO."""
-
     model_config = ConfigDict(from_attributes=True, use_enum_values=True)
 
     worker_counts: WorkerSyncCounts

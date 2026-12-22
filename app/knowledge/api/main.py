@@ -57,8 +57,6 @@ class RetrievalReadyResponse(BaseModel):
 
 @dataclass(slots=True)
 class RetrievalRuntime:
-    """`retrieval-service` 프로세스의 DB 풀·임베딩·리랭커·검색기 수명주기 컨테이너."""
-
     settings: RetrievalSettings
     knowledge_pool: AsyncConnectionPool[Any] | None = None
     embeddings: EmbeddingsProtocol | None = None

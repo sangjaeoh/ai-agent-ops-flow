@@ -36,7 +36,6 @@ HITL_REJECTED_FALLBACK_SYSTEM_PROMPT = (
 
 
 def build_ops_system_prompt(*, current_kst: datetime | None = None) -> str:
-    """KST 시각, 비신뢰 데이터 격리, Fail-Closed 규칙이 포함된 Ops ReAct 시스템 프롬프트를 생성한다."""
     ts = current_kst or now_kst()
     weekday_ko = _KOREAN_WEEKDAYS[ts.weekday()]
     formatted_now = f"{ts.strftime('%Y-%m-%d %H:%M')} ({weekday_ko}) KST"

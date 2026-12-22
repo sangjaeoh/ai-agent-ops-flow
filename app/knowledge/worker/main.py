@@ -33,7 +33,6 @@ def _touch_heartbeat(path: Path | None) -> None:
 
 
 async def _heartbeat_loop(path: Path | None, shutdown_event: asyncio.Event) -> None:
-    """유휴 상태에서도 10초마다 워커 하트비트 파일을 갱신한다."""
     _touch_heartbeat(path)
     while not shutdown_event.is_set():
         with suppress(TimeoutError):
@@ -85,7 +84,7 @@ async def run_worker(settings: KnowledgeWorkerSettings | None = None) -> None:
         shutdown_event=shutdown_event,
     )
 
-    # 독립 AMQP 컨슈머·채널로 DELETE 처리가 UPSERT 적체에 막히지 않게 분리한다.
+    # 독립 컨슈머와 채널로 DELETE가 UPSERT 적체에 막히지 않게 분리한다.
     # 임베딩 배치 타임아웃(30s)과 Docker stop_grace_period(40s) 사이에 맞춰 드레인 한도를 33s로 둔다.
     upsert_consumer = RabbitMQEventConsumer(
         cfg.rabbitmq_url,
@@ -102,7 +101,7 @@ async def run_worker(settings: KnowledgeWorkerSettings | None = None) -> None:
     try:
         await probe_engine_startup(worker_engine, timeout_sec=5.0)
 
-        # `rabbitmq-diagnostics ping` 성공 직후 :5672 리스너가 아직 바인딩 중일 수 있어 백오프로 재시도한다.
+        # rabbitmq-diagnostics ping 성공 직후 :5672 리스너가 아직 바인딩 중일 수 있어 백오프로 재시도한다.
         backoff_sec = 1.0
         while not shutdown_event.is_set():
             try:

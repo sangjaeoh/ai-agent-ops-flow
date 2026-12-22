@@ -1,7 +1,6 @@
-"""`app/` 서비스 공용 SQLAlchemy 2.0 Async 엔진·세션·헬스체크 유틸리티.
+"""공용 SQLAlchemy 2.0 Async 엔진 유틸리티.
 
-`api`, `outbox-relay`, `rag-worker`, `migrations/env.py`에서 사용한다.
-`retrieval-service`는 `sqlalchemy` 격리 규칙을 지키기 위해 이 모듈을 임포트하지 않는다.
+retrieval-service는 sqlalchemy 격리 규칙을 지키기 위해 이 모듈을 임포트하지 않는다.
 """
 
 from __future__ import annotations
@@ -28,7 +27,6 @@ DEFAULT_CONNECT_TIMEOUT_SEC = 5
 
 
 def to_sqlalchemy_psycopg_dsn(dsn: str) -> str:
-    """PostgreSQL DSN을 `postgresql+psycopg://` 형식으로 멱등 정규화한다."""
     stripped = dsn.strip()
     if not stripped:
         raise ValueError("Database DSN must not be blank.")
@@ -54,7 +52,6 @@ def create_async_pg_engine(
     pool_use_lifo: bool = True,
     query_cache_size: int = DEFAULT_QUERY_CACHE_SIZE,
 ) -> AsyncEngine:
-    """PgBouncer Transaction Pooling과 호환되는 SQLAlchemy 2.0 AsyncEngine(`psycopg 3`)을 생성한다."""
     return create_async_engine(
         to_sqlalchemy_psycopg_dsn(dsn),
         pool_size=pool_size,
@@ -65,6 +62,7 @@ def create_async_pg_engine(
         pool_use_lifo=pool_use_lifo,
         query_cache_size=query_cache_size,
         connect_args={
+            # PgBouncer Transaction Pooling 호환을 위해 prepared statement를 비활성화한다.
             "prepare_threshold": None,
             "connect_timeout": DEFAULT_CONNECT_TIMEOUT_SEC,
         },
@@ -72,7 +70,6 @@ def create_async_pg_engine(
 
 
 def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    """`expire_on_commit=False`, `autoflush=False` 설정의 `AsyncSession` 팩토리를 생성한다."""
     return async_sessionmaker(
         bind=engine,
         class_=AsyncSession,
@@ -82,8 +79,6 @@ def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSessi
 
 
 async def probe_engine_startup(engine: AsyncEngine, *, timeout_sec: float = 5.0) -> None:
-    """서비스 기동 시 `SELECT 1`을 즉시 실행해 DB 연결 이상을 빠르게 감지한다."""
-
     async def _probe() -> None:
         async with engine.connect() as conn:
             result = await conn.execute(text("SELECT 1"))
@@ -98,7 +93,6 @@ async def check_engine_health(
     *,
     timeout_sec: float = 3.0,
 ) -> tuple[bool, str | None]:
-    """`asyncio.wait_for` 상한 안에서 AsyncEngine 준비 상태를 점검한다."""
     if engine is None:
         return False, "engine_not_initialized"
 

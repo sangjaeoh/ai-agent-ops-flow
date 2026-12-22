@@ -56,7 +56,6 @@ __all__ = [
 
 
 def _validate_source_items(raw_sources: list[Any], *, thread_id: str) -> list[SourceItemPayload]:
-    """상태 델타에 담긴 출처 목록을 검증하고 잘못된 항목은 건너뛴다."""
     validated: list[SourceItemPayload] = []
     for src in raw_sources:
         if not isinstance(src, dict) or not src.get("source_id"):
@@ -102,7 +101,6 @@ async def _persist_assistant_audit_log(
     metrics: MetricsRegistry | None,
     route: str | None = None,
 ) -> str | None:
-    """어시스턴트 응답 감사 로그를 저장하고 실패 시 SSE error 프레임을 반환한다."""
     try:
         async with session_factory() as session:
             await insert_chat_audit_log(
@@ -139,8 +137,6 @@ async def _persist_assistant_audit_log(
 
 
 class GraphStreamTranslator:
-    """LangGraph `messages`/`updates` 이벤트를 SSE 프레임과 최종 턴 상태로 변환한다."""
-
     def __init__(
         self,
         *,
@@ -253,13 +249,10 @@ class GraphStreamTranslator:
 
 
 def compute_recursion_limit(max_iterations: int) -> int:
-    """`max_iterations` 설정에 맞춰 LangGraph `recursion_limit` 하한(25)을 동적으로 계산한다."""
     return max(25, max_iterations * 4 + 10)
 
 
 class GuardedSseStreamRunner:
-    """드레인 취소, keepalive, Langfuse 스팬을 조율하는 SSE 스트림 실행기."""
-
     def __init__(
         self,
         *,
@@ -295,7 +288,7 @@ class GuardedSseStreamRunner:
         self._ttft_route_path = "/api/v1/chat/resume" if span_name == "chat_resume" else "/api/v1/chat/stream"
 
     async def _produce_graph_stream(self, part_queue: asyncio.Queue[tuple[str, Any]]) -> None:
-        """전용 프로듀서 태스크 내부에 OTel `trace_span` 컨텍스트를 고정해 그래프 이벤트를 큐에 적재한다."""
+        # OTel trace_span 컨텍스트를 전용 프로듀서 태스크에 고정해 제너레이터 종료 시 누수를 막는다.
         try:
             with self._obs.trace_span(
                 trace_id=self._trace_id,
@@ -452,12 +445,12 @@ class GuardedSseStreamRunner:
         if abort_frame is not None:
             return ("abort", abort_frame, active_get)
         if not done_tasks:
-            # keepalive 타임아웃이 나도 프레임 유실을 막기 위해 `active_get`을 유지한다.
+            # keepalive 타임아웃이 나도 프레임 유실을 막기 위해 active_get을 유지한다.
             return ("keepalive", ": keepalive\n\n", active_get)
         if active_get in done_tasks:
             return ("item", active_get.result(), None)
 
-        # 프로듀서가 종료되었으므로 이미 큐에 들어온 항목이 `active_get`으로 전달되도록 한 틱 양보한다.
+        # 프로듀서가 종료되었으므로 이미 큐에 들어온 항목이 active_get으로 전달되도록 한 틱 양보한다.
         await asyncio.sleep(0)
         if active_get.done():
             return ("item", active_get.result(), None)
@@ -561,10 +554,10 @@ class GuardedSseStreamRunner:
                 ).model_dump(),
             )
         finally:
-            # Starlette/anyio 레벨 트리거 취소 스코프 하에서도 프로듀서 태스크가 단 한 번만 취소되고
-            # 락 해제 전에 정상 정리(DB 풀 반환·OTel trace_span 종료)를 마치도록 제한 시간 동안 보호한다.
+            # Starlette/anyio 취소 스코프 안에서도 프로듀서 태스크가 한 번만 취소되고
+            # 락 해제 전에 DB 풀 반환과 OTel trace_span 종료를 마치도록 제한 시간 동안 보호한다.
             with anyio.move_on_after(2.0, shield=True):
-                # part_queue(maxsize=32) 포화 데드락을 방지하기 위해 프로듀서 태스크를 가장 먼저 취소한다.
+                # part_queue(maxsize=32) 포화 데드락을 막기 위해 프로듀서 태스크를 먼저 취소한다.
                 await _cancel_task(stream_task)
                 await _cancel_task(get_task)
                 await _cancel_task(cancel_wait_task)

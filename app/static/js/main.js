@@ -71,7 +71,7 @@ function syncAdminKeyPersistence(value) {
       window.sessionStorage.removeItem(ADMIN_KEY_SESSION);
     }
   } catch {
-    // Ignore storage unavailability
+    // sessionStorage를 쓸 수 없는 환경은 무시
   }
 }
 

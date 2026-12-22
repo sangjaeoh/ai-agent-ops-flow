@@ -15,8 +15,6 @@ StopReason = Literal["completed", "max_iterations_exceeded", "hitl_rejected"]
 
 
 class AgentNode(StrEnum):
-    """Ops 에이전트 StateGraph 노드 식별자."""
-
     PREPARE_TURN = "prepare_turn"
     AGENT_REASONER = "agent_reasoner"
     EXECUTE_READ_TOOLS = "execute_read_tools"
@@ -25,8 +23,6 @@ class AgentNode(StrEnum):
 
 
 class AgentState(TypedDict, total=False):
-    """HITL 승인 대기와 현재 턴 실행 상태를 포함한 LangGraph 대화 상태."""
-
     messages: Annotated[list[AnyMessage], add_messages]
     turn_id: str
     turn_messages: list[AnyMessage]
@@ -38,8 +34,6 @@ class AgentState(TypedDict, total=False):
 
 @dataclass
 class AgentContext:
-    """LangGraph `context_schema`로 전달하는 요청별 실행 컨텍스트."""
-
     user_id: str
     thread_id: str
     turn_id: str = ""
@@ -50,14 +44,12 @@ class AgentContext:
 
 
 def get_context(runtime: Runtime[AgentContext]) -> AgentContext:
-    """LangGraph 런타임에서 `AgentContext`를 반환하고 미지정 시 안전한 기본값을 제공한다."""
     if runtime.context is not None:
         return runtime.context
     return AgentContext(user_id="", thread_id="default")
 
 
 def get_last_ai_turn_message(turn_messages: Sequence[AnyMessage]) -> AIMessage | None:
-    """현재 턴 메시지 시퀀스에서 가장 마지막 `AIMessage`를 반환한다."""
     for msg in reversed(turn_messages):
         if isinstance(msg, AIMessage):
             return msg
@@ -68,7 +60,6 @@ def dedupe_sources(
     existing: list[dict[str, Any]],
     new_items: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """`source_id` 기준으로 중복을 제거하며 가장 높은 점수의 출처 항목을 유지한다."""
     by_id: dict[str, dict[str, Any]] = {}
     for item in [*existing, *new_items]:
         source_id = str(item.get("source_id", ""))

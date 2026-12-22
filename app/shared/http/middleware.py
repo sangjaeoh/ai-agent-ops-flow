@@ -16,7 +16,6 @@ OnRequestCompleteCallback = Callable[[Scope, int, float, str], None]
 
 
 def resolve_trace_id(header_value: str | None) -> str:
-    """소문자 32자리 16진수 W3C trace_id를 반환하고, 비어 있거나 형식이 맞지 않으면 새 uuid4 hex를 발급한다."""
     incoming = (header_value or "").strip()
     if incoming and _HEX_32_RE.fullmatch(incoming):
         return incoming.lower()
@@ -38,8 +37,6 @@ DEFAULT_CSP_EXEMPT_PATHS: tuple[str, ...] = ("/docs", "/docs/oauth2-redirect", "
 
 
 class SecurityHeadersMiddleware:
-    """X-Content-Type-Options, X-Frame-Options, Referrer-Policy 및 경로별 CSP를 주입하는 순수 ASGI 미들웨어."""
-
     def __init__(
         self,
         app: ASGIApp,
@@ -81,8 +78,6 @@ class SecurityHeadersMiddleware:
 
 
 class TraceIdMiddleware:
-    """정규화한 W3C X-Trace-Id 전파와 요청 완료 콜백을 처리하는 순수 ASGI 미들웨어."""
-
     def __init__(
         self,
         app: ASGIApp,

@@ -30,7 +30,6 @@ _VENDOR_PREFIXES = (
 
 
 def normalize_model_name(raw_name: str | None) -> str | None:
-    """Langfuse 모델명 정규화를 위해 LiteLLM 벤더 접두사를 반복 제거한다."""
     cleaned = raw_name.strip() if raw_name else ""
     while cleaned:
         matched = next((p for p in _VENDOR_PREFIXES if cleaned.startswith(p)), None)
@@ -41,8 +40,6 @@ def normalize_model_name(raw_name: str | None) -> str | None:
 
 
 class LiteLLMAwareCallbackHandler(CallbackHandler):
-    """LLMResult 깊은 복사본에 LiteLLM 실제 모델명을 귀속하는 Langfuse v5 CallbackHandler."""
-
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.last_raw_model: str | None = None
@@ -62,6 +59,7 @@ class LiteLLMAwareCallbackHandler(CallbackHandler):
         )
         raw_model = next((c.strip() for c in candidates if isinstance(c, str) and c.strip()), None)
         normalized = normalize_model_name(raw_model)
+        # 원본 LLMResult를 오염시키지 않기 위해 깊은 복사본에 실제 모델명을 기록한다.
         patched = response.model_copy(deep=True)
         if patched.llm_output is None:
             patched.llm_output = {}
@@ -76,8 +74,6 @@ class LiteLLMAwareCallbackHandler(CallbackHandler):
 
 
 class ObservabilityManager:
-    """자격증명이 없거나 초기화·전송에 실패하면 No-Op으로 동작하는 비침투 Langfuse v5 어댑터."""
-
     def __init__(self, settings: OpsSettings) -> None:
         self._client: Langfuse | None = None
         self._public_key: str | None = None

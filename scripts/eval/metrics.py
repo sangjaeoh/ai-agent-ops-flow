@@ -7,11 +7,7 @@ from app.shared.contracts.retrieval import SearchItem, SearchResponse
 
 
 def normalize_doc_key(item: SearchItem | dict[str, Any]) -> str:
-    """검색 결과를 골든셋 표준 `doc_key`(`policy:{code}`, `post:{seed_key}`)로 정규화한다.
-
-    `SearchItem` 객체와 원본 JSON dict를 모두 처리하며, `post:{id}` 항목은
-    `metadata["seed_key"]`가 있으면 이를 우선 사용해 골든셋 매칭을 결정적으로 유지한다.
-    """
+    # post 항목은 metadata["seed_key"]를 우선 사용해 골든셋 매칭을 결정적으로 유지한다.
     source_record_id: Any
     if isinstance(item, SearchItem):
         source_type = str(item.source_type)
@@ -59,7 +55,6 @@ def compute_hit_at_k(
     *,
     k: int = 5,
 ) -> float:
-    """상위 K개 결과에 기대 문서 키가 하나 이상 포함되면 1.0, 아니면 0.0을 반환한다."""
     if not expected_doc_keys or k <= 0:
         return 0.0
     expected = set(expected_doc_keys)
@@ -72,7 +67,6 @@ def compute_all_expected_hit_at_k(
     *,
     k: int = 5,
 ) -> float:
-    """상위 K개 결과에 기대 문서 키가 모두 포함되면 1.0, 아니면 0.0을 반환한다(multi_doc_cross 평가용)."""
     if not expected_doc_keys or k <= 0:
         return 0.0
     top_set = set(retrieved_doc_keys[:k])
@@ -83,7 +77,6 @@ def compute_mrr(
     retrieved_doc_keys: Sequence[str],
     expected_doc_keys: Sequence[str],
 ) -> float:
-    """처음 일치한 기대 문서 키의 역순위(1/rank)를 반환하고, 없으면 0.0을 반환한다."""
     if not expected_doc_keys:
         return 0.0
     expected = set(expected_doc_keys)

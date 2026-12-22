@@ -23,7 +23,6 @@ from mcp_server.tools.registry import (
 
 
 def create_mcp_server(settings: McpServerSettings | None = None) -> FastMCP:
-    """StaticTokenVerifier 인증과 5개 도구를 등록한 독립 FastMCP 서버를 생성한다."""
     cfg = settings or McpServerSettings()
     validate_mcp_settings(cfg)
     webhook_channels = parse_webhook_channels(cfg.webhook_channels_json)

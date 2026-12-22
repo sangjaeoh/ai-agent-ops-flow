@@ -22,7 +22,6 @@ class TextChunk:
 
 
 def _split_into_sections(normalized: str, default_section_title: str) -> list[tuple[str, str]]:
-    """마크다운 제목(`^#{1,3} `)과 규정 조항(`^제\\d+조`) 경계 기준으로 본문을 섹션으로 나눈다."""
     lines = normalized.splitlines()
     raw_sections: list[tuple[int | None, str, list[str]]] = []
     current_level: int | None = None
@@ -51,7 +50,7 @@ def _split_into_sections(normalized: str, default_section_title: str) -> list[tu
     if current_lines:
         raw_sections.append((current_level, current_title, current_lines))
 
-    # 문서 최상단 단독 H1 제목(예: `# 사내 경비 규정 (POL-EXPENSE)`)은 하위 섹션 앞에 유지한다.
+    # 문서 최상단의 단독 H1 제목은 문맥 유지를 위해 각 하위 섹션 앞에 붙인다.
     doc_header_line: str | None = None
     if len(raw_sections) > 1:
         first_level, _first_title, first_lines = raw_sections[0]
@@ -73,7 +72,6 @@ def _split_into_sections(normalized: str, default_section_title: str) -> list[tu
 
 
 def _split_long_section(text: str, *, max_chars: int, overlap: int) -> list[str]:
-    """`max_chars`를 넘는 섹션을 단락·문장 경계 우선으로 겹치게 분할한다."""
     if len(text) <= max_chars:
         return [text]
 
@@ -117,7 +115,6 @@ def chunk_document(
     overlap: int = 80,
     default_section_title: str = "",
 ) -> list[TextChunk]:
-    """마크다운·규정·게시글 본문을 제목과 조항 우선으로 청킹한다(기본 500자, 겹침 80자)."""
     if max_chars <= 0:
         raise ValueError("max_chars must be positive")
     if overlap < 0 or overlap >= max_chars:

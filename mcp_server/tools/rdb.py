@@ -37,7 +37,7 @@ async def get_employee_profile_impl(
     *,
     emp_code: str,
 ) -> dict[str, Any]:
-    """기본 테이블에 접근하지 않고 `ops.v_employee_ops_profile` 뷰만 조회한다."""
+    # mcp_readonly 권한은 기본 테이블 대신 활성 읽기 전용 VIEW만 조회한다.
     code = emp_code.strip()
     if not code:
         raise ValueError("emp_code must not be blank.")
@@ -82,7 +82,6 @@ async def get_board_stats_impl(
     days: int = 30,
     category: str | None = None,
 ) -> dict[str, Any]:
-    """`ops.v_active_board_posts` 뷰에서만 활성 게시글 통계를 집계한다."""
     if days < 1 or days > 365:
         raise ValueError("days must be between 1 and 365.")
 
@@ -138,7 +137,6 @@ async def list_active_policies_impl(
     *,
     limit: int = DEFAULT_POLICIES_LIMIT,
 ) -> list[dict[str, Any]]:
-    """`ops.v_active_policies` 뷰에서만 활성 사내 규정 목록을 조회한다(안전 상한 적용)."""
     capped_limit = max(1, limit)
     stmt = (
         select(

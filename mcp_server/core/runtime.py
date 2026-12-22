@@ -21,8 +21,6 @@ _HEX_32_RE = re.compile(r"^[0-9a-fA-F]{32}$")
 
 @dataclass(slots=True)
 class McpRuntime:
-    """독립 FastMCP 서버의 DB 엔진과 공유 HTTP 클라이언트 수명주기 상태."""
-
     engine: AsyncEngine | None = None
     http_client: httpx.AsyncClient | None = None
 

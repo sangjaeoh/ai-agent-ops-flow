@@ -11,12 +11,10 @@ from app.shared.contracts.enums import OpType, SourceType
 
 ROUTING_KEY_UPSERT = "ops.knowledge.upsert"
 ROUTING_KEY_DELETE = "ops.knowledge.delete"
-MAX_EVENT_PAYLOAD_BYTES = 204_800  # 200 KiB UTF-8 이벤트 크기 상한
+MAX_EVENT_PAYLOAD_BYTES = 204_800  # 200 KiB
 
 
 class EventPayloadTooLargeError(ValueError):
-    """직렬화한 KnowledgeSyncEvent가 200 KiB UTF-8 제한을 초과할 때 발생한다."""
-
     def __init__(self, actual_bytes: int, max_bytes: int = MAX_EVENT_PAYLOAD_BYTES) -> None:
         self.actual_bytes = actual_bytes
         self.max_bytes = max_bytes
@@ -42,8 +40,6 @@ class EventPayload(BaseModel):
 
 
 class KnowledgeSyncEvent(BaseModel):
-    """Ops 아웃박스와 Knowledge 워커가 주고받는 표준 이벤트 모델."""
-
     event_id: UUID = Field(default_factory=uuid4)
     source_type: SourceType
     source_key: str = Field(min_length=1, max_length=64)
@@ -84,7 +80,6 @@ def serialize_event_checked(
     *,
     max_bytes: int = MAX_EVENT_PAYLOAD_BYTES,
 ) -> bytes:
-    """KnowledgeSyncEvent를 UTF-8 JSON으로 직렬화하고 200 KiB 상한을 검증한다."""
     encoded = json.dumps(event.model_dump(mode="json"), ensure_ascii=False).encode("utf-8")
     if len(encoded) > max_bytes:
         raise EventPayloadTooLargeError(actual_bytes=len(encoded), max_bytes=max_bytes)

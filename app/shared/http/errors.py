@@ -24,8 +24,6 @@ _STATUS_CODE_MAP: dict[int, str] = {
 
 
 class ApiError(Exception):
-    """`{"code": ..., "detail": ...}` 형식으로 직렬화하는 HTTP API 예외."""
-
     def __init__(
         self,
         *,
@@ -57,8 +55,6 @@ def format_validation_errors(errors: Any) -> str:
 
 
 def register_common_error_handlers(app: FastAPI) -> None:
-    """`{"code", "detail"}` 응답 형식을 강제하는 공통 HTTP 예외 핸들러를 등록한다."""
-
     @app.exception_handler(ApiError)
     async def handle_api_error(_request: Request, exc: ApiError) -> JSONResponse:
         return JSONResponse(

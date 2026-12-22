@@ -39,7 +39,6 @@ _REJECTED_FOLLOWUP_WRITE_TEXT = (
 
 
 def make_approval_id(thread_id: str, tool_call_id: str) -> str:
-    """HITL 승인과 Webhook 멱등성 키에 공통으로 쓰는 결정적 SHA-256 식별자를 생성한다."""
     digest = hashlib.sha256(tool_call_id.encode("utf-8")).hexdigest()[:16]
     return f"{thread_id}:{digest}"
 
@@ -92,7 +91,6 @@ async def _invoke_read_tool(
     tool_call_id: str,
     invoke_args: dict[str, Any],
 ) -> tuple[ToolMessage, list[dict[str, Any]]]:
-    """MCP 읽기 도구와 하이브리드 RAG 검색 도구가 공유하는 단일 실행 경로."""
     if tool is None:
         detail = f"Tool '{tool_name}' is not available."
         return (
@@ -231,8 +229,6 @@ async def _run_write_decision(
 
 
 class ToolExecutionNodes:
-    """읽기·RAG 실행 노드, 단건 HITL 쓰기 승인 노드, 조건부 라우터를 묶는 노드 집합."""
-
     def __init__(self, *, tool_provider: Callable[[], Awaitable[list[BaseTool]]]) -> None:
         self._tool_provider = tool_provider
 

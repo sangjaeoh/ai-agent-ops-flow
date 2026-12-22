@@ -42,7 +42,7 @@ async def run_bounded_obs_shutdown(
     *,
     timeout_sec: float = OBS_SHUTDOWN_TIMEOUT_SEC,
 ) -> bool:
-    """동기 Langfuse 종료 호출을 데몬 스레드로 격리해 제한 시간 안에 종료한다."""
+    # 동기 Langfuse 종료가 이벤트 루프를 막지 않도록 데몬 스레드에서 제한 시간만 대기한다.
     if not obs.enabled:
         return True
     loop = asyncio.get_running_loop()
@@ -72,11 +72,10 @@ async def run_bounded_obs_shutdown(
 
 @dataclass
 class OpsRuntime:
-    """`api` 프로세스의 영속 런타임 컨테이너.
+    """api 프로세스의 영속 런타임 컨테이너.
 
-    `create_app()` 시점에 1회 생성되어 `app.state.runtime`에 영구 부착되며,
-    `lifespan()`은 동일 인스턴스를 in-place 초기화·종료한다.
-    영구 드레인 상태(`is_draining`, `drain_event`, `sse_cancel_event`)는 절대 재할당하지 않는다.
+    create_app()에서 한 번 생성해 app.state.runtime에 두고, lifespan()은 같은 인스턴스를 in-place 초기화한다.
+    드레인 상태(is_draining, drain_event, sse_cancel_event)는 재할당하지 않는다.
     """
 
     settings: OpsSettings
@@ -85,7 +84,6 @@ class OpsRuntime:
     drain_event: asyncio.Event = field(default_factory=asyncio.Event)
     sse_cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
 
-    # Lifespan-initialized handles
     ops_engine: AsyncEngine | None = None
     ops_session_factory: async_sessionmaker[AsyncSession] | None = None
     langgraph_pool: AsyncConnectionPool[Any] | None = None
@@ -98,7 +96,7 @@ class OpsRuntime:
     graph: Any | None = None
     _drain_watcher: asyncio.Task[None] | None = None
 
-    # Resource ownership flags (prevent closing caller-injected test fixtures)
+    # 외부에서 주입한 테스트 픽스처를 닫지 않기 위한 소유권 플래그
     _owns_router: bool = False
     _owns_retrieval: bool = False
     _owns_mcp: bool = False
@@ -116,7 +114,7 @@ class OpsRuntime:
         open_db_pool: bool = True,
         open_redis: bool = True,
     ) -> None:
-        """런타임 리소스를 in-place 초기화한다. 모든 핸들은 첫 `await` 직전에 바인딩해 부분 기동 누수를 차단한다."""
+        # 부분 기동 시 누수를 막기 위해 리소스 핸들은 첫 await 직전에 바인딩한다.
         configure_logging(
             self.settings.service_name,
             self.settings.log_level,
@@ -210,7 +208,6 @@ class OpsRuntime:
         self._drain_watcher = asyncio.create_task(_watch_drain(), name="ops-drain-watcher")
 
     def begin_drain(self, loop: asyncio.AbstractEventLoop | None = None) -> None:
-        """SIGTERM 수신 시 `/ready` 503 전환 및 드레인 타이머 기동을 스레드 안전하게 전파한다."""
         self.is_draining = True
         if loop is None:
             self.drain_event.set()
@@ -220,7 +217,6 @@ class OpsRuntime:
                 loop.call_soon_threadsafe(self.drain_event.set)
 
     async def aclose(self) -> None:
-        """90초 종료 예산(73s < 90s) 내에서 드레인 워처·Langfuse·소유 리소스를 정리한다."""
         if self._drain_watcher is not None:
             self._drain_watcher.cancel()
             with suppress(asyncio.CancelledError):

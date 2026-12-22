@@ -35,12 +35,11 @@ _RETRYABLE_UPSTREAM_HTTP_STATUSES: frozenset[int] = frozenset({408, 429, 500, 50
 
 
 def format_sse(event: str, payload: dict[str, Any]) -> str:
-    """RFC 8259 엄격 JSON(NaN/Infinity 금지)으로 단일 SSE 프레임을 직렬화한다."""
+    # NaN이나 Infinity가 SSE JSON을 깨뜨리지 않도록 allow_nan=False를 유지한다.
     return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False, allow_nan=False)}\n\n"
 
 
 def is_stream_interruption_error(exc: Exception) -> bool:
-    """업스트림 LLM 스트림 단절이나 재시도 가능한 5xx/429/408 오류인지 판별한다."""
     if isinstance(exc, _STREAM_INTERRUPTION_ERRORS):
         return True
     if isinstance(exc, APIStatusError):
@@ -55,8 +54,6 @@ def is_stream_interruption_error(exc: Exception) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class SseRuntimeConfig:
-    """매 스트림 시작 시 `OpsSettings`에서 동적으로 읽어오는 SSE 실행 파라미터."""
-
     max_iterations: int
     history_window_turns: int
     keepalive_timeout: float | None
@@ -78,7 +75,6 @@ def build_stream_error_frame(
     has_emitted_tokens: bool,
     metrics: MetricsRegistry | None,
 ) -> str:
-    """그래프 스트림 실행 중 발생한 예외를 로깅하고 표준 SSE `error` 프레임으로 변환한다."""
     if isinstance(exc, DB_POOL_TIMEOUT_ERRORS):
         if metrics is not None:
             metrics.db_pool_exhausted_total.inc()
@@ -143,8 +139,6 @@ def build_stream_error_frame(
 
 
 class LockReleasingStreamingResponse(StreamingResponse):
-    """분산 ThreadLock 리스 해제와 활성 SSE 연결 게이지 관리를 전담하는 StreamingResponse."""
-
     def __init__(
         self,
         *args: Any,

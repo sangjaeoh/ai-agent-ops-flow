@@ -77,7 +77,6 @@ _UVICORN_LOGGER_NAMES: tuple[str, ...] = ("uvicorn", "uvicorn.error", "uvicorn.a
 
 
 def is_sensitive_key(key: str) -> bool:
-    """로그 필드 키가 마스킹 대상 민감 키인지 판별한다."""
     normalized = key.strip().lower().replace("-", "_")
     if normalized in _NON_SENSITIVE_EXACT_KEYS or normalized.endswith(_NON_SENSITIVE_SUFFIXES):
         return False
@@ -85,12 +84,10 @@ def is_sensitive_key(key: str) -> bool:
 
 
 def mask_dsn_credentials(text: str) -> str:
-    """문자열에 포함된 `scheme://user:pass@` 자격증명을 `://[REDACTED]@`로 치환한다."""
     return _DSN_CREDENTIAL_RE.sub(f"://{REDACTED_VALUE}@", text)
 
 
 def redact_sensitive_value(value: Any) -> Any:
-    """로그 페이로드 안의 민감 키와 DSN 자격증명을 재귀적으로 마스킹한다."""
     if value is None or isinstance(value, (bool, int, float)):
         return value
     if isinstance(value, str):
@@ -122,7 +119,7 @@ def _make_stdlib_extractor(service_name: str) -> structlog.typing.Processor:
         if record is None:
             return event_dict
 
-        # ProcessorFormatter가 이미 `record.getMessage()`를 계산해 `event`에 담아 둔 상태다.
+        # ProcessorFormatter가 record.getMessage() 결과를 이미 event에 넣어 둔 상태다.
         rendered_msg = str(event_dict.get("event", ""))
         explicit_event = record.__dict__.get("event")
 
@@ -146,7 +143,7 @@ def _make_stdlib_extractor(service_name: str) -> structlog.typing.Processor:
                 continue
             merged[key] = value
 
-        # ProcessorFormatter가 붙인 프로세서 메타데이터와 예외·스택 정보를 유지한다.
+        # ProcessorFormatter 메타데이터와 예외, 스택 정보를 유지한다.
         for meta_key in ("_record", "_from_structlog", "exc_info", "stack_info"):
             if meta_key in event_dict:
                 merged[meta_key] = event_dict[meta_key]
@@ -193,7 +190,6 @@ def build_log_formatter(
     log_format: str = "json",
     app_env: str = "local",
 ) -> structlog.stdlib.ProcessorFormatter:
-    """stdlib 로거와 structlog 레코드를 함께 처리하는 `ProcessorFormatter`를 생성한다."""
     normalized_env = app_env.strip().lower()
     normalized_format = log_format.strip().lower()
     use_console = normalized_env == "local" and normalized_format == "console"
@@ -227,7 +223,6 @@ def configure_logging(
     log_format: str = "json",
     app_env: str = "local",
 ) -> None:
-    """`structlog.stdlib.ProcessorFormatter` 기반 루트 구조화 로깅을 설정한다."""
     level = getattr(logging, log_level.strip().upper(), logging.INFO)
     formatter = build_log_formatter(
         service_name=service_name,
@@ -259,7 +254,6 @@ def configure_logging(
 
 
 async def inject_trace_id_header(request: httpx.Request) -> None:
-    """현재 ContextVar의 trace_id를 X-Trace-Id 헤더로 전파하는 httpx 비동기 요청 훅."""
     trace_id = trace_id_var.get()
     if trace_id and "x-trace-id" not in request.headers:
         request.headers["X-Trace-Id"] = trace_id

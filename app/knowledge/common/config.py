@@ -26,12 +26,9 @@ def _validate_positive_finite(name: str, value: float) -> None:
 
 
 class BaseKnowledgeSettings(BaseServiceSettings):
-    """`rag-worker`와 `retrieval-service`가 공유하는 Knowledge DB·LiteLLM ML 설정."""
-
-    # PostgreSQL (knowledge_rw 권한)
     knowledge_db_dsn: str = "postgresql://knowledge_rw:knowledge_rw_pass@postgres:5432/ops_flow"
 
-    # LiteLLM Proxy ML 엔드포인트 (/v1 접미사 제외) 및 ML 타임아웃
+    # /v1 접미사 제외
     litellm_ml_base_url: str = "http://litellm:4000"
     litellm_master_key: str = "dev-litellm-master-key"
     embed_alias: str = DEFAULT_EMBED_ALIAS
@@ -51,21 +48,16 @@ class BaseKnowledgeSettings(BaseServiceSettings):
 
 
 class KnowledgeWorkerSettings(BaseKnowledgeSettings):
-    """`rag-worker` 인덱싱 데몬 전용 환경 설정."""
-
     service_name: str = "rag-worker"
 
-    # PostgreSQL (knowledge_rw 권한) 풀 크기
     knowledge_db_pool_size: int = 2
     knowledge_db_max_overflow: int = 2
 
-    # 청킹 및 임베딩 마이크로 배치 한도
     embed_max_concurrency: int = 1
     embed_batch_size: int = DEFAULT_EMBED_BATCH_SIZE
     max_chunk_chars: int = 500
     chunk_overlap: int = 80
 
-    # RabbitMQ 브로커, 컨슈머 재시도/드레인, 하트비트 경로
     rabbitmq_url: str = "amqp://ops_flow:ops_flow_pass@rabbitmq:5672/ops_flow"
     heartbeat_path: str = "/tmp/worker.heartbeat"
     worker_drain_timeout_sec: float = 33.0
@@ -95,16 +87,12 @@ class KnowledgeWorkerSettings(BaseKnowledgeSettings):
 
 
 class RetrievalSettings(BaseKnowledgeSettings):
-    """`retrieval-service` 내부 검색·동기화 API 전용 환경 설정."""
-
     service_name: str = "retrieval-service"
 
-    # PostgreSQL (knowledge_rw 권한) 풀 최대 크기
     knowledge_pool_max_size: int = 6
 
     rerank_alias: str = DEFAULT_RERANK_ALIAS
 
-    # 3채널 하이브리드 RRF, 리랭크, 검색/DB 타임아웃 파라미터
     vector_score_threshold: float = 0.35
     rrf_k: int = 60
     channel_limit: int = 20
@@ -115,8 +103,8 @@ class RetrievalSettings(BaseKnowledgeSettings):
     rerank_min_remaining_sec: float = 1.0
     db_statement_timeout_ms: int = 3000
 
-    # 내부 Bearer 인증 및 평가용 검색 모드 제어 (운영 안전을 위해 기본값은 False)
     internal_api_token: str = "dev-internal-token"  # noqa: S105  # local dev fallback; validated in production
+    # 운영 안전을 위해 평가용 검색 모드는 기본 비활성화한다.
     allow_eval_search_mode: bool = False
 
     def validate_common_startup(self) -> None:
@@ -150,12 +138,10 @@ class RetrievalSettings(BaseKnowledgeSettings):
 
 
 def validate_worker_settings(settings: KnowledgeWorkerSettings) -> None:
-    """기동 시 `rag-worker` 공통 경계와 운영 시크릿·DSN 설정을 Fail-Closed로 검증한다."""
     settings.validate_startup()
 
 
 def validate_retrieval_settings(settings: RetrievalSettings) -> None:
-    """기동 시 `retrieval-service` 공통 경계와 운영 평가 모드·시크릿·DSN 설정을 Fail-Closed로 검증한다."""
     settings.validate_startup()
 
 

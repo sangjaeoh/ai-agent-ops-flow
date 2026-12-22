@@ -49,8 +49,6 @@ class ClaimedOutboxRow:
 
 
 class OutboxRelay:
-    """Publisher Confirm과 TOAST 정리까지 처리하는 2단계 PostgreSQL Outbox Relay."""
-
     def __init__(
         self,
         *,
@@ -80,7 +78,6 @@ class OutboxRelay:
         self._stop_event.set()
 
     def touch_heartbeat(self) -> None:
-        """컨테이너 헬스체크용 하트비트 파일의 수정 시각을 갱신한다."""
         touch_heartbeat_file(self._heartbeat_path, label="릴레이")
 
     def start(self) -> asyncio.Task[None]:
@@ -89,7 +86,6 @@ class OutboxRelay:
         return self._task
 
     async def stop(self, *, drain_timeout_sec: float = 13.0) -> None:
-        """종료 신호를 보내고 `drain_timeout_sec` 안에 진행 중인 발행 작업을 마무리한다."""
         self._stop_event.set()
         if self._task is None:
             return
@@ -117,7 +113,6 @@ class OutboxRelay:
             self.touch_heartbeat()
 
     async def run_forever(self) -> None:
-        """중단 신호가 올 때까지 지수 백오프(1초~15초)로 아웃박스 폴링 루프를 실행한다."""
         logger.info(
             "OutboxRelay 시작 (poll_interval=%.2fs, batch_size=%d, lease_timeout=%ds, backoff=%.1f..%.1fs)",
             self._poll_interval_sec,
@@ -165,7 +160,6 @@ class OutboxRelay:
         return min(self._backoff_max_sec, self._backoff_min_sec * (2**exponent))
 
     async def drain_until_empty(self, *, max_batches: int = 100) -> int:
-        """테스트·CLI용으로 현재 발행 가능한 아웃박스 행을 모두 순차 처리한다."""
         total = 0
         for _ in range(max_batches):
             count = await self.process_once()
@@ -175,7 +169,7 @@ class OutboxRelay:
         return total
 
     async def process_once(self) -> int:
-        """짧은 DB 트랜잭션으로 최대 `batch_size`건을 선점한 뒤 트랜잭션 밖에서 발행하고 상태를 확정한다."""
+        # DB 트랜잭션 안에서 배치만 선점하고, 브로커 발행은 트랜잭션 밖에서 처리한다.
         self.last_batch_had_broker_error = False
         jobs = await self._claim_batch()
         if not jobs:
@@ -205,7 +199,7 @@ class OutboxRelay:
         *,
         remaining_jobs: list[ClaimedOutboxRow],
     ) -> bool:
-        """선점한 아웃박스 1건을 검증·발행·확정한다. 브로커 장애로 배치를 중단해야 하면 False를 반환한다."""
+        # 브로커 장애로 배치를 중단해야 하면 False를 반환한다.
         try:
             event = self._build_event(job)
             serialize_event_checked(event)
@@ -310,7 +304,7 @@ class OutboxRelay:
         lease_interval = func.make_interval(0, 0, 0, 0, 0, 0, self._lease_timeout_sec)
 
         async with self._session_factory() as session, session.begin():
-            # 최대 재시도 횟수에 도달한 채 리스가 만료된 PUBLISHING 행을 DEAD_LETTER로 전환한다.
+            # 리스가 만료되고 재시도 한도에 도달한 행을 DEAD_LETTER로 전환한다.
             expired_subq = (
                 select(DomainOutbox.id)
                 .where(
@@ -336,7 +330,7 @@ class OutboxRelay:
                 )
             )
 
-            # 즉시 실행 가능한 PENDING 행과 리스가 만료된 복구 가능 PUBLISHING 행을 선점한다.
+            # 발행 예정 PENDING 행과 리스가 만료된 재시도 가능 행을 선점한다.
             claimable_cte = (
                 select(DomainOutbox.id)
                 .where(
@@ -432,7 +426,7 @@ class OutboxRelay:
             )
 
     async def _mark_published(self, job: ClaimedOutboxRow) -> bool:
-        """행을 PUBLISHED로 확정하고 PostgreSQL TOAST 비대화를 막기 위해 payload_json을 비운다."""
+        # PostgreSQL TOAST 비대화를 막기 위해 확정 시 payload_json을 비운다.
         async with self._session_factory() as session, session.begin():
             result = await session.execute(
                 update(DomainOutbox)

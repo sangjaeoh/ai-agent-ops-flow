@@ -1,5 +1,3 @@
-"""`scripts/` 유틸리티가 공유하는 루트 경로, `.env` 호스트 URL/DSN 재작성 헬퍼."""
-
 from __future__ import annotations
 
 import os
@@ -26,7 +24,6 @@ def rewrite_docker_host_url(
     docker_host: str,
     host_port: int | None = None,
 ) -> str:
-    """컨테이너 외부에서 실행 중일 때 Docker 서비스 호스트명을 `localhost`로 치환한다."""
     if is_in_docker():
         return url
     parsed = urlparse(url)
@@ -46,7 +43,6 @@ def resolve_postgres_dsn(
     default_db: str = "ops_flow",
     default_host_port: int = 5432,
 ) -> str:
-    """CLI 인자, 환경변수(`OPS_DB_DSN`), `.env` 순으로 호스트 실행 가능한 PostgreSQL DSN을 결정한다."""
     if cli_dsn and cli_dsn.strip():
         return cli_dsn.strip()
 

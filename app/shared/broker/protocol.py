@@ -21,8 +21,7 @@ ALL_KNOWLEDGE_QUEUES: tuple[str, ...] = (
     QUEUE_DLQ,
 )
 
-# Shared RabbitMQ topology & retry defaults (used identically by outbox-relay and rag-worker
-# so declare_knowledge_topology() never triggers PRECONDITION_FAILED on existing queues)
+# outbox-relay와 rag-worker가 같은 토폴로지 값을 공유해야 기존 큐 선언 시 PRECONDITION_FAILED가 나지 않는다.
 UPSERT_RETRY_TTL_MS = 30_000
 DELETE_RETRY_TTL_MS = 10_000
 DEFAULT_MAX_RETRIES = 4
@@ -31,8 +30,6 @@ DELIVERY_LIMIT = 5
 
 @dataclass(frozen=True)
 class DeliveryContext:
-    """EventConsumer 핸들러에 전달하는 재시도 메타데이터."""
-
     queue_name: str
     retry_count: int
     max_retries: int = DEFAULT_MAX_RETRIES
@@ -43,8 +40,6 @@ class DeliveryContext:
 
 
 class ConsumerError(Exception):
-    """EventConsumer 핸들러가 재시도·DLQ 라우팅을 지시할 때 사용하는 기본 예외."""
-
     def __init__(self, error_code: str, message: str) -> None:
         self.error_code = error_code
         self.message = message
@@ -52,15 +47,15 @@ class ConsumerError(Exception):
 
 
 class RetryableConsumerError(ConsumerError):
-    """일시 장애 예외. 고정 TTL 재시도 큐로 보내며 횟수 초과 시 DLQ로 이동한다."""
+    """재시도 큐로 보낼 일시 장애 예외. 재시도 한도를 넘기면 DLQ로 이동한다."""
 
 
 class NonRetryableConsumerError(ConsumerError):
-    """복구 불가능한 예외. 즉시 DLQ로 보낸다."""
+    """재시도 없이 즉시 DLQ로 보낼 예외."""
 
 
 class RequeueMessageError(Exception):
-    """종료 시 브로커에 즉시 nack(requeue=True)을 요청하는 제어용 예외."""
+    """종료 중 메시지를 nack(requeue=True)로 되돌릴 때 쓰는 제어 예외."""
 
 
 EventHandler = Callable[[KnowledgeSyncEvent, DeliveryContext], Awaitable[None]]
@@ -68,8 +63,6 @@ EventHandler = Callable[[KnowledgeSyncEvent, DeliveryContext], Awaitable[None]]
 
 @runtime_checkable
 class EventPublisher(Protocol):
-    """브로커 구현과 분리된 도메인 이벤트 발행 인터페이스."""
-
     async def connect(self) -> None: ...
 
     async def publish(self, event: KnowledgeSyncEvent) -> None: ...
@@ -79,8 +72,6 @@ class EventPublisher(Protocol):
 
 @runtime_checkable
 class EventConsumer(Protocol):
-    """브로커 구현과 분리된 도메인 이벤트 구독 인터페이스."""
-
     async def start(
         self,
         queue_name: str,

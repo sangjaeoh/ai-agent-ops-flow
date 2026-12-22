@@ -23,7 +23,6 @@ def _build_board_post_upsert_event(
     content_hash: str,
     trace_id: str,
 ) -> KnowledgeSyncEvent:
-    """`BOARD_POST` 생성·수정 트랜잭션에서 공유하는 표준 UPSERT 동기화 이벤트를 조립한다."""
     return KnowledgeSyncEvent(
         source_type=SourceType.BOARD_POST,
         source_key=str(post.id),
@@ -164,7 +163,6 @@ async def update_post(
 
 
 async def delete_post(session: AsyncSession, post_id: int) -> None:
-    """게시글을 소프트 삭제하고 같은 트랜잭션 안에서 비동기 DELETE 이벤트를 적재한다."""
     trace_id = resolve_trace_id()
 
     async with session.begin():

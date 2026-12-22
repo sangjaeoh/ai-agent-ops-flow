@@ -110,7 +110,7 @@ function saveSessionThreads() {
   try {
     window.sessionStorage.setItem(threadStorageKey(), JSON.stringify(state.threads.slice(0, 20)));
   } catch {
-    // Ignore storage quota errors
+    // sessionStorage 용량 초과 오류는 무시
   }
 }
 

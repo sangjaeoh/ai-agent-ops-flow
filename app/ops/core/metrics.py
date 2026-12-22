@@ -56,8 +56,6 @@ SSE_TTFT_BUCKETS: tuple[float, ...] = (
 
 
 class MetricsRegistry:
-    """`api` FastAPI 인스턴스 전용으로 격리된 Prometheus 메트릭 레지스트리."""
-
     def __init__(self, registry: CollectorRegistry | None = None) -> None:
         self.registry = registry or CollectorRegistry()
         self.active_sse_connections = Gauge(
@@ -113,7 +111,7 @@ class MetricsRegistry:
 
 
 def normalize_route_path(request_or_scope: Request | Mapping[str, Any]) -> str:
-    """라벨 카디널리티 폭증을 막기 위해 HTTP 경로를 FastAPI 라우트 템플릿으로 정규화한다."""
+    # 라벨 카디널리티 폭증을 막기 위해 FastAPI 라우트 템플릿으로 정규화한다.
     scope = request_or_scope.scope if isinstance(request_or_scope, Request) else request_or_scope
     route = scope.get("route")
     template = getattr(route, "path", None)

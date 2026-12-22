@@ -9,19 +9,15 @@ _AMQP_SCHEMES = ("amqp", "amqps")
 
 
 class RelaySettings(BaseServiceSettings):
-    """`outbox-relay` 데몬 전용 환경 설정."""
-
     service_name: str = "outbox-relay"
 
-    # PostgreSQL (ops_api_rw 권한, ops.domain_outbox 전용)
+    # ops_api_rw 권한, ops.domain_outbox 전용
     ops_db_dsn: str = "postgresql://ops_api_rw:ops_rw_pass@postgres:5432/ops_flow"
     relay_db_pool_size: int = 1
     relay_db_max_overflow: int = 1
 
-    # RabbitMQ 브로커 URL
     rabbitmq_url: str = "amqp://ops_flow:ops_flow_pass@rabbitmq:5672/ops_flow"
 
-    # 폴링, 행 선점, 리스 복구, 백오프 경계 설정
     poll_interval_sec: float = 0.5
     batch_size: int = 20
     lease_timeout_sec: int = 60
@@ -49,7 +45,6 @@ class RelaySettings(BaseServiceSettings):
 
 
 def validate_relay_settings(settings: RelaySettings) -> None:
-    """기동 시 `outbox-relay` 공통 경계와 운영 DSN·브로커 설정을 Fail-Closed로 검증한다."""
     settings.validate_startup()
 
 

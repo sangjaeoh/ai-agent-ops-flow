@@ -20,15 +20,13 @@ LITELLM_MODEL_METADATA_KEY = "litellm_model_name"
 
 @dataclass
 class _LiteLLMHeaderSlot:
-    """httpx 응답 훅과 LiteLLMChatOpenAI가 공유하는 요청별 헤더 슬롯."""
-
     value: str | None = None
     managed: bool = False
 
 
 _litellm_header_slot_var: ContextVar[_LiteLLMHeaderSlot | None] = ContextVar("litellm_header_slot", default=None)
 
-# 실제 모델명 보조 헤더 목록 (`x-litellm-model-id`는 해시 값이므로 읽지 않는다)
+# x-litellm-model-id는 해시 값이므로 실제 모델명 보조 헤더 목록에서 제외한다.
 _AUXILIARY_MODEL_HEADERS: tuple[str, ...] = (
     "x-litellm-model-name",
     "x-litellm-model",
@@ -42,7 +40,6 @@ class LLMConfigurationError(RuntimeError):
 
 
 async def _on_litellm_request(request: httpx.Request) -> None:
-    """LLM 호출 직전 관리 중인 헤더 슬롯을 초기화하고 X-Trace-Id를 전파한다."""
     slot = _litellm_header_slot_var.get()
     if slot is not None and slot.managed:
         slot.value = None
@@ -50,7 +47,6 @@ async def _on_litellm_request(request: httpx.Request) -> None:
 
 
 async def _on_litellm_response(response: httpx.Response) -> None:
-    """LiteLLM 응답의 실제 모델명 보조 헤더를 슬롯에 기록한다(`x-litellm-model-id` 해시는 제외)."""
     slot = _litellm_header_slot_var.get()
     if slot is None or not slot.managed:
         return
@@ -62,12 +58,10 @@ async def _on_litellm_response(response: httpx.Response) -> None:
 
 
 class LiteLLMChatOpenAI(ChatOpenAI):
-    """LiteLLM 응답의 `x-litellm-model-name` 헤더를 호출별 메시지에 기록하는 ChatOpenAI 서브클래스.
+    """LiteLLM 응답의 실제 모델명 헤더를 반환 메시지에 기록하는 ChatOpenAI 서브클래스.
 
-    LangChain `BaseChatModel.agenerate()`는 자식 `asyncio.create_task()` 컨텍스트에서 실행되어
-    httpx 훅에서 다시 바인딩한 ContextVar가 부모 태스크의 `on_llm_end()`까지 이어지지 않는다.
-    `_agenerate`와 `_astream` 범위에서 가변 슬롯을 바인딩하고 반환 메시지의
-    `response_metadata["litellm_model_name"]`에 헤더를 기록해 호출 간 누수 없이 모델 귀속을 보장한다.
+    BaseChatModel.agenerate()는 자식 태스크에서 실행돼 httpx 훅의 ContextVar 재바인딩이
+    부모 on_llm_end()까지 이어지지 않으므로, 가변 슬롯으로 헤더를 받아 response_metadata에 옮긴다.
     """
 
     async def _agenerate(
@@ -121,8 +115,6 @@ class LiteLLMChatOpenAI(ChatOpenAI):
 
 
 class ModelRouter:
-    """ChatOpenAI 논리 별칭 기반 벤더 중립 LiteLLM Proxy 모델 라우터."""
-
     def __init__(
         self,
         settings: OpsSettings,
@@ -159,7 +151,6 @@ class ModelRouter:
         return self._http_async_client
 
     def get_model(self, alias: str) -> Any:
-        """지정한 LiteLLM 논리 모델 별칭에 바인딩된 캐시 ChatOpenAI 클라이언트를 반환한다."""
         if alias not in self._models:
             base_url, api_key = self._require_gateway_config()
             self._models[alias] = LiteLLMChatOpenAI(
@@ -180,7 +171,6 @@ class ModelRouter:
         return self.get_model(self._settings.llm_chat_alias)
 
     async def aclose(self) -> None:
-        """라우터가 소유한 공용 httpx.AsyncClient를 닫는다."""
         if self._owns_http_client and self._http_async_client is not None:
             await self._http_async_client.aclose()
             self._http_async_client = None

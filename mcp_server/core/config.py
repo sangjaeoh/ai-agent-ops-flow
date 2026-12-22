@@ -25,7 +25,7 @@ _DEFAULT_LOCAL_DB_PASSWORDS: frozenset[str] = frozenset(
 
 
 class McpServerSettings(BaseSettings):
-    """독립 FastMCP 서버 전용 환경 설정(`app/shared` 비의존)."""
+    """독립 FastMCP 서버 환경 설정. app/shared에 의존하지 않는다."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -95,7 +95,6 @@ def _validate_webhook_channels(settings: McpServerSettings) -> None:
 
 
 def validate_mcp_settings(settings: McpServerSettings) -> None:
-    """기동 시 `MCP_API_TOKEN`, 풀 크기, 외부 URL, Webhook 허용 채널, 운영 DB DSN을 Fail-Closed로 검증한다."""
     if settings.mcp_db_pool_size < 1:
         raise RuntimeError("MCP_DB_POOL_SIZE must be at least 1.")
     if settings.mcp_db_max_overflow < 0:

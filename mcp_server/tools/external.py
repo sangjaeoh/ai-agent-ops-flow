@@ -19,7 +19,6 @@ MAX_HOLIDAY_SPAN_DAYS = 366
 
 
 def format_verified_years_span(years: Collection[int]) -> str:
-    """로컬 공휴일 테이블이 포함하는 연도 집합을 `YYYY-YYYY` 형식으로 요약한다."""
     if not years:
         return "none"
     min_year = min(years)
@@ -29,7 +28,6 @@ def format_verified_years_span(years: Collection[int]) -> str:
 
 @lru_cache(maxsize=4)
 def load_local_kr_holidays(path: Path = LOCAL_HOLIDAYS_PATH) -> dict[int, dict[str, str]]:
-    """내장 또는 지정된 한국 공휴일 테이블 JSON(대체공휴일 포함)을 로드한다."""
     resolved = path.resolve()
     raw = json.loads(resolved.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
@@ -42,7 +40,6 @@ def load_local_kr_holidays(path: Path = LOCAL_HOLIDAYS_PATH) -> dict[int, dict[s
 
 
 def parse_webhook_channels(raw_json: str) -> dict[str, str]:
-    """WEBHOOK_CHANNELS_JSON을 검증된 `channel_key -> URL` 허용 목록 맵으로 파싱한다."""
     if not raw_json or not raw_json.strip():
         return {"general_affairs": "", "ops_alert": ""}
     try:
@@ -102,7 +99,6 @@ async def _fetch_year_holidays_from_nager(
         date_str = str(entry.get("date", "")).strip()
         if not date_str:
             continue
-        # ISO 날짜 형식 검증
         date.fromisoformat(date_str)
         name = str(entry.get("localName") or entry.get("name") or "공휴일").strip()
         result[date_str] = name
@@ -118,7 +114,6 @@ async def get_kr_holidays_and_workdays_impl(
     http_client: httpx.AsyncClient | None = None,
     trace_id: str | None = None,
 ) -> dict[str, Any]:
-    """3초 타임아웃의 Nager.Date 조회와 로컬 폴백으로 기간 내 한국 공휴일·영업일을 계산한다."""
     try:
         start = date.fromisoformat(start_date.strip())
         end = date.fromisoformat(end_date.strip())
@@ -254,7 +249,6 @@ async def send_team_webhook_impl(
     http_client: httpx.AsyncClient | None = None,
     trace_id: str | None = None,
 ) -> dict[str, Any]:
-    """허용 목록 채널로 `follow_redirects=False`, 5초 타임아웃, X-Idempotency-Key 헤더를 적용해 Webhook을 전송한다."""
     key = channel_key.strip()
     if key not in webhook_channels:
         raise ValueError(

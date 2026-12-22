@@ -13,7 +13,6 @@ OpsSessionFactory = async_sessionmaker[AsyncSession]
 
 
 def get_ops_runtime(request: Request) -> OpsRuntime:
-    """`request.app.state.runtime`에서 영속 `OpsRuntime` 컨테이너를 조회한다."""
     runtime = getattr(request.app.state, "runtime", None)
     if not isinstance(runtime, OpsRuntime):
         raise ApiError(
@@ -29,25 +28,22 @@ OpsRuntimeDep = Annotated[OpsRuntime, Depends(get_ops_runtime)]
 
 
 def get_ops_session_factory(runtime: OpsRuntimeDep) -> OpsSessionFactory:
-    """`OpsRuntime`에서 활성 `ops` AsyncSession 팩토리를 동적으로 조회한다."""
     return runtime.require_ops_session_factory()
 
 
 def get_optional_ops_session_factory(runtime: OpsRuntimeDep) -> OpsSessionFactory | None:
-    """`ops` AsyncSession 팩토리를 반환하고, 단위 테스트 무DB 모드에서는 None을 반환한다."""
     return runtime.ops_session_factory
 
 
 async def get_ops_session(
     factory: Annotated[OpsSessionFactory, Depends(get_ops_session_factory)],
 ) -> AsyncIterator[AsyncSession]:
-    """트랜잭션을 자동 시작하지 않는 단명 `AsyncSession`을 제공한다(CRUD 라우트 전용)."""
+    # 트랜잭션을 자동 시작하지 않는 단명 세션 (CRUD 라우트 전용)
     async with factory() as session:
         yield session
 
 
 def require_not_draining(runtime: OpsRuntimeDep) -> None:
-    """서버가 드레이닝 중이면 새 채팅 스트림 요청을 503으로 거부한다."""
     if runtime.is_draining:
         raise ApiError(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

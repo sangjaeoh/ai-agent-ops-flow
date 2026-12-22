@@ -45,8 +45,6 @@ _UNSET = _Unset.VALUE
 
 @dataclass(frozen=True, slots=True)
 class ToolExecutionContext:
-    """도구 실행 시점의 인증 사용자, 검색 모드, HITL 멱등성 키를 캡슐화하는 불변 컨텍스트."""
-
     user_id: str = ""
     search_mode: SearchMode = SearchMode.HYBRID_RERANK
     idempotency_key: str = ""
@@ -60,7 +58,6 @@ _tool_context_var: ContextVar[ToolExecutionContext | None] = ContextVar(
 
 
 def get_tool_context() -> ToolExecutionContext:
-    """현재 비동기 실행 컨텍스트에 바인딩된 `ToolExecutionContext`를 반환한다."""
     return _tool_context_var.get() or _DEFAULT_TOOL_CONTEXT
 
 
@@ -71,7 +68,6 @@ def bind_tool_context(
     search_mode: SearchMode | _Unset = _UNSET,
     idempotency_key: str | _Unset = _UNSET,
 ) -> Iterator[ToolExecutionContext]:
-    """지정한 필드만 병합해 `ToolExecutionContext`를 바인딩하고 종료 시 안전하게 복원한다."""
     current = get_tool_context()
     next_ctx = ToolExecutionContext(
         user_id=current.user_id if isinstance(user_id, _Unset) else user_id,
@@ -89,7 +85,6 @@ def bind_tool_context(
 def split_tool_calls(
     tool_calls: Sequence[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """도구 호출 목록을 읽기(RAG/MCP Read)와 HITL 승인 대상 쓰기 호출로 분리한다."""
     read_calls: list[dict[str, Any]] = []
     write_calls: list[dict[str, Any]] = []
     for call in tool_calls:
@@ -102,7 +97,6 @@ def split_tool_calls(
 
 
 def has_rag_unavailable_signal(turn_messages: Sequence[AnyMessage]) -> bool:
-    """현재 턴 도구 응답에 `RAG_SERVICE_UNAVAILABLE` Fail-Closed 시그널이 포함되어 있는지 확인한다."""
     for msg in turn_messages:
         if isinstance(msg, ToolMessage):
             content_text = normalize_tool_output_to_text(msg.content)
@@ -116,15 +110,13 @@ class _SearchKnowledgeArgs(BaseModel):
     top_k: int = Field(default=5, ge=1, le=10, description="반환할 최대 근거 청크 수 (1~10)")
 
 
+# LLM이 emp_code를 임의로 넘기지 못하도록 비워 둔 스키마. 서버가 인증된 user_id를 주입한다.
 class _EmployeeProfileArgs(BaseModel):
-    """LLM이 `emp_code`를 넘기지 못하도록 비워 둔 스키마. 서버가 인증된 `user_id`를 주입한다."""
-
     model_config = ConfigDict(extra="ignore")
 
 
+# MCP 서버가 channel_key enum을 제공하지 않을 때 쓰는 폴백 스키마. idempotency_key는 서버가 주입한다.
 class _SendTeamWebhookArgs(BaseModel):
-    """LLM에 노출하는 기본 Webhook 인자 스키마(`enum` 미제공 목 환경 폴백). `idempotency_key`는 서버가 주입한다."""
-
     model_config = ConfigDict(extra="ignore")
 
     channel_key: str = Field(min_length=1, description="허용된 사내 알림 채널 키")
@@ -133,7 +125,6 @@ class _SendTeamWebhookArgs(BaseModel):
 
 
 def _extract_channel_key_enum(raw_tool: BaseTool) -> tuple[str, ...]:
-    """MCP `send_team_webhook` 원본 도구 스키마에서 `channel_key.enum` 허용 목록을 추출한다."""
     raw_schema = raw_tool.args_schema
     schema_dict: dict[str, Any] | None = None
     if isinstance(raw_schema, dict):
@@ -165,7 +156,6 @@ def _extract_channel_key_enum(raw_tool: BaseTool) -> tuple[str, ...]:
 
 
 def _build_send_webhook_args_schema(allowed_channels: tuple[str, ...]) -> type[BaseModel]:
-    """MCP 서버가 광고한 허용 채널 목록으로 동적 `Literal` 인자 스키마를 생성한다."""
     if not allowed_channels:
         return _SendTeamWebhookArgs
     channel_literal = cast(Any, Literal)[allowed_channels]
@@ -183,7 +173,6 @@ def _build_send_webhook_args_schema(allowed_channels: tuple[str, ...]) -> type[B
 
 
 def normalize_tool_output_to_text(raw: Any) -> str:
-    """MCP 콘텐츠 블록, dict, list, 문자열을 UTF-8 텍스트로 정규화한다."""
     if raw is None:
         return ""
     if isinstance(raw, str):
@@ -213,7 +202,7 @@ _UNTRUSTED_CLOSING_TAG_RE = re.compile(r"</untrusted_", re.IGNORECASE)
 
 
 def escape_untrusted_delimiter(text: str) -> str:
-    """비신뢰 데이터 내부의 닫는 `</untrusted_*` 태그를 이스케이프해 XML 구분자 탈출을 차단한다."""
+    # 비신뢰 데이터 내부의 닫는 태그로 XML 구분자를 탈출하지 못하게 이스케이프한다.
     return _UNTRUSTED_CLOSING_TAG_RE.sub("&lt;/untrusted_", text)
 
 
@@ -223,7 +212,7 @@ def wrap_untrusted_retrieved_data(text: str) -> str:
 
 
 async def _invoke_raw_mcp_tool(raw_tool: BaseTool, args: dict[str, Any]) -> str:
-    """status='error'가 ToolException으로 전파되도록 ToolCall 형식으로 하위 MCP 도구를 호출한다."""
+    # status="error"가 ToolException으로 전파되도록 ToolCall 형식으로 호출한다.
     result = await raw_tool.ainvoke(
         {
             "name": raw_tool.name,
@@ -245,8 +234,6 @@ def create_search_workspace_knowledge_tool(
     *,
     metrics: MetricsRegistry | None = None,
 ) -> StructuredTool:
-    """Fail-Closed `RAG_SERVICE_UNAVAILABLE` 시그널을 포함한 로컬 하이브리드 RAG 도구를 생성한다."""
-
     async def _search_workspace_knowledge(query: str, top_k: int = 5) -> tuple[str, dict[str, Any]]:
         mode = get_tool_context().search_mode
         try:
@@ -314,8 +301,7 @@ def create_search_workspace_knowledge_tool(
 
 
 def wrap_employee_profile_tool(raw_tool: BaseTool) -> StructuredTool:
-    """LLM 스키마에서 `emp_code`를 제거하고 서버 측 `user_id`를 강제하도록 MCP `get_employee_profile`을 감싼다."""
-
+    # LLM 스키마에서 emp_code를 제거하고 서버 측 인증 user_id를 강제 주입한다.
     async def _call_employee_profile(**_ignored_llm_args: Any) -> str:
         user_id = get_tool_context().user_id.strip()
         if not user_id:
@@ -344,7 +330,7 @@ def wrap_employee_profile_tool(raw_tool: BaseTool) -> StructuredTool:
 
 
 def wrap_send_team_webhook_tool(raw_tool: BaseTool) -> StructuredTool:
-    """서버가 결정적 SHA-256 `idempotency_key`를 주입하고 MCP 허용 채널 스키마를 계승하도록 감싼다."""
+    # MCP 허용 채널 스키마를 계승하면서 idempotency_key는 HITL 실행기가 주입하도록 감싼다.
     allowed_channels = _extract_channel_key_enum(raw_tool)
     args_schema = _build_send_webhook_args_schema(allowed_channels)
     if allowed_channels:
@@ -394,8 +380,6 @@ def wrap_send_team_webhook_tool(raw_tool: BaseTool) -> StructuredTool:
 
 
 def wrap_mcp_read_tool(raw_tool: BaseTool) -> StructuredTool:
-    """일반 MCP 읽기 도구의 출력을 정규화하고 `<untrusted_retrieved_data>` 태그로 격리한다."""
-
     async def _call_mcp_read(**kwargs: Any) -> str:
         text = await _invoke_raw_mcp_tool(raw_tool, kwargs)
         return wrap_untrusted_retrieved_data(text)
@@ -410,7 +394,6 @@ def wrap_mcp_read_tool(raw_tool: BaseTool) -> StructuredTool:
 
 
 def adapt_mcp_tools(raw_tools: Sequence[BaseTool]) -> list[BaseTool]:
-    """MultiServerMCPClient가 반환한 원본 MCP 도구에 서버 측 보안 래퍼를 적용한다."""
     adapted: list[BaseTool] = []
     for raw_tool in raw_tools:
         if raw_tool.name == EMPLOYEE_PROFILE_TOOL_NAME:

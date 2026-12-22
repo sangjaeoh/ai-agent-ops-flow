@@ -11,7 +11,7 @@ from app.shared.http.errors import register_common_error_handlers
 
 
 class RepositoryNotFoundError(Exception):
-    """대상 도메인 엔티티가 없거나 이미 삭제·비활성 상태일 때 발생한다."""
+    """대상 엔티티가 없거나 이미 삭제된 상태일 때 발생한다."""
 
 
 class OptimisticLockConflictError(Exception):
@@ -29,7 +29,6 @@ __all__ = [
 
 
 def register_error_handlers(app: FastAPI) -> None:
-    """`{"code", "detail"}` HTTP 응답 형식을 강제하는 전역 예외 핸들러를 등록한다."""
     register_common_error_handlers(app)
 
     @app.exception_handler(EventPayloadTooLargeError)

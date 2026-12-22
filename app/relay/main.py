@@ -68,8 +68,8 @@ async def run_relay(
     try:
         await probe_engine_startup(ops_engine, timeout_sec=5.0)
 
-        # 하트비트 기록 전 제한된 백오프로 RabbitMQ 초기 연결을 재시도한다.
-        # 기동 직후 포트 바인딩 경합은 복구하고, 영구적으로 잘못된 브로커 URL은 비정상 상태로 남긴다.
+        # 하트비트 기록 전 백오프로 초기 연결을 재시도한다.
+        # 기동 직후 포트 경합은 복구하고, 잘못된 브로커 URL은 비정상 상태로 남긴다.
         backoff_sec = min(1.0, cfg.backoff_max_sec) if cfg.backoff_min_sec <= 0 else cfg.backoff_min_sec
         while not stop_signal.is_set():
             try:

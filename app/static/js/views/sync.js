@@ -54,7 +54,7 @@ export async function pollReady(force = false) {
     try {
       data = await res.json();
     } catch {
-      // Ignore invalid JSON body
+      // JSON이 아닌 응답 본문은 무시
     }
 
     if (data && typeof data === "object" && "status" in data) {

@@ -1,5 +1,3 @@
-"""`scripts.eval` 패키지 심볼을 재노출하는 Hybrid RAG 정량 검색 벤치마크 CLI 진입점."""
-
 from __future__ import annotations
 
 import sys

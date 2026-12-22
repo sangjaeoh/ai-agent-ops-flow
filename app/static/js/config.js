@@ -21,10 +21,7 @@ export function utf8ByteLength(text) {
   return textEncoder.encode(text || "").length;
 }
 
-/**
- * Estimates the serialized UTF-8 JSON envelope size matching
- * `app.shared.contracts.events.KnowledgeSyncEvent` against `MAX_PAYLOAD_BYTES` (204,800 B).
- */
+// app.shared.contracts.events.KnowledgeSyncEvent 직렬화 크기를 200 KiB 한도 기준으로 추정한다.
 export function estimateEventEnvelopeBytes({
   sourceType = "BOARD_POST",
   title = "",
@@ -61,7 +58,7 @@ export function estimateEventEnvelopeBytes({
       },
     },
   };
-  // Python json.dumps default separators (", ", ": ") add 1 space per key & comma (~36 bytes).
+  // Python json.dumps 기본 구분자(", ", ": ") 공백 여유분
   const PYTHON_JSON_SEPARATOR_MARGIN = 36;
   return textEncoder.encode(JSON.stringify(envelope)).length + PYTHON_JSON_SEPARATOR_MARGIN;
 }

@@ -23,20 +23,17 @@ DEFAULT_LOCAL_REDIS_LOCK_URL = "redis://redis:6379/0"
 
 
 def now_kst() -> datetime:
-    """현재 한국 표준시(KST, UTC+9) 시각을 반환한다."""
     return datetime.now(tz=KST)
 
 
 def today_kst() -> date:
-    """현재 한국 표준시(KST, UTC+9) 기준 날짜를 반환한다."""
     return now_kst().date()
 
 
 class BaseServiceSettings(BaseSettings):
-    """`app/` 하위 서비스가 공통으로 상속하는 환경 설정.
+    """app/ 하위 서비스 공통 설정.
 
-    주의: 이 모듈은 `retrieval-service`와 `outbox-relay`도 임포트하므로
-    `sqlalchemy`, `alembic`, `fastapi`, `langgraph` 등 무거운 의존성을 임포트하면 안 된다.
+    retrieval-service와 outbox-relay도 임포트하므로 sqlalchemy, fastapi, langgraph 같은 무거운 의존성은 여기서 임포트하지 않는다.
     """
 
     model_config = SettingsConfigDict(
@@ -62,20 +59,18 @@ class BaseServiceSettings(BaseSettings):
         return self.app_env == "production"
 
     def validate_common_startup(self) -> None:
-        """전 환경(local/production) 공통 구조적 파라미터 경계를 검증한다."""
+        pass
 
     def validate_production_startup(self) -> None:
-        """`APP_ENV=production` 전용 시크릿·DSN·보안 가드를 Fail-Closed로 검증한다."""
+        pass
 
     def validate_startup(self) -> None:
-        """서비스 기동 시 공통 경계 및 운영 Fail-Closed 설정을 검증한다."""
         self.validate_common_startup()
         if self.is_production:
             self.validate_production_startup()
 
 
 def validate_http_url(name: str, value: str) -> None:
-    """HTTP/HTTPS 엔드포인트 URL이 비어 있지 않고 유효한 스킴·호스트를 갖는지 검증한다."""
     stripped = value.strip()
     if not stripped:
         raise RuntimeError(f"{name} must not be blank.")
@@ -85,7 +80,6 @@ def validate_http_url(name: str, value: str) -> None:
 
 
 def validate_production_secret(name: str, value: str) -> None:
-    """운영 환경에서 비어 있거나 `dev-` 접두사가 붙은 시크릿을 거부한다."""
     stripped = value.strip()
     if not stripped or stripped.lower().startswith("dev-"):
         raise RuntimeError(
@@ -100,7 +94,7 @@ def validate_production_dsn(
     allowed_schemes: Collection[str],
     forbidden_passwords: Collection[str] = DEFAULT_LOCAL_DSN_PASSWORDS,
 ) -> None:
-    """운영 환경 DSN/브로커 URL의 스킴·호스트·비밀번호를 검증한다(예외에 원문 DSN 미포함)."""
+    # 예외 메시지에 원문 DSN이 노출되지 않도록 환경변수 이름만 사용한다.
     stripped = url.strip()
     if not stripped:
         raise RuntimeError(f"APP_ENV=production requires a non-blank {name}.")
@@ -126,7 +120,6 @@ def validate_production_redis_url(
     *,
     forbidden_passwords: Collection[str] = DEFAULT_LOCAL_DSN_PASSWORDS,
 ) -> None:
-    """운영 환경 Redis URL의 유효성과 인증·TLS·취약 비밀번호 여부를 검증한다."""
     stripped = url.strip()
     if not stripped:
         raise RuntimeError(f"APP_ENV=production requires a non-blank {name}.")

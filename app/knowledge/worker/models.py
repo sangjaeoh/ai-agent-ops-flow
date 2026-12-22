@@ -1,6 +1,6 @@
-"""`knowledge` 스키마용 SQLAlchemy 2.0 ORM 모델(`rag-worker` 전용).
+"""rag-worker 전용 knowledge 스키마 ORM 모델.
 
-`retrieval-service`의 `sqlalchemy` 의존성 격리를 위해 `app/knowledge/worker/` 경계 내부에 배치한다.
+retrieval-service의 sqlalchemy 의존성 격리를 위해 app/knowledge/worker/ 경계 안에 둔다.
 """
 
 from __future__ import annotations
@@ -30,8 +30,6 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class KnowledgeBase(DeclarativeBase):
-    """`rag-worker`가 사용하는 `knowledge` 스키마 선언적 베이스."""
-
     metadata = MetaData(schema="knowledge")
 
 

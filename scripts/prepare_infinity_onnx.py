@@ -107,11 +107,7 @@ def _export_fp32_onnx_to_staging(
     staging_dir: Path,
     omp_num_threads: int = 4,
 ) -> Path:
-    """PyTorch HF 모델을 `staging_dir`에 FP32 ONNX와 메타데이터로 내보낸다.
-
-    Gemm 정규화와 INT8 양자화 전에 OS가 PyTorch·변환 버퍼 메모리를 완전히 회수할 수 있게
-    단명 서브프로세스에서 실행한다.
-    """
+    # Gemm 정규화와 INT8 양자화 전에 OS가 PyTorch 변환 메모리를 회수할 수 있도록 단명 서브프로세스에서 실행한다.
     _configure_cpu_threads(omp_num_threads)
     from optimum.exporters.onnx import main_export
     from transformers import AutoConfig, AutoTokenizer
@@ -137,7 +133,7 @@ def _export_fp32_onnx_to_staging(
     tokenizer = AutoTokenizer.from_pretrained(model_name, trust_remote_code=trust_remote_code)
     tokenizer.save_pretrained(str(staging_dir))
 
-    # 임베딩 모델은 SentenceTransformer 모듈 설정(modules.json, 1_Pooling/*, 2_Normalize/*)을 함께 보존한다.
+    # 임베딩 모델은 SentenceTransformer 모듈 설정(modules.json, 1_Pooling, 2_Normalize)을 함께 보존한다.
     if task == "embedding":
         local_model_dir = Path(model_name)
         if local_model_dir.is_dir():
@@ -177,7 +173,7 @@ def _stage_prebuilt_fp32_onnx(
     model_name: str,
     staging_dir: Path,
 ) -> Path:
-    """PyTorch나 ORT를 로드하지 않고 HF 저장소의 메타데이터와 사전 변환된 FP32 `onnx/`만 내려받는다."""
+    # PyTorch나 ORT를 로드하지 않고 사전 변환된 FP32 onnx/와 메타데이터만 내려받는다.
     staging_dir.mkdir(parents=True, exist_ok=True)
     fp32_dir = staging_dir / "_fp32_src"
     fp32_dir.mkdir(parents=True, exist_ok=True)
@@ -232,11 +228,8 @@ def _stage_prebuilt_fp32_onnx(
 
 
 def _normalize_embedding_onnx_output_names(onnx_path: Path) -> None:
-    """optimum `ORTModelForFeatureExtraction` 호환을 위해 출력명 `token_embeddings`를 `last_hidden_state`로 변경한다.
-
-    BAAI/bge-m3 공식 사전 변환 ONNX는 CLS 풀링 대상 텐서 이름이 `token_embeddings`로 되어 있다.
-    외부 텐서를 로드하지 않고 그래프 메타데이터만 수정하므로 50ms 이내에 끝나며 외부 텐서 참조도 유지된다.
-    """
+    # BAAI/bge-m3 공식 ONNX 출력명 token_embeddings를 optimum 호환 last_hidden_state로 변경한다.
+    # 외부 텐서를 로드하지 않고 그래프 메타데이터만 수정해 참조를 유지한다.
     import onnx
 
     proto = onnx.load(onnx_path.as_posix(), load_external_data=False)
@@ -270,7 +263,7 @@ def _trim_glibc_heap() -> None:
 
 
 def _normalize_gemm_in_staging(staging_dir: Path) -> None:
-    """양자화 단계의 재로딩을 피하기 위해 격리 서브프로세스에서 Gemm 노드를 MatMul+Add로 분해한다."""
+    # 양자화 단계의 재로딩을 피하기 위해 격리 서브프로세스에서 Gemm 노드를 MatMul+Add로 분해한다.
     import onnx
     from onnxruntime.quantization.onnx_model import ONNXModel
 
@@ -323,11 +316,6 @@ def _quantize_onnx_file_in_staging(
     arch: QuantArch,
     omp_num_threads: int = 4,
 ) -> Path:
-    """`staging_dir/_fp32_src/*.onnx`를 동적 INT8 양자화해 `staging_dir/model.onnx`로 저장한다.
-
-    `staging_dir`를 `output_dir`로 교체해도 외부 텐서 상대 경로가 깨지지 않도록
-    `use_external_data_format=True`로 `staging_dir/model.onnx`에 직접 기록한다.
-    """
     _configure_cpu_threads(omp_num_threads)
     import onnx
     from onnxruntime.quantization import (
@@ -343,8 +331,7 @@ def _quantize_onnx_file_in_staging(
         raise RuntimeError(f"No FP32 .onnx file found under {fp32_dir}")
     fp32_onnx = onnx_candidates[0]
 
-    # Infinity `--engine optimum`이 바로 로드하고 protobuf 내부 외부 텐서 상대 경로도 유지되도록
-    # 스테이징 루트에 `model.onnx`로 직접 출력한다.
+    # Infinity --engine optimum이 바로 로드하고 외부 텐서 상대 경로가 유지되도록 스테이징 루트에 직접 출력한다.
     quantized_out = staging_dir / "model.onnx"
 
     graph_only = onnx.load(fp32_onnx.as_posix(), load_external_data=False)
@@ -409,7 +396,7 @@ def _quantize_onnx_file_in_staging(
         encoding="utf-8",
     )
 
-    # 비루트 컨테이너 UID에서 `:ro` 바인드 마운트를 읽을 수 있도록 전역 읽기 권한을 부여한다.
+    # 비루트 컨테이너 UID에서 :ro 바인드 마운트를 읽을 수 있도록 전역 읽기 권한을 부여한다.
     os.chmod(staging_dir, 0o755)
     for root_str, dirnames, filenames in os.walk(staging_dir):
         root_path = Path(root_str)
@@ -501,7 +488,6 @@ def prepare_model(
     omp_num_threads: int = 4,
     force: bool = False,
 ) -> Path:
-    """Infinity `--engine optimum`용 단일 INT8 ONNX 모델 디렉터리를 준비한다."""
     if not force and _is_ready_cache(target_dir, model_name=model_name, arch=arch, task=task):
         logger.info("기존 Infinity ONNX INT8 캐시 재사용 (%s)", target_dir)
         return target_dir
@@ -587,7 +573,6 @@ def prepare_all_models(
     omp_num_threads: int = 4,
     force: bool = False,
 ) -> dict[str, Path]:
-    """임베딩(`bge-m3`)과 리랭커(`bge-reranker-v2-m3`) INT8 ONNX 캐시를 모두 준비한다."""
     resolved_arch = arch or _detect_quantization_arch()
     specs = (
         ModelSpec(model_name=embedding_model, task="embedding", subdir="bge-m3"),

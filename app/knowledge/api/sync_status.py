@@ -12,6 +12,7 @@ from app.shared.contracts.retrieval import (
 
 
 def _sanitize_error_code(raw: str | None) -> SyncErrorCode | None:
+    # 외부 응답에는 표준 오류 코드만 노출한다.
     if raw is None:
         return None
     cleaned = raw.strip()
@@ -28,7 +29,6 @@ async def get_knowledge_sync_status(
     *,
     limit: int = 20,
 ) -> KnowledgeSyncStatusResponse:
-    """`knowledge.source_sync_state` 상태별 건수와 최근 갱신 목록을 집계한다(오류는 표준 코드만 노출)."""
     capped_limit = max(1, min(100, limit))
     async with pool.connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         await cur.execute("SET LOCAL statement_timeout = '3s'")

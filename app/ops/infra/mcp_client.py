@@ -22,7 +22,6 @@ DEFAULT_MCP_SERVER_NAME = "ops_mcp"
 
 
 def _iter_leaf_exceptions(exc: BaseException) -> list[BaseException]:
-    """중첩된 ExceptionGroup(anyio 태스크 그룹 등)을 최하위 예외 목록으로 평탄화한다."""
     if isinstance(exc, BaseExceptionGroup):
         leaves: list[BaseException] = []
         for sub in exc.exceptions:
@@ -32,7 +31,6 @@ def _iter_leaf_exceptions(exc: BaseException) -> list[BaseException]:
 
 
 def _classify_mcp_exception(exc: BaseException) -> tuple[str, str, bool]:
-    """MCP 전송·세션 예외를 `(error_code, summary, retryable)` 튜플로 분류한다."""
     leaves = _iter_leaf_exceptions(exc)
     for leaf in leaves:
         if isinstance(leaf, (httpx.TimeoutException, TimeoutError)):
@@ -51,11 +49,7 @@ async def mcp_transport_error_interceptor(
     request: MCPToolCallRequest,
     handler: Callable[[MCPToolCallRequest], Awaitable[MCPToolCallResult]],
 ) -> MCPToolCallResult:
-    """MCP 전송·세션 예외를 구조화된 오류 결과로 변환한다.
-
-    `CallToolResult(isError=True, ...)`를 반환하면 `MultiServerMCPClient`
-    (`handle_tool_errors=True`)가 원본 `tool_call_id`를 유지한 `ToolMessage(status="error")`로 감싼다.
-    """
+    # CallToolResult(isError=True)로 반환해야 MultiServerMCPClient가 tool_call_id를 유지한 ToolMessage로 감싼다.
     try:
         return await handler(request)
     except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
@@ -94,8 +88,6 @@ async def mcp_transport_error_interceptor(
 
 
 class McpClient:
-    """타임아웃, Bearer 인증, X-Trace-Id 훅을 적용한 MultiServerMCPClient 기반 Streamable HTTP MCP 클라이언트."""
-
     def __init__(
         self,
         *,
@@ -159,8 +151,8 @@ class McpClient:
         timeout: httpx.Timeout | None = None,
         auth: httpx.Auth | None = None,
     ) -> httpx.AsyncClient:
-        """타임아웃, Bearer 인증, X-Trace-Id 훅을 강제하는 StreamableHttpConnection용 httpx 팩토리."""
-        del timeout  # 고정 타임아웃 예산 적용 (connect=2s, read=10s, write=10s, pool=5s)
+        # 호출자 timeout 대신 설정된 고정 타임아웃 예산을 적용한다.
+        del timeout
         merged_headers: dict[str, str] = dict(headers or {})
         if self._api_token:
             merged_headers["Authorization"] = f"Bearer {self._api_token}"
@@ -172,7 +164,6 @@ class McpClient:
         )
 
     def build_connections(self) -> dict[str, StreamableHttpConnection]:
-        """MultiServerMCPClient에 넘길 서버별 StreamableHttpConnection 매핑을 생성한다."""
         headers: dict[str, str] = {}
         if self._api_token:
             headers["Authorization"] = f"Bearer {self._api_token}"
@@ -187,7 +178,7 @@ class McpClient:
         return {self._server_name: connection}
 
     async def load_tools(self) -> list[BaseTool]:
-        """`mcp-server`에서 도구 목록을 조회한다. 일시 연결 장애 시 fail-open 처리해 `api` 기동을 막지 않는다."""
+        # 일시 연결 장애 시 빈 목록을 반환해 api 기동을 막지 않는다.
         if not self._enabled or self._client is None:
             return []
 
@@ -240,7 +231,6 @@ class McpClient:
             return list(self._tools)
 
     async def get_tools(self) -> list[BaseTool]:
-        """캐시된 MCP 도구를 반환하고, 초기 실패·빈 도구 목록은 쿨다운 간격으로 지연 재시도한다."""
         if not self._enabled or self._client is None:
             return []
         if self._loaded and self._tools:

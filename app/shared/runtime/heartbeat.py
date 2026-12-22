@@ -8,7 +8,6 @@ logger = logging.getLogger(__name__)
 
 
 def touch_heartbeat_file(path: Path | None, *, label: str = "worker") -> None:
-    """컨테이너 헬스체크용 하트비트 파일의 수정 시각을 UTC ISO 시각으로 갱신한다."""
     if path is None:
         return
     try:

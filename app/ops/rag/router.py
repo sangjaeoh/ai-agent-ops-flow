@@ -21,7 +21,6 @@ async def rag_sync_status(
     session_factory: OpsSessionFactoryDep,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> RagSyncStatusResponse:
-    """Ops 아웃박스 집계와 내부 retrieval-service 동기화 상태를 합쳐 반환하는 BFF 엔드포인트."""
     # 외부 retrieval-service HTTP I/O 대기 전에 ops DB 커넥션을 먼저 반환한다.
     async with session_factory() as session:
         outbox_summary = await get_ops_outbox_summary(session)

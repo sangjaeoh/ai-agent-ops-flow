@@ -45,7 +45,7 @@ _RETRY_QUEUE_MAP: dict[str, str] = {
 
 
 def _load_aio_pika() -> Any:
-    """`api` 프로세스 `sys.modules` 오염을 막기 위해 `aio_pika`를 지연 임포트한다."""
+    # api 프로세스 sys.modules 오염을 막기 위해 지연 임포트한다.
     import aio_pika
 
     return aio_pika
@@ -107,17 +107,9 @@ async def declare_knowledge_topology(
     delete_retry_ttl_ms: int = DELETE_RETRY_TTL_MS,
     delivery_limit: int = DELIVERY_LIMIT,
 ) -> dict[str, Any]:
-    """RabbitMQ 3.13 선언 순서를 지켜 5개 Quorum 큐 토폴로지를 선언한다.
+    """outbox-relay와 rag-worker가 공유하는 5개 Quorum 큐 토폴로지를 선언한다.
 
-    주의: `outbox-relay`와 `rag-worker`가 동일한 큐 토폴로지를 공유하므로
-    `upsert_retry_ttl_ms`, `delete_retry_ttl_ms`, `delivery_limit` 기본값은 양쪽 서비스에서
-    일관되게 유지되어야 한다(이미 선언된 큐와 인자가 다르면 `PRECONDITION_FAILED` 발생).
-
-    선언 순서:
-      1. Topic 익스체인지 `ops.knowledge.events`
-      2. Quorum DLQ `rag.index.dlq` (DLX 대상으로 참조하기 전에 먼저 생성)
-      3. 메인 Quorum 큐 `rag.index.upsert`, `rag.index.delete` (at-least-once, reject-publish)
-      4. 고정 TTL Quorum 재시도 큐 `rag.index.upsert.retry`(30초), `rag.index.delete.retry`(10초)
+    기존 큐와 인자가 다르면 PRECONDITION_FAILED가 발생하므로 양쪽 기본값을 동일하게 유지해야 한다.
     """
     aio_pika = _load_aio_pika()
 
@@ -196,7 +188,6 @@ async def declare_knowledge_topology(
 
 
 async def purge_knowledge_queues(amqp_url: str, *, connect_timeout_sec: float = 10.0) -> None:
-    """테스트 격리를 위해 5개 큐 토폴로지를 보장한 뒤 큐를 모두 비운다."""
     aio_pika = _load_aio_pika()
     connection = await aio_pika.connect_robust(amqp_url, timeout=connect_timeout_sec)
     try:
@@ -212,8 +203,6 @@ async def purge_knowledge_queues(amqp_url: str, *, connect_timeout_sec: float = 
 
 
 class RabbitMQEventPublisher:
-    """Publisher Confirm 기반 `EventPublisher` RabbitMQ 어댑터."""
-
     def __init__(
         self,
         amqp_url: str,
@@ -250,7 +239,6 @@ class RabbitMQEventPublisher:
         self._exchange = topology["exchange"]
 
     async def publish(self, event: KnowledgeSyncEvent) -> None:
-        # 브로커 전송 전에 200 KiB UTF-8 크기 제한을 먼저 검사한다.
         body = serialize_event_checked(event)
         if self._connection is None or self._connection.is_closed or self._channel is None or self._channel.is_closed:
             await self.connect()
@@ -295,8 +283,6 @@ class _ActiveSubscription:
 
 
 class RabbitMQEventConsumer:
-    """Confirm-before-ACK 재시도·DLQ 이관을 보장하는 멀티 채널 RabbitMQ 컨슈머."""
-
     def __init__(
         self,
         amqp_url: str,
@@ -347,7 +333,7 @@ class RabbitMQEventConsumer:
         source_queue: str,
         error_code: str,
     ) -> None:
-        """대상 큐의 Publisher Confirm을 확인한 뒤에 원본 메시지를 ACK해 최소 1회 전달을 보장한다."""
+        # 대상 큐의 Publisher Confirm 뒤에 원본을 ACK해야 최소 1회 전달이 보장된다.
         aio_pika = _load_aio_pika()
         outbound = _build_amqp_message(
             aio_pika,
@@ -358,14 +344,12 @@ class RabbitMQEventConsumer:
             source_queue=source_queue,
             extra_headers={"x-error-code": error_code},
         )
-        # 대상 재시도 큐 또는 DLQ 발행에 대한 Publisher Confirm 대기
         await channel.default_exchange.publish(
             outbound,
             routing_key=target_queue,
             mandatory=True,
             timeout=self._publish_timeout_sec,
         )
-        # Confirm 완료 후 원본 메시지 ACK
         await incoming.ack()
 
     async def _route_failure(
@@ -515,7 +499,6 @@ class RabbitMQEventConsumer:
         incoming: Any,
         handler: EventHandler,
     ) -> None:
-        """수신 메시지 1건을 파싱·실행하고 실패 유형에 따라 재시도 큐·DLQ·재큐잉으로 분기한다."""
         current = asyncio.current_task()
         if current is not None:
             self._inflight_tasks.add(current)
@@ -594,7 +577,6 @@ class RabbitMQEventConsumer:
             raise ValueError(f"Unsupported main consumption queue: {queue_name}")
 
         connection = await self._ensure_connection()
-        # 큐 구독마다 독립 AMQP 채널을 할당한다.
         channel = await connection.channel(publisher_confirms=True, on_return_raises=True)
         try:
             await channel.set_qos(prefetch_count=max(1, prefetch_count))
@@ -638,11 +620,9 @@ class RabbitMQEventConsumer:
         subscriptions = list(self._subscriptions)
         self._subscriptions.clear()
 
-        # 신규 수신을 막기 위해 활성 컨슈머 구독부터 취소한다.
         for sub in subscriptions:
             await self._cancel_subscription(sub)
 
-        # 종료 유예 시간 안에 처리 중인 핸들러를 마무리한다.
         pending = [t for t in list(self._inflight_tasks) if not t.done()]
         if pending:
             _done, still_pending = await asyncio.wait(pending, timeout=self._drain_timeout_sec)
@@ -651,7 +631,6 @@ class RabbitMQEventConsumer:
             if still_pending:
                 await asyncio.gather(*still_pending, return_exceptions=True)
 
-        # 채널과 커넥션을 정리한다.
         for sub in subscriptions:
             if not sub.channel.is_closed:
                 with suppress(Exception):

@@ -9,7 +9,6 @@ from app.ops.core.dependencies import OpsRuntimeDep
 
 
 def get_chat_service(runtime: OpsRuntimeDep) -> ChatService:
-    """요청별 `ChatService` 인스턴스를 생성한다."""
     return ChatService(runtime)
 
 

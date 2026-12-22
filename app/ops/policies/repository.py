@@ -17,8 +17,7 @@ from app.shared.runtime.config import today_kst
 
 logger = logging.getLogger(__name__)
 
-# Unbounded-table safety cap for internal list queries (preserves current REST API contract;
-# future cursor-based pagination can replace this bound without schema changes).
+# 무제한 전체 조회를 막기 위한 내부 안전 상한
 DEFAULT_LIST_LIMIT = 500
 
 
@@ -27,7 +26,6 @@ async def list_active_policies(
     *,
     limit: int = DEFAULT_LIST_LIMIT,
 ) -> list[PolicyResponse]:
-    """활성 규정 목록을 조회한다(무제한 조회 방지를 위한 내부 안전 상한 `DEFAULT_LIST_LIMIT=500` 적용)."""
     capped_limit = max(1, limit)
     stmt = select(PolicyDoc).where(PolicyDoc.is_active.is_(True)).order_by(PolicyDoc.doc_code.asc()).limit(capped_limit)
     rows = (await session.execute(stmt)).scalars().all()
@@ -44,7 +42,6 @@ async def create_or_revise_policy(
     session: AsyncSession,
     payload: PolicyCreateRequest,
 ) -> PolicyResponse:
-    """advisory lock으로 직렬화해 신규 규정을 등록하거나 기존 doc_code를 원자적으로 개정한다."""
     precheck_body_size(payload.content_md)
     content_hash = compute_content_hash(payload.content_md)
     effective = payload.effective_date or today_kst()
@@ -116,7 +113,6 @@ async def create_or_revise_policy(
 
 
 async def delete_policy(session: AsyncSession, doc_code: str) -> None:
-    """활성 규정을 비활성화하고 같은 트랜잭션 안에서 비동기 DELETE 이벤트를 적재한다."""
     trace_id = resolve_trace_id()
 
     async with session.begin():

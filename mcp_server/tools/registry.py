@@ -1,5 +1,3 @@
-"""FastMCP 서버 라우트·도구 등록 및 트레이스 래퍼 헬퍼(`app/shared` 비의존)."""
-
 from __future__ import annotations
 
 import functools
@@ -47,8 +45,6 @@ def make_traced_tool_decorator(
     logger: logging.Logger,
     bind_trace_id: TraceBinder,
 ) -> TracedToolFactory:
-    """각 FastMCP 도구 실행에 trace_id 바인딩 및 구조화 JSON 로그를 부여하는 데코레이터 팩토리를 반환한다."""
-
     def _traced_tool(tool_name: str) -> Callable[[F], F]:
         def _decorator(func: F) -> F:
             @functools.wraps(func)
@@ -92,8 +88,6 @@ def make_traced_tool_decorator(
 
 
 def register_health_routes(mcp: FastMCP, runtime: McpRuntime) -> None:
-    """`/health`와 `/ready` HTTP 헬스체크 라우트를 FastMCP 인스턴스에 등록한다."""
-
     @mcp.custom_route("/health", methods=["GET"])
     async def health_check(_request: Request) -> JSONResponse:
         return JSONResponse({"status": "ok"})
@@ -120,7 +114,6 @@ def register_mcp_tools(
     holidays_span: str,
     traced_tool: TracedToolFactory,
 ) -> None:
-    """5개의 읽기/알림 FastMCP 도구를 등록한다."""
     _register_rdb_tools(mcp, runtime=runtime, traced_tool=traced_tool)
     _register_holiday_tool(
         mcp,
@@ -233,8 +226,7 @@ def _register_webhook_tool(
             trace_id=trace_id_var.get(),
         )
 
-    # PEP 563(`from __future__ import annotations`) 환경에서 지역 Literal을 피하고
-    # FunctionTool JSON Schema의 `channel_key.enum`을 WEBHOOK_CHANNELS_JSON 키에서 동적 주입한다.
+    # PEP 563 환경에서 지역 Literal을 피하고 FunctionTool JSON Schema의 channel_key.enum을 동적 주입한다.
     send_webhook_tool = FunctionTool.from_function(
         send_team_webhook,
         name="send_team_webhook",

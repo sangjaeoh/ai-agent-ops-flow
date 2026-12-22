@@ -30,7 +30,6 @@ def summarize_retrieval_mode(
     *,
     top_k: int = 5,
 ) -> dict[str, Any]:
-    """단일 검색 모드의 Hit@5, MRR, Negative Abstention과 버킷별 지표를 집계한다."""
     positive_hits: list[float] = []
     positive_mrrs: list[float] = []
     negative_responses: list[SearchResponse] = []

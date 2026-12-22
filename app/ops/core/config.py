@@ -11,8 +11,7 @@ from app.shared.runtime.config import (
     validate_production_secret,
 )
 
-# 90초 종료 예산(stop_grace_period: 90s) 중 내부 고정 단계:
-# Uvicorn SSE 버퍼(5s) + Langfuse 종료 상한(3s) + DB/리소스 정리 상한(5s) = 13s
+# 90초 종료 예산 중 고정 오버헤드: Uvicorn SSE 버퍼 5s + Langfuse 종료 3s + DB/리소스 정리 5s = 13s
 _SHUTDOWN_FIXED_OVERHEAD_SEC = 5 + 3 + 5
 _SHUTDOWN_TOTAL_BUDGET_CAP_SEC = 85
 
@@ -28,41 +27,35 @@ def _require_non_negative_finite(name: str, value: float) -> None:
 
 
 class OpsSettings(BaseServiceSettings):
-    """무상태 `api` 서비스 전용 환경 설정."""
-
     service_name: str = "api"
 
-    # PostgreSQL (ops_api_rw 권한)
     ops_db_dsn: str = "postgresql://ops_api_rw:ops_rw_pass@postgres:5432/ops_flow"
     ops_db_pool_size: int = 4
     ops_db_max_overflow: int = 2
     langgraph_pool_max_size: int = 8
 
-    # Redis 분산 스레드 락 (로컬 Compose DB 0)
     redis_lock_url: str = "redis://redis:6379/0"
 
-    # LiteLLM Proxy (OpenAI 호환 /v1 엔드포인트)
+    # OpenAI 호환 /v1 엔드포인트
     litellm_llm_base_url: str = "http://litellm:4000/v1"
     litellm_master_key: str = "dev-litellm-master-key"
     llm_chat_alias: str = "ops-chat"
     llm_read_timeout_sec: float = 45.0
 
-    # 내부 retrieval-service 클라이언트
     retrieval_service_url: str = "http://retrieval-service:8002"
     internal_api_token: str = "dev-internal-token"  # noqa: S105 - local-dev default; rejected in production
     retrieval_connect_timeout_sec: float = 2.0
     retrieval_read_timeout_sec: float = 16.0
     retrieval_sync_status_read_timeout_sec: float = 5.0
 
-    # 에이전트 가드레일, 슬라이딩 윈도우, SSE keepalive, 락 TTL, 90초 종료 예산(합계 73초 < 90초)
     max_iterations: int = 3
     chat_history_window_turns: int = 8
     lock_ttl_ms: int = 120_000
     sse_keepalive_interval_sec: float = 15.0
+    # 90초 stop_grace_period 예산 내에 맞추기 위한 종료 한도 (합계 73초)
     lame_duck_timeout_sec: int = 5
     sse_drain_timeout_sec: int = 55
 
-    # FastMCP 클라이언트
     mcp_enabled: bool = False
     mcp_server_url: str = "http://mcp-server:8001/mcp"
     mcp_api_token: str = "dev-mcp-secret"  # noqa: S105 - local-dev default; rejected in production
@@ -73,11 +66,10 @@ class OpsSettings(BaseServiceSettings):
     mcp_retry_cooldown_sec: float = 5.0
     mcp_empty_tools_retry_sec: float = 60.0
 
-    # 경량 인증 및 관리자 쓰기 API 가드
     admin_api_key: str = "dev-admin-key"
     default_user_id: str = "EMP-001"
 
-    # Langfuse v5 OTel 관측 (키 미설정 시 fail-open No-Op)
+    # 키 미설정 시 No-Op으로 동작한다.
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
     langfuse_base_url: str = "https://cloud.langfuse.com"

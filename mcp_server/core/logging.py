@@ -1,4 +1,4 @@
-"""`mcp-server` 독립 이미지용 JSON 구조화 로깅 및 민감 정보 마스킹 모듈(`app/shared` 비의존)."""
+"""mcp-server 독립 이미지용 JSON 로깅 모듈. app/shared에 의존하지 않는다."""
 
 from __future__ import annotations
 
@@ -106,8 +106,6 @@ def _redact_sensitive_value(value: Any) -> Any:
 
 
 class McpJsonFormatter(logging.Formatter):
-    """`app/shared/runtime/logging.py`와 동일한 스키마·마스킹 규칙을 적용하는 독립 JSON 로그 포매터."""
-
     def __init__(self, service_name: str) -> None:
         super().__init__()
         self._service_name = service_name
@@ -141,7 +139,6 @@ class McpJsonFormatter(logging.Formatter):
 
 
 def configure_mcp_logging(service_name: str = "mcp-server", log_level: str = "INFO") -> None:
-    """stdout JSON 로깅을 설정하고 uvicorn·fastmcp·mcp 로거를 루트 로거로 전파한다."""
     level = getattr(logging, log_level.strip().upper(), logging.INFO)
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(McpJsonFormatter(service_name=service_name))

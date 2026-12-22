@@ -28,7 +28,6 @@ def build_ops_graph(
     metrics: MetricsRegistry | None = None,
     checkpointer: Any | None = None,
 ) -> Any:
-    """Bounded ReAct와 단건 HITL 쓰기 승인을 결합한 5노드 LangGraph StateGraph를 조립한다."""
     local_tools: list[BaseTool] = []
     if retrieval_client is not None:
         local_tools.append(create_search_workspace_knowledge_tool(retrieval_client, metrics=metrics))

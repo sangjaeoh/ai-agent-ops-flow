@@ -23,14 +23,13 @@ def resolve_trace_id() -> str:
 
 
 def precheck_body_size(body: str) -> None:
-    """DB 트랜잭션이나 락을 잡기 전에 200 KiB UTF-8을 초과하는 본문을 사전 차단한다."""
+    # DB 트랜잭션이나 락을 잡기 전에 200 KiB 초과 본문을 먼저 차단한다.
     body_bytes = len(body.encode("utf-8"))
     if body_bytes > MAX_EVENT_PAYLOAD_BYTES:
         raise EventPayloadTooLargeError(body_bytes, MAX_EVENT_PAYLOAD_BYTES)
 
 
 async def insert_domain_outbox(session: AsyncSession, event: KnowledgeSyncEvent) -> None:
-    """200 KiB UTF-8 크기 제한을 검증한 뒤 `ops.domain_outbox`에 이벤트를 삽입한다."""
     occurred_at_utc = (
         event.occurred_at.astimezone(UTC)
         if event.occurred_at.tzinfo is not None
@@ -58,7 +57,7 @@ async def insert_domain_outbox(session: AsyncSession, event: KnowledgeSyncEvent)
 
 
 async def get_ops_outbox_summary(session: AsyncSession) -> dict[str, int]:
-    """knowledge 스키마에 접근하지 않고 `ops.domain_outbox` 적체 건수만 집계한다."""
+    # knowledge 스키마에 접근하지 않고 ops.domain_outbox 적체 건수만 집계한다.
     rows = (
         await session.execute(
             select(DomainOutbox.status, func.count().label("cnt"))

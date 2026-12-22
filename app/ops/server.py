@@ -16,8 +16,6 @@ logger = logging.getLogger(__name__)
 
 
 class DrainingUvicornServer(uvicorn.Server):
-    """종료 시 `/ready` 503 전환과 90초 정상 드레인 신호를 처리하는 PID 1 Uvicorn 서버."""
-
     def __init__(self, config: uvicorn.Config, fastapi_app: FastAPI) -> None:
         super().__init__(config)
         self._fastapi_app = fastapi_app
@@ -28,6 +26,7 @@ class DrainingUvicornServer(uvicorn.Server):
         await super().startup(sockets=sockets)
 
     def handle_exit(self, sig: int, frame: FrameType | None) -> None:
+        # 종료 신호 수신 시 /ready를 503으로 전환하고 SSE 드레인을 시작한다.
         runtime = getattr(self._fastapi_app.state, "runtime", None)
         if runtime is not None:
             runtime.begin_drain(self._loop)

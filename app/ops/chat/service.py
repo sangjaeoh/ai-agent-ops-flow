@@ -34,8 +34,6 @@ from app.shared.http.errors import ApiError
 
 
 class ChatService:
-    """채팅 스트림·HITL 재개·대화 이력 조회의 소유권 검증, 분산 락, 단명 DB 세션 경계를 조정한다."""
-
     def __init__(self, runtime: OpsRuntime) -> None:
         self._runtime = runtime
 
@@ -51,7 +49,7 @@ class ChatService:
         obs = self._runtime.require_observability()
         ops_session_factory = self._runtime.ops_session_factory
 
-        # RedisThreadLock 획득 전에 단명 DB 세션으로 스레드 소유권(IDOR)을 먼저 검증한다.
+        # 분산 락 획득 전에 단명 DB 세션으로 스레드 소유권을 먼저 검증한다.
         if payload.thread_id is not None:
             pre_snapshot = await get_thread_snapshot(graph, thread_id) if has_checkpointer(graph) else None
             pre_audit_owner: str | None = None
@@ -147,7 +145,7 @@ class ChatService:
                 detail="Checkpointer is not configured for HITL resume.",
             )
 
-        # anti-enumeration 불변식: 존재 여부(404)/상태 충돌(409)보다 소유권 거부(403)를 먼저 검증한다.
+        # 존재 여부(404)나 상태 충돌(409)보다 소유권 거부(403)를 먼저 검증해 스레드 열거를 막는다.
         pre_audit_owner: str | None = None
         if ops_session_factory is not None:
             async with ops_session_factory() as session:
@@ -265,7 +263,6 @@ class ChatService:
             user_id=user_id,
         )
 
-        # 소유권 검증이 끝난 뒤 시간순 대화 감사 이력을 조회한다.
         async with ops_session_factory() as session:
             items = await list_chat_history(session, thread_id)
         return ChatHistoryResponse(thread_id=thread_id, items=items)

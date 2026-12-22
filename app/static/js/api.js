@@ -45,7 +45,7 @@ export async function extractApiError(response) {
       detail = formatHttpErrorDetail(body.detail);
     }
   } catch {
-    // Ignore non-JSON error responses
+    // JSON이 아닌 오류 응답 본문은 무시
   }
 
   const prefix = `HTTP ${response.status}${code ? ` (${code})` : ""}`;

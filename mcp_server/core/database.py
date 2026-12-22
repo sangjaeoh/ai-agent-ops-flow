@@ -1,6 +1,6 @@
-"""`mcp-server` 전용 독립 SQLAlchemy 2.0 Async DB 헬퍼.
+"""mcp-server 전용 SQLAlchemy Async DB 헬퍼.
 
-독립 빌드 컨텍스트와 `.venv`를 유지하기 위해 `app/shared/`에 의존하지 않는다.
+독립 빌드 컨텍스트와 .venv를 유지하기 위해 app/shared에 의존하지 않는다.
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ DEFAULT_CONNECT_TIMEOUT_SEC = 5
 
 
 def to_sqlalchemy_psycopg_dsn(dsn: str) -> str:
-    """PostgreSQL DSN을 `postgresql+psycopg://` 형식으로 멱등 정규화한다."""
     stripped = dsn.strip()
     if not stripped:
         raise ValueError("MCP database DSN must not be blank.")
@@ -48,7 +47,6 @@ def create_mcp_engine(
     pool_use_lifo: bool = True,
     query_cache_size: int = DEFAULT_QUERY_CACHE_SIZE,
 ) -> AsyncEngine:
-    """`mcp_readonly`용 PgBouncer 호환 SQLAlchemy 2.0 AsyncEngine을 생성한다."""
     return create_async_engine(
         to_sqlalchemy_psycopg_dsn(dsn),
         pool_size=pool_size,
@@ -59,6 +57,7 @@ def create_mcp_engine(
         pool_use_lifo=pool_use_lifo,
         query_cache_size=query_cache_size,
         connect_args={
+            # PgBouncer Transaction Pooling 호환을 위해 prepared statement를 비활성화한다.
             "prepare_threshold": None,
             "connect_timeout": DEFAULT_CONNECT_TIMEOUT_SEC,
         },
@@ -66,8 +65,6 @@ def create_mcp_engine(
 
 
 async def probe_mcp_engine_startup(engine: AsyncEngine, *, timeout_sec: float = 5.0) -> None:
-    """기동 시 `SELECT 1`을 즉시 실행해 잘못된 자격증명이나 DB 연결 장애를 빠르게 감지한다."""
-
     async def _probe() -> None:
         async with engine.connect() as conn:
             result = await conn.execute(text("SELECT 1"))
@@ -82,7 +79,6 @@ async def check_mcp_engine_health(
     *,
     timeout_sec: float = 3.0,
 ) -> tuple[bool, str | None]:
-    """`asyncio.wait_for` 상한 안에서 MCP DB 준비 상태를 점검한다."""
     if engine is None:
         return False, "engine_not_initialized"
 
