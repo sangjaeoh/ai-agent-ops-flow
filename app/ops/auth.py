@@ -24,8 +24,16 @@ def get_current_user(
     운영 배포 시에는 이 의존성을 OIDC/JWT 검증으로 교체하거나,
     외부 클라이언트의 `X-User-Id` 헤더를 제거하고 인증된 신원을 주입하는 리버스 프록시 뒤에서만 노출해야 한다.
     """
-    if x_user_id is not None and x_user_id.strip():
-        return x_user_id.strip()
+    if x_user_id is not None:
+        cleaned = x_user_id.strip()
+        if cleaned:
+            if len(cleaned) > 64 or any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+                raise ApiError(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    code="bad_request",
+                    detail="X-User-Id must be 1..64 printable characters without control characters.",
+                )
+            return cleaned
 
     if settings.is_production:
         raise ApiError(
@@ -52,7 +60,8 @@ def require_admin_key(
 ) -> None:
     """지식베이스 쓰기 API용 관리자 키 검증 의존성."""
     expected = settings.admin_api_key.strip()
-    if not expected or x_admin_key is None or not hmac.compare_digest(x_admin_key, expected):
+    provided = x_admin_key.strip() if x_admin_key is not None else ""
+    if not expected or not provided or not hmac.compare_digest(provided, expected):
         raise ApiError(
             status_code=status.HTTP_401_UNAUTHORIZED,
             code="unauthorized",

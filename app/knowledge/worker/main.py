@@ -71,6 +71,9 @@ async def run_worker(settings: KnowledgeWorkerSettings | None = None) -> None:
         api_key=cfg.litellm_master_key,
         model=cfg.embed_alias,
         embed_batch_size=cfg.embed_batch_size,
+        connect_timeout_sec=cfg.ml_connect_timeout_sec,
+        query_timeout_sec=cfg.embed_query_timeout_sec,
+        batch_timeout_sec=cfg.embed_batch_timeout_sec,
     )
     indexer = KnowledgeIndexer(
         session_factory=worker_session_factory,
@@ -84,8 +87,16 @@ async def run_worker(settings: KnowledgeWorkerSettings | None = None) -> None:
 
     # 독립 AMQP 컨슈머·채널로 DELETE 처리가 UPSERT 적체에 막히지 않게 분리한다.
     # 임베딩 배치 타임아웃(30s)과 Docker stop_grace_period(40s) 사이에 맞춰 드레인 한도를 33s로 둔다.
-    upsert_consumer = RabbitMQEventConsumer(cfg.rabbitmq_url, drain_timeout_sec=33.0)
-    delete_consumer = RabbitMQEventConsumer(cfg.rabbitmq_url, drain_timeout_sec=33.0)
+    upsert_consumer = RabbitMQEventConsumer(
+        cfg.rabbitmq_url,
+        max_retries=cfg.broker_max_retries,
+        drain_timeout_sec=cfg.worker_drain_timeout_sec,
+    )
+    delete_consumer = RabbitMQEventConsumer(
+        cfg.rabbitmq_url,
+        max_retries=cfg.broker_max_retries,
+        drain_timeout_sec=cfg.worker_drain_timeout_sec,
+    )
 
     heartbeat_task: asyncio.Task[None] | None = None
     try:

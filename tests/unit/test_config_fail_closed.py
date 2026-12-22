@@ -79,14 +79,21 @@ class TestAppEnvAndDsnValidation:
             "",
             "http://redis:6379/0",
             "redis://redis:6379/0",
+            "redis://redis:6379/0/",
+            "redis://redis:6379/1",
+            "redis://10.0.0.5:6379/0",
+            "redis://:@redis:6379/0",
             "redis://:dev-redis-pass@redis:6379/0",
             "redis://:ops_rw_pass@redis:6379/0",
+            "rediss://:dev-tls-pass@cache.prod.internal:6379/0",
+            "rediss://:ops_rw_pass@cache.prod.internal:6379/0",
         ):
             with pytest.raises(RuntimeError, match="REDIS_LOCK_URL"):
                 validate_production_redis_url("REDIS_LOCK_URL", bad_url)
 
         validate_production_redis_url("REDIS_LOCK_URL", "redis://:Str0ngRedis99@redis:6379/0")
         validate_production_redis_url("REDIS_LOCK_URL", "rediss://cache.prod.internal:6379/0")
+        validate_production_redis_url("REDIS_LOCK_URL", "rediss://:Str0ngRedis99@cache.prod.internal:6379/0")
 
 
 class TestServiceFailClosedMatrix:
@@ -132,6 +139,51 @@ class TestServiceFailClosedMatrix:
             ).validate_startup()
         with pytest.raises(RuntimeError, match="REDIS_LOCK_URL"):
             prod.model_copy(update={"redis_lock_url": "redis://redis:6379/0"}).validate_startup()
+
+    def test_ops_settings_validates_service_urls_and_operational_bounds(self) -> None:
+        base = OpsSettings(_env_file=None, app_env="local", langfuse_public_key="", langfuse_secret_key="")
+        base.validate_startup()
+
+        # URL checks in validate_common_startup()
+        for bad_url in ("", "not-a-url", "ftp://service.local:4000"):
+            with pytest.raises(RuntimeError, match="LITELLM_LLM_BASE_URL"):
+                base.model_copy(update={"litellm_llm_base_url": bad_url}).validate_startup()
+            with pytest.raises(RuntimeError, match="RETRIEVAL_SERVICE_URL"):
+                base.model_copy(update={"retrieval_service_url": bad_url}).validate_startup()
+
+        # MCP URL checked only when mcp_enabled=True
+        base.model_copy(update={"mcp_enabled": False, "mcp_server_url": "bad-url"}).validate_startup()
+        with pytest.raises(RuntimeError, match="MCP_SERVER_URL"):
+            base.model_copy(update={"mcp_enabled": True, "mcp_server_url": "bad-url"}).validate_startup()
+
+        # Langfuse URL checked only when public/secret key is configured
+        base.model_copy(update={"langfuse_base_url": "bad-url"}).validate_startup()
+        with pytest.raises(RuntimeError, match="LANGFUSE_BASE_URL"):
+            base.model_copy(
+                update={"langfuse_public_key": "pk-test", "langfuse_base_url": "bad-url"}
+            ).validate_startup()
+
+        # Positive finite timeouts & non-negative cooldowns
+        with pytest.raises(RuntimeError, match="RETRIEVAL_CONNECT_TIMEOUT_SEC"):
+            base.model_copy(update={"retrieval_connect_timeout_sec": 0.0}).validate_startup()
+        with pytest.raises(RuntimeError, match="RETRIEVAL_READ_TIMEOUT_SEC"):
+            base.model_copy(update={"retrieval_read_timeout_sec": float("nan")}).validate_startup()
+        with pytest.raises(RuntimeError, match="MCP_POOL_TIMEOUT_SEC"):
+            base.model_copy(update={"mcp_pool_timeout_sec": -1.0}).validate_startup()
+        with pytest.raises(RuntimeError, match="MCP_RETRY_COOLDOWN_SEC"):
+            base.model_copy(update={"mcp_retry_cooldown_sec": -0.1}).validate_startup()
+        with pytest.raises(RuntimeError, match="MCP_EMPTY_TOOLS_RETRY_SEC"):
+            base.model_copy(update={"mcp_empty_tools_retry_sec": float("inf")}).validate_startup()
+
+        # Compression/pruning bounds
+        with pytest.raises(RuntimeError, match="PRUNE_KEEP_MESSAGES"):
+            base.model_copy(update={"prune_keep_messages": 1}).validate_startup()
+        with pytest.raises(RuntimeError, match="PRUNE_TRIGGER_MESSAGES"):
+            base.model_copy(update={"prune_keep_messages": 4, "prune_trigger_messages": 3}).validate_startup()
+        with pytest.raises(RuntimeError, match="SIMPLE_PRUNE_THRESHOLD"):
+            base.model_copy(update={"prune_trigger_messages": 6, "simple_prune_threshold": 5}).validate_startup()
+        with pytest.raises(RuntimeError, match="MAX_SUMMARY_TOKENS"):
+            base.model_copy(update={"max_summary_tokens": 63}).validate_startup()
 
     def test_knowledge_worker_and_retrieval_invariants(self) -> None:
         worker = KnowledgeWorkerSettings(
@@ -196,9 +248,7 @@ class TestServiceFailClosedMatrix:
             )
         with pytest.raises(RuntimeError, match="OPS_DB_DSN"):
             validate_relay_settings(
-                relay.model_copy(
-                    update={"ops_db_dsn": "postgresql://ops_api_rw:ops_rw_pass@postgres:5432/ops_flow"}
-                )
+                relay.model_copy(update={"ops_db_dsn": "postgresql://ops_api_rw:ops_rw_pass@postgres:5432/ops_flow"})
             )
         with pytest.raises(RuntimeError, match="RABBITMQ_URL"):
             validate_relay_settings(
@@ -257,13 +307,13 @@ class TestServiceFailClosedMatrix:
         assert _run_probe({**valid_env, "WEBHOOK_CHANNELS_JSON": '{"ops_alert":""}'}).returncode != 0
         # Plaintext http:// webhook rejected in production
         assert (
-            _run_probe({**valid_env, "WEBHOOK_CHANNELS_JSON": '{"ops_alert":"http://hooks.example.com/ops"}'}).returncode
+            _run_probe(
+                {**valid_env, "WEBHOOK_CHANNELS_JSON": '{"ops_alert":"http://hooks.example.com/ops"}'}
+            ).returncode
             != 0
         )
         # Malformed webhook URL rejected even in local
-        assert (
-            _run_probe({"APP_ENV": "local", "WEBHOOK_CHANNELS_JSON": '{"ops_alert":"ftp://bad"}'}).returncode != 0
-        )
+        assert _run_probe({"APP_ENV": "local", "WEBHOOK_CHANNELS_JSON": '{"ops_alert":"ftp://bad"}'}).returncode != 0
 
 
 class TestPhase1RuntimeFixesAndComposeSafety:
@@ -325,7 +375,9 @@ class TestPhase1RuntimeFixesAndComposeSafety:
         compose = yaml.safe_load(compose_raw)
         services = compose["services"]
         assert services["api"]["ports"] == ["${API_BIND_ADDR:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"]
-        assert services["retrieval-service"]["environment"]["ALLOW_EVAL_SEARCH_MODE"] == "${ALLOW_EVAL_SEARCH_MODE:-false}"
+        assert (
+            services["retrieval-service"]["environment"]["ALLOW_EVAL_SEARCH_MODE"] == "${ALLOW_EVAL_SEARCH_MODE:-false}"
+        )
         assert services["retrieval-service"]["stop_grace_period"] == "20s"
         assert services["rag-worker"]["stop_grace_period"] == "40s"
         assert "APP_ENV" in services["migration"]["environment"]
@@ -655,15 +707,26 @@ class TestPhase4LightweightContracts:
         rendered = registry.render()[0].decode("utf-8")
         exposed_series = set(re.findall(r"^(api_[a-z0-9_]+)(?:\{|\s)", rendered, flags=re.MULTILINE))
 
-        html = (ROOT_DIR / "app" / "static" / "index.html").read_text(encoding="utf-8")
-        referenced = set(re.findall(r'"(api_[a-z0-9_]+)"', html))
-        assert referenced, "Expected index.html to reference api_* Prometheus metrics"
-        missing = referenced - exposed_series
-        assert not missing, f"index.html references unknown Prometheus metrics: {sorted(missing)}"
+        static_dir = ROOT_DIR / "app" / "static"
+        static_files = sorted(p for p in static_dir.rglob("*") if p.is_file() and p.suffix.lower() in {".html", ".js"})
+        assert static_files, "Expected frontend .html/.js files under app/static"
 
-        # Confirm hardcoded EMP-001 fallback was removed from index.html
-        assert 'value="EMP-001"' not in html
-        assert '|| "EMP-001"' not in html
+        referenced: set[str] = set()
+        forbidden_dom_sinks = ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write")
+        for file_path in static_files:
+            content = file_path.read_text(encoding="utf-8")
+            referenced.update(re.findall(r"""['"](api_[a-z0-9_]+)['"]""", content))
+
+            # Confirm hardcoded EMP-001 fallback is absent across all static HTML/JS files
+            assert "EMP-001" not in content, f"Hardcoded EMP-001 found in {file_path}"
+
+            # Enforce zero-innerHTML XSS hygiene across all static HTML/JS files
+            for sink in forbidden_dom_sinks:
+                assert sink not in content, f"Forbidden DOM sink '{sink}' found in {file_path}"
+
+        assert referenced, "Expected app/static/**/*.{html,js} to reference api_* Prometheus metrics"
+        missing = referenced - exposed_series
+        assert not missing, f"Frontend references unknown Prometheus metrics: {sorted(missing)}"
 
     def test_compose_non_docker_env_vars_are_declared_in_env_example(self) -> None:
         compose_raw = (ROOT_DIR / "docker-compose.yml").read_text(encoding="utf-8")
@@ -704,6 +767,3 @@ class TestPhase4LightweightContracts:
         assert "(200 KiB)" in str(err_default)
         err_custom = EventPayloadTooLargeError(150_000, max_bytes=102_400)
         assert "(100 KiB)" in str(err_custom)
-
-
-

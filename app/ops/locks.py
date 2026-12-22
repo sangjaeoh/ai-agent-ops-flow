@@ -140,9 +140,7 @@ class RedisThreadLock:
             )
         except (RedisError, OSError, TimeoutError) as exc:
             logger.warning("Redis 락 획득 실패 (thread_id=%s): %s", thread_id, exc)
-            raise ThreadLockUnavailableError(
-                f"Failed to acquire distributed lock for thread '{thread_id}'."
-            ) from exc
+            raise ThreadLockUnavailableError(f"Failed to acquire distributed lock for thread '{thread_id}'.") from exc
 
         if int(acquired or 0) != 1:
             return None
@@ -193,9 +191,7 @@ class RedisThreadLock:
         try:
             exists = await self._client.exists(key)
         except (RedisError, OSError, TimeoutError) as exc:
-            raise ThreadLockUnavailableError(
-                f"Failed to inspect distributed lock for thread '{thread_id}'."
-            ) from exc
+            raise ThreadLockUnavailableError(f"Failed to inspect distributed lock for thread '{thread_id}'.") from exc
         return int(exists or 0) > 0
 
     @asynccontextmanager

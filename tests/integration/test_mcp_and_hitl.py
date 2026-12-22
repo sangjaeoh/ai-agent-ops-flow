@@ -164,12 +164,18 @@ def live_test_mcp_server(
             "token": token,
         }
     finally:
-        proc.terminate()
         try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=3)
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=3)
+        finally:
+            if proc.stdout is not None:
+                proc.stdout.close()
+            if proc.stderr is not None:
+                proc.stderr.close()
 
 
 async def _seed_ops_fixtures(ops_dsn: str) -> None:
@@ -580,7 +586,11 @@ async def test_hitl_approve_reject_idor_403_and_conflict_409_e2e_with_postgres_s
             # 5. Mismatched approval_id -> 409 hitl_state_conflict
             wrong_aid = await client.post(
                 "/api/v1/chat/resume",
-                json={"thread_id": thread_approve, "approval_id": f"{thread_approve}:0000000000000000", "decision": "approve"},
+                json={
+                    "thread_id": thread_approve,
+                    "approval_id": f"{thread_approve}:0000000000000000",
+                    "decision": "approve",
+                },
                 headers={"X-User-Id": "EMP-001"},
             )
             assert wrong_aid.status_code == 409
@@ -763,6 +773,5 @@ async def test_mcp_ready_503_zero_prepared_statements_and_views_information_sche
             db_cols = dict(await cur.fetchall())
             decl_cols = {col.name: _udt_for_col(col.type) for col in view_table.columns}
             assert decl_cols == db_cols, (
-                f"View schema mismatch for {view_table.schema}.{view_table.name}: "
-                f"views.py={decl_cols} vs DB={db_cols}"
+                f"View schema mismatch for {view_table.schema}.{view_table.name}: views.py={decl_cols} vs DB={db_cols}"
             )

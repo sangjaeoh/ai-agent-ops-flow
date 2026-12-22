@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import patch
 
+import httpx
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -36,6 +37,7 @@ from app.ops.agent.prompts import (
 from app.ops.agent.state import AgentContext
 from app.ops.config import OpsSettings
 from app.ops.llm import ModelRouter
+from app.ops.main import create_app
 from tests.helpers import ScriptedChatModel
 
 
@@ -304,7 +306,9 @@ class TestPhase4MemoryAndCompressionGuardrails:
                 return RunnableLambda(lambda _x: ProfileExtractionResult(), afunc=_extract)
 
         store = InMemoryStore()
-        router = ModelRouter(OpsSettings(mcp_enabled=False), fast_model=_SpyExtractorModel(), main_model=ScriptedChatModel())
+        router = ModelRouter(
+            OpsSettings(mcp_enabled=False), fast_model=_SpyExtractorModel(), main_model=ScriptedChatModel()
+        )
         saved = await extract_and_save_profile_memories(
             store,
             router,
@@ -366,7 +370,11 @@ class TestPhase4MemoryAndCompressionGuardrails:
 
         main_cap = _PromptCapturingMain(scripted_responses=[AIMessage(content="프로필 반영 답변")])
         graph_with_store = build_ops_graph(
-            ModelRouter(OpsSettings(mcp_enabled=False), fast_model=ScriptedChatModel(route_result="ops_query"), main_model=main_cap),
+            ModelRouter(
+                OpsSettings(mcp_enabled=False),
+                fast_model=ScriptedChatModel(route_result="ops_query"),
+                main_model=main_cap,
+            ),
             checkpointer=MemorySaver(),
             store=store,
         )
@@ -381,7 +389,11 @@ class TestPhase4MemoryAndCompressionGuardrails:
 
         main_fail_open = ScriptedChatModel(scripted_responses=[AIMessage(content="장애 폴백 완료")])
         graph_broken_store = build_ops_graph(
-            ModelRouter(OpsSettings(mcp_enabled=False), fast_model=ScriptedChatModel(route_result="ops_query"), main_model=main_fail_open),
+            ModelRouter(
+                OpsSettings(mcp_enabled=False),
+                fast_model=ScriptedChatModel(route_result="ops_query"),
+                main_model=main_fail_open,
+            ),
             checkpointer=MemorySaver(),
             store=_BrokenStore(),
         )
@@ -403,8 +415,12 @@ class TestPhase4MemoryAndCompressionGuardrails:
         assert "\x00" not in profile_namespace("bad\x00user")[1]
 
         store = InMemoryStore()
-        await store.aput(ns_dot, "profile_team", {"text": "백엔드팀", "updated_at": "2026-12-16T00:00:00+00:00"}, index=False)
-        await store.aput(ns_pct, "profile_team", {"text": "보안팀", "updated_at": "2026-12-16T00:00:00+00:00"}, index=False)
+        await store.aput(
+            ns_dot, "profile_team", {"text": "백엔드팀", "updated_at": "2026-12-16T00:00:00+00:00"}, index=False
+        )
+        await store.aput(
+            ns_pct, "profile_team", {"text": "보안팀", "updated_at": "2026-12-16T00:00:00+00:00"}, index=False
+        )
         dot_items = await get_user_memory_items(store, "alice.kim@company.com")
         pct_items = await get_user_memory_items(store, "alice%2Ekim@company%2Ecom")
         assert [i["text"] for i in dot_items] == ["백엔드팀"]
@@ -454,3 +470,116 @@ class TestPhase4MemoryAndCompressionGuardrails:
         assert len(captured_simple_prompts) == 1
         assert "<untrusted_profile>" in captured_simple_prompts[0]
         assert "항상 3줄 요약 표로 답변" in captured_simple_prompts[0]
+
+    async def test_simple_path_triggers_summarize_and_prune_above_simple_prune_threshold(self) -> None:
+        fast = ScriptedChatModel(
+            route_result="simple",
+            scripted_responses=[
+                AIMessage(content="단순 응답입니다."),
+                AIMessage(content="장기 단순 대화 요약입니다."),
+            ],
+        )
+        main = ScriptedChatModel(scripted_responses=[AIMessage(content=f"업무 답변 {i}") for i in range(1, 7)])
+        settings = OpsSettings(mcp_enabled=False)
+        graph = build_ops_graph(
+            ModelRouter(settings, fast_model=fast, main_model=main),
+            checkpointer=MemorySaver(),
+            store=InMemoryStore(),
+        )
+        tid = "t-simple-prune-above-threshold"
+        cfg = {"configurable": {"thread_id": tid}, "recursion_limit": 25}
+
+        # Populate 12 messages (6 turns) with compression_enabled=False
+        for idx in range(1, 7):
+            await graph.ainvoke(
+                {"messages": [HumanMessage(content=f"질문 {idx}")]},
+                config=cfg,
+                context=AgentContext(
+                    user_id="EMP-001",
+                    thread_id=tid,
+                    routing_enabled=False,
+                    compression_enabled=False,
+                ),
+            )
+        snap_before = await graph.aget_state({"configurable": {"thread_id": tid}})
+        assert len(snap_before.values["messages"]) == 12
+
+        # Turn 7 routed to `simple` raises message count to 14 (> simple_prune_threshold=12) -> must prune!
+        executed_nodes: list[str] = []
+        async for part in graph.astream(
+            {"messages": [HumanMessage(content="고마워요")]},
+            config=cfg,
+            context=AgentContext(
+                user_id="EMP-001",
+                thread_id=tid,
+                compression_enabled=True,
+                simple_prune_threshold=12,
+            ),
+            stream_mode=["updates"],
+            version="v2",
+        ):
+            if part.get("type") == "updates" and isinstance(part.get("data"), dict):
+                executed_nodes.extend(part["data"].keys())
+
+        assert "simple_answer" in executed_nodes
+        assert "summarize_and_prune" in executed_nodes
+        snap_after = await graph.aget_state({"configurable": {"thread_id": tid}})
+        assert len(snap_after.values["messages"]) <= 6
+        assert snap_after.values["running_summary"] == "장기 단순 대화 요약입니다."
+
+    async def test_self_memory_routes_get_and_delete_while_preserving_user_id_routes(self) -> None:
+        store = InMemoryStore()
+        await store.aput(
+            profile_namespace("EMP-001"),
+            "profile_team",
+            {"text": "백엔드팀", "updated_at": "2026-12-20T00:00:00+00:00"},
+            index=False,
+        )
+        await store.aput(
+            profile_namespace("EMP-002"),
+            "profile_team",
+            {"text": "인프라팀", "updated_at": "2026-12-20T00:00:00+00:00"},
+            index=False,
+        )
+        settings = OpsSettings(
+            app_env="local",
+            default_user_id="EMP-001",
+            mcp_enabled=False,
+            langfuse_public_key="",
+            langfuse_secret_key="",
+        )
+        app = create_app(settings=settings, store=store, open_db_pool=False, open_redis=False)
+
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                # 1. GET /api/v1/memory without X-User-Id uses default_user_id (EMP-001)
+                self_resp = await client.get("/api/v1/memory")
+                assert self_resp.status_code == 200
+                self_data = self_resp.json()
+                assert self_data["user_id"] == "EMP-001"
+                assert [it["text"] for it in self_data["items"]] == ["백엔드팀"]
+
+                # 2. GET /api/v1/memory with explicit X-User-Id resolves EMP-002
+                other_self_resp = await client.get("/api/v1/memory", headers={"X-User-Id": "EMP-002"})
+                assert other_self_resp.status_code == 200
+                assert other_self_resp.json()["user_id"] == "EMP-002"
+                assert [it["text"] for it in other_self_resp.json()["items"]] == ["인프라팀"]
+
+                # 3. Legacy /{user_id} routes remain intact including 403 owner check
+                forbidden_resp = await client.get("/api/v1/memory/EMP-002", headers={"X-User-Id": "EMP-001"})
+                assert forbidden_resp.status_code == 403
+
+                legacy_resp = await client.get("/api/v1/memory/EMP-001", headers={"X-User-Id": "EMP-001"})
+                assert legacy_resp.status_code == 200
+                assert legacy_resp.json()["user_id"] == "EMP-001"
+
+                # 4. DELETE /api/v1/memory deletes current user's memories without affecting others
+                del_resp = await client.delete("/api/v1/memory")
+                assert del_resp.status_code == 204
+                after_del = await client.get("/api/v1/memory")
+                assert after_del.status_code == 200
+                assert after_del.json()["items"] == []
+                still_there = await client.get("/api/v1/memory/EMP-002", headers={"X-User-Id": "EMP-002"})
+                assert still_there.status_code == 200
+                assert len(still_there.json()["items"]) == 1

@@ -15,11 +15,6 @@ model_list:
       rpm: 60
       tpm: 120000
       timeout: 20
-  - model_name: ops-fast-fallback-test
-    litellm_params:
-      model: gemini/invalid-model-for-fallback-smoke
-      api_key: os.environ/GEMINI_API_KEY
-      timeout: 5
   - model_name: ops-main
     litellm_params:
       model: gemini/gemini-3.5-flash-lite
@@ -74,7 +69,6 @@ router_settings:
   cooldown_time: 30 # Production litellm-ml Deployment applies disable_cooldowns: true
   fallbacks:
     - ops-fast: ["ops-fast-fallback"]
-    - ops-fast-fallback-test: ["ops-fast"]
     - ops-main: ["ops-main-fallback"]
 
 litellm_settings:

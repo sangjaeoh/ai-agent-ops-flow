@@ -9,7 +9,6 @@ from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, Header, Query, Request, status
 from fastapi.responses import JSONResponse
-from langchain_core.embeddings import Embeddings
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 from pydantic import BaseModel
 
@@ -27,8 +26,9 @@ from app.shared.database import check_db_health, create_knowledge_pool
 from app.shared.enums import SearchMode
 from app.shared.errors import ApiError, register_common_error_handlers
 from app.shared.logging import configure_logging
-from app.shared.middleware import TraceIdMiddleware
+from app.shared.middleware import SecurityHeadersMiddleware, TraceIdMiddleware
 from app.shared.ml_client import (
+    EmbeddingsProtocol,
     LiteLLMEmbeddings,
     LiteLLMReranker,
     MLServiceUnavailableError,
@@ -61,7 +61,7 @@ class RetrievalRuntime:
 
     settings: RetrievalSettings
     knowledge_pool: AsyncConnectionPool[Any] | None = None
-    embeddings: Embeddings | None = None
+    embeddings: EmbeddingsProtocol | None = None
     reranker: RerankerProtocol | None = None
     retriever: HybridRetriever | None = None
     owns_embeddings: bool = False
@@ -70,7 +70,7 @@ class RetrievalRuntime:
     async def startup(
         self,
         *,
-        embeddings: Embeddings | None = None,
+        embeddings: EmbeddingsProtocol | None = None,
         reranker: RerankerProtocol | None = None,
         retriever: HybridRetriever | None = None,
         open_db_pool: bool = True,
@@ -105,16 +105,17 @@ class RetrievalRuntime:
                 base_url=self.settings.litellm_ml_base_url,
                 api_key=self.settings.litellm_master_key,
                 model=self.settings.embed_alias,
-                connect_timeout_sec=2.0,
-                query_timeout_sec=4.0,
+                connect_timeout_sec=self.settings.ml_connect_timeout_sec,
+                query_timeout_sec=self.settings.embed_query_timeout_sec,
+                batch_timeout_sec=self.settings.embed_batch_timeout_sec,
             )
         if self.reranker is None:
             self.reranker = LiteLLMReranker(
                 base_url=self.settings.litellm_ml_base_url,
                 api_key=self.settings.litellm_master_key,
                 model=self.settings.rerank_alias,
-                connect_timeout_sec=2.0,
-                read_timeout_sec=8.0,
+                connect_timeout_sec=self.settings.ml_connect_timeout_sec,
+                read_timeout_sec=self.settings.rerank_read_timeout_sec,
             )
         if self.knowledge_pool is not None:
             self.retriever = PostgresHybridRetriever(
@@ -126,6 +127,9 @@ class RetrievalRuntime:
                 vector_score_threshold=self.settings.vector_score_threshold,
                 rrf_k=self.settings.rrf_k,
                 channel_limit=self.settings.channel_limit,
+                search_timeout_sec=self.settings.search_timeout_sec,
+                rerank_min_remaining_sec=self.settings.rerank_min_remaining_sec,
+                db_statement_timeout_ms=self.settings.db_statement_timeout_ms,
             )
 
     async def aclose(self) -> None:
@@ -190,7 +194,7 @@ def _require_internal_token(
 def create_retrieval_app(
     *,
     settings: RetrievalSettings | None = None,
-    embeddings: Embeddings | None = None,
+    embeddings: EmbeddingsProtocol | None = None,
     reranker: RerankerProtocol | None = None,
     retriever: HybridRetriever | None = None,
     open_db_pool: bool = True,
@@ -220,6 +224,7 @@ def create_retrieval_app(
     application.dependency_overrides[get_retrieval_settings] = lambda: runtime.settings
 
     register_common_error_handlers(application)
+    application.add_middleware(SecurityHeadersMiddleware, csp_policy=None)
     application.add_middleware(TraceIdMiddleware)
 
     @application.exception_handler(MLServiceUnavailableError)
@@ -251,8 +256,7 @@ def create_retrieval_app(
                 status_code=status.HTTP_403_FORBIDDEN,
                 code="forbidden",
                 detail=(
-                    f"Search mode '{payload.mode}' is disabled when ALLOW_EVAL_SEARCH_MODE=false. "
-                    "Use 'hybrid_rerank'."
+                    f"Search mode '{payload.mode}' is disabled when ALLOW_EVAL_SEARCH_MODE=false. Use 'hybrid_rerank'."
                 ),
             )
 
@@ -297,9 +301,6 @@ def create_retrieval_app(
     return application
 
 
-app = create_retrieval_app()
-
-
 def main() -> None:
     import uvicorn
 
@@ -310,8 +311,9 @@ def main() -> None:
         log_format=settings.log_format,
         app_env=settings.app_env,
     )
+    application = create_retrieval_app(settings=settings)
     uvicorn.run(
-        app,
+        application,
         host="0.0.0.0",
         port=8002,
         log_config=None,

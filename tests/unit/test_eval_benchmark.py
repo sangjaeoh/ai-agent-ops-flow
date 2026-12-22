@@ -8,12 +8,14 @@ import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
 
+from app.ops.chat.sse import compute_recursion_limit
 from app.shared.enums import RetrievalSignal, SearchMode, SourceType
 from app.shared.retrieval_contracts import SearchItem, SearchResponse
 from scripts.eval_benchmark import (
     DEFAULT_GOLDEN_SET_PATH,
     DEFAULT_MODEL_PRICING_USD,
     REQUIRED_BUCKETS,
+    FaithfulnessSample,
     ModelPricing,
     SlidingWindowRpmPacer,
     TokenUsageCollectorCallback,
@@ -23,14 +25,17 @@ from scripts.eval_benchmark import (
     compute_mrr,
     compute_negative_abstention_rate,
     estimate_token_cost_usd,
+    evaluate_citation_grounding,
     evaluate_retrieval_gates,
     evaluate_routing_gates,
+    extract_citation_references,
     format_report_text,
     load_golden_set,
     load_pricing_table,
     normalize_doc_key,
     resolve_benchmark_urls,
     resolve_host_ops_dsn,
+    summarize_faithfulness_smoke,
     summarize_retrieval_mode,
 )
 
@@ -65,8 +70,7 @@ class TestGoldenSetIntegrity:
 
         # Scenario 2 cross-doc query must be present
         assert any(
-            q.bucket == "multi_doc_cross"
-            and set(q.expected_doc_keys) == {"policy:POL-EXPENSE", "post:seed_dec_dinner"}
+            q.bucket == "multi_doc_cross" and set(q.expected_doc_keys) == {"policy:POL-EXPENSE", "post:seed_dec_dinner"}
             for q in queries
         )
 
@@ -182,7 +186,9 @@ class TestDocKeyNormalizationAndMetrics:
                 )
             ],
         )
-        assert compute_negative_abstention_rate([abstained_resp, abstained_resp, abstained_resp, fp_resp]) == pytest.approx(0.75)
+        assert compute_negative_abstention_rate(
+            [abstained_resp, abstained_resp, abstained_resp, fp_resp]
+        ) == pytest.approx(0.75)
         assert compute_negative_abstention_rate([abstained_resp] * 4) == pytest.approx(1.0)
         assert compute_negative_abstention_rate([]) == 0.0
 
@@ -300,15 +306,12 @@ class TestPricingAndTokenCollector:
         # Custom JSON override via load_pricing_table
         custom = load_pricing_table(json.dumps({"gemini/gemini-3.5-flash-lite": {"input": 1.0, "output": 2.0}}))
         assert custom["gemini-3.5-flash-lite"] == ModelPricing(input_per_1m_usd=1.0, output_per_1m_usd=2.0)
-        assert (
-            estimate_token_cost_usd(
-                model_name="gemini-3.5-flash-lite",
-                input_tokens=1_000,
-                output_tokens=1_000,
-                pricing_table=custom,
-            )
-            == pytest.approx(0.003)
-        )
+        assert estimate_token_cost_usd(
+            model_name="gemini-3.5-flash-lite",
+            input_tokens=1_000,
+            output_tokens=1_000,
+            pricing_table=custom,
+        ) == pytest.approx(0.003)
 
     async def test_token_usage_collector_reads_usage_metadata_and_llm_output_fallback(self) -> None:
         collector = TokenUsageCollectorCallback()
@@ -421,7 +424,10 @@ class TestPricingAndTokenCollector:
         assert resolve_host_ops_dsn(s_docker) == "postgresql://ops_api_rw:ops_rw_pass@localhost:5433/ops_flow"
 
         # CLI override always wins
-        assert resolve_host_ops_dsn(s_docker, "postgresql://custom@127.0.0.1:5999/db") == "postgresql://custom@127.0.0.1:5999/db"
+        assert (
+            resolve_host_ops_dsn(s_docker, "postgresql://custom@127.0.0.1:5999/db")
+            == "postgresql://custom@127.0.0.1:5999/db"
+        )
 
         ret_url, llm_url, mcp_url = resolve_benchmark_urls(s_docker)
         assert ret_url == "http://localhost:8002"
@@ -429,8 +435,14 @@ class TestPricingAndTokenCollector:
         assert mcp_url == "http://localhost:8001/mcp"
 
         # Non-lite Flash / Pro models exist in pricing table (not silently priced as flash-lite)
-        assert DEFAULT_MODEL_PRICING_USD["gemini-3.5-flash"].input_per_1m_usd > DEFAULT_MODEL_PRICING_USD["gemini-3.5-flash-lite"].input_per_1m_usd
-        assert DEFAULT_MODEL_PRICING_USD["gemini-3-flash-preview"].output_per_1m_usd > DEFAULT_MODEL_PRICING_USD["gemini-3.5-flash-lite"].output_per_1m_usd
+        assert (
+            DEFAULT_MODEL_PRICING_USD["gemini-3.5-flash"].input_per_1m_usd
+            > DEFAULT_MODEL_PRICING_USD["gemini-3.5-flash-lite"].input_per_1m_usd
+        )
+        assert (
+            DEFAULT_MODEL_PRICING_USD["gemini-3-flash-preview"].output_per_1m_usd
+            > DEFAULT_MODEL_PRICING_USD["gemini-3.5-flash-lite"].output_per_1m_usd
+        )
 
     def test_evaluate_routing_gates_conditional_latency_and_accuracy_guards(self) -> None:
         base_on = {
@@ -528,3 +540,71 @@ class TestPricingAndTokenCollector:
         )
         assert "INFO/SKIP:same_model" in txt
         assert "SimpleRouted:True" in txt
+
+
+class TestFaithfulnessAndRecursionLimit:
+    def test_citation_grounding_and_faithfulness_smoke(self) -> None:
+        sources = [
+            {
+                "source_id": "policy:POL-EXPENSE:v1#c3",
+                "title": "사내 경비 규정",
+                "content": "팀 회식비는 1인당 월 50,000원 한도 내에서 지원합니다.",
+            }
+        ]
+        assert extract_citation_references("POL-EXPENSE (policy:POL-EXPENSE:v1#c3) 기준") == [
+            "policy:POL-EXPENSE:v1#c3",
+            "POL-EXPENSE",
+        ]
+
+        grounded = evaluate_citation_grounding(
+            "POL-EXPENSE (policy:POL-EXPENSE:v1#c3) 기준 팀 회식비는 1인당 월 50,000원 한도입니다.",
+            sources,
+            query_id="q-grounded",
+        )
+        assert grounded.passed is True
+        assert grounded.unknown_refs == []
+
+        hallucinated_ref = evaluate_citation_grounding(
+            "POL-FAKE 규정 기준 월 50,000원입니다.",
+            sources,
+            query_id="q-unknown-ref",
+        )
+        assert hallucinated_ref.passed is False
+        assert hallucinated_ref.unknown_refs == ["POL-FAKE"]
+
+        hallucinated_num = evaluate_citation_grounding(
+            "POL-EXPENSE 기준 월 999,000원입니다.",
+            sources,
+            query_id="q-unknown-num",
+        )
+        assert hallucinated_num.passed is False
+        assert hallucinated_num.numeric_facts_grounded is False
+
+        abstained = evaluate_citation_grounding(
+            "관련 문서를 찾지 못했습니다.",
+            [],
+            query_id="q-abstain",
+            expected_abstention=True,
+        )
+        assert abstained.passed is True
+
+        smoke = summarize_faithfulness_smoke(
+            [
+                FaithfulnessSample(
+                    query_id="q1",
+                    answer="POL-EXPENSE 기준 50,000원입니다.",
+                    sources=sources,
+                ),
+                FaithfulnessSample(
+                    query_id="q2",
+                    answer="관련 문서를 찾지 못했습니다.",
+                    sources=[],
+                    expected_abstention=True,
+                ),
+            ]
+        )
+        assert smoke["samples_count"] == 2
+        assert smoke["passed_count"] == 2
+        assert smoke["pass_rate"] == 1.0
+        assert compute_recursion_limit(3) == 25
+        assert compute_recursion_limit(5) == 30

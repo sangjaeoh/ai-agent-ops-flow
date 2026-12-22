@@ -1,0 +1,176 @@
+:root {
+  color-scheme: light;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --bg-rail: #fafafa;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f4f4f5;
+  --bg-hover: #ececef;
+
+  --border: #e4e4e7;
+  --border-strong: #d4d4d8;
+  --border-focus: #09090b;
+
+  --ink: #09090b;
+  --ink-hover: #27272a;
+  --ink-secondary: #3f3f46;
+  --ink-muted: #52525b;
+  --ink-faint: #52525b;
+  --on-ink: #ffffff;
+
+  --ok-dot: #16a34a;
+  --ok-text: #15803d;
+  --ok-bg: #f0fdf4;
+  --ok-border: #bbf7d0;
+
+  --warn-dot: #d97706;
+  --warn-text: #92400e;
+  --warn-bg: #fffbeb;
+  --warn-border: #fde68a;
+
+  --danger-dot: #dc2626;
+  --danger-text: #b91c1c;
+  --danger-bg: #fef2f2;
+  --danger-border: #fecaca;
+  --danger-solid: #b91c1c;
+  --danger-solid-hover: #991b1b;
+
+  --focus-ring: #2563eb;
+  --backdrop-scrim: rgba(9, 9, 11, 0.36);
+  --shadow-dialog: 0 18px 42px rgba(9, 9, 11, 0.14);
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --rail-width: 236px;
+  --topbar-height: 48px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur: 140ms;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.svg-sprite {
+  position: absolute;
+  inline-size: 0;
+  block-size: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+html {
+  scroll-padding-top: calc(var(--topbar-height) + 12px);
+  accent-color: var(--ink);
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  line-height: 1.55;
+  background: var(--bg-surface);
+  color: var(--ink);
+  min-block-size: 100dvh;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: #e4e4e7;
+  color: var(--ink);
+}
+
+.skip-link {
+  position: absolute;
+  inset-block-start: -100px;
+  inset-inline-start: 12px;
+  z-index: 100;
+  background: var(--ink);
+  color: var(--on-ink);
+  padding: 0.5rem 0.875rem;
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  inset-block-start: 10px;
+}
+
+.visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+.icon {
+  inline-size: 0.9375rem;
+  block-size: 0.9375rem;
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon-xs {
+  inline-size: 0.8125rem;
+  block-size: 0.8125rem;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.dot {
+  display: inline-block;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--ink-faint);
+  flex: none;
+}
+
+.dot-ok {
+  background: var(--ok-dot);
+}
+
+.dot-warn {
+  background: var(--warn-dot);
+}
+
+.dot-danger {
+  background: var(--danger-dot);
+}
+
+:where(a, button, input, textarea, select, summary, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

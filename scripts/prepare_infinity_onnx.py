@@ -391,9 +391,7 @@ def _quantize_onnx_file_in_staging(
     shutil.rmtree(fp32_dir, ignore_errors=True)
 
     onnx_files = [
-        p
-        for p in staging_dir.iterdir()
-        if p.is_file() and (p.name == "model.onnx" or p.name.startswith("model.onnx"))
+        p for p in staging_dir.iterdir() if p.is_file() and (p.name == "model.onnx" or p.name.startswith("model.onnx"))
     ]
     total_onnx_bytes = sum(p.stat().st_size for p in onnx_files)
     ready_payload = {

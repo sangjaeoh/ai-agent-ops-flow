@@ -307,9 +307,7 @@ class TestLiteLLMReranker:
         ],
     )
     async def test_reranker_fails_closed_on_sigmoid_or_schema_violations(self, bad_payload: dict[str, Any]) -> None:
-        client = httpx.AsyncClient(
-            transport=httpx.MockTransport(lambda _req: httpx.Response(200, json=bad_payload))
-        )
+        client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _req: httpx.Response(200, json=bad_payload)))
         try:
             reranker = LiteLLMReranker(
                 base_url="http://mock-litellm:4000",
@@ -332,9 +330,7 @@ class TestLiteLLMReranker:
     )
     async def test_reranker_fails_closed_on_non_finite_or_invalid_json(self, raw_text: str) -> None:
         client = httpx.AsyncClient(
-            transport=httpx.MockTransport(
-                lambda _req: httpx.Response(200, content=raw_text.encode("utf-8"))
-            )
+            transport=httpx.MockTransport(lambda _req: httpx.Response(200, content=raw_text.encode("utf-8")))
         )
         try:
             reranker = LiteLLMReranker(
@@ -495,9 +491,7 @@ class TestLiteLLMEmbeddings:
         ],
     )
     async def test_embeddings_rejects_wrong_dimension_and_invalid_schema(self, bad_payload: dict[str, Any]) -> None:
-        client = httpx.AsyncClient(
-            transport=httpx.MockTransport(lambda _req: httpx.Response(200, json=bad_payload))
-        )
+        client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _req: httpx.Response(200, json=bad_payload)))
         try:
             emb = LiteLLMEmbeddings(
                 base_url="http://mock-litellm:4000",
@@ -676,11 +670,7 @@ class TestInfinityPrepAndGateHelpers:
         monkeypatch.delenv("LITELLM_HOST_PORT", raising=False)
 
         fake_containers = {
-            "litellm": {
-                "NetworkSettings": {
-                    "Ports": {"4000/tcp": [{"HostIp": "127.0.0.1", "HostPort": "4001"}]}
-                }
-            }
+            "litellm": {"NetworkSettings": {"Ports": {"4000/tcp": [{"HostIp": "127.0.0.1", "HostPort": "4001"}]}}}
         }
         settings_docker = GateSettings(litellm_ml_base_url="http://litellm:4000")
         # Auto-detects compose litellm published port when env vars are unset.
@@ -707,9 +697,7 @@ class TestInfinityPrepAndGateHelpers:
         monkeypatch.setattr(
             subprocess,
             "run",
-            lambda *_args, **_kwargs: subprocess.CompletedProcess(
-                args=[], returncode=0, stdout="", stderr=fake_logs
-            ),
+            lambda *_args, **_kwargs: subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=fake_logs),
         )
         elapsed, source = _measure_infinity_startup_from_container(
             {

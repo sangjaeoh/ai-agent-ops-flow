@@ -62,9 +62,7 @@ async def test_seed_explain_analyze_three_partial_indexes_and_hybrid_search_scen
 
         async def _all_18_synced() -> bool:
             async with knowledge_pool.connection() as conn, conn.cursor() as cur:
-                await cur.execute(
-                    "SELECT COUNT(*) FROM knowledge.source_sync_state WHERE last_status = 'SYNCED'"
-                )
+                await cur.execute("SELECT COUNT(*) FROM knowledge.source_sync_state WHERE last_status = 'SYNCED'")
                 return (await cur.fetchone())[0] == 18
 
         await wait_until(_all_18_synced, timeout_sec=10.0, description="18 seeded docs synced")

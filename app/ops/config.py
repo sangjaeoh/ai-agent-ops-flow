@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import math
 from functools import lru_cache
 
 from app.shared.config import (
     BaseServiceSettings,
+    validate_http_url,
     validate_production_dsn,
     validate_production_redis_url,
     validate_production_secret,
@@ -13,6 +15,16 @@ from app.shared.config import (
 # Uvicorn SSE 버퍼(5s) + Langfuse 종료 상한(3s) + DB/리소스 정리 상한(5s) = 13s
 _SHUTDOWN_FIXED_OVERHEAD_SEC = 5 + 3 + 5
 _SHUTDOWN_TOTAL_BUDGET_CAP_SEC = 85
+
+
+def _require_positive_finite(name: str, value: float) -> None:
+    if not math.isfinite(value) or value <= 0:
+        raise RuntimeError(f"{name} must be a positive finite number.")
+
+
+def _require_non_negative_finite(name: str, value: float) -> None:
+    if not math.isfinite(value) or value < 0:
+        raise RuntimeError(f"{name} must be a non-negative finite number.")
 
 
 class OpsSettings(BaseServiceSettings):
@@ -38,11 +50,18 @@ class OpsSettings(BaseServiceSettings):
 
     # 내부 retrieval-service 클라이언트
     retrieval_service_url: str = "http://retrieval-service:8002"
-    internal_api_token: str = "dev-internal-token"
+    internal_api_token: str = "dev-internal-token"  # noqa: S105 - local-dev default; rejected in production
+    retrieval_connect_timeout_sec: float = 2.0
+    retrieval_read_timeout_sec: float = 16.0
+    retrieval_sync_status_read_timeout_sec: float = 5.0
 
-    # 에이전트 가드레일, SSE keepalive, 락 TTL/하트비트, 90초 종료 예산(합계 83초 < 90초)
+    # 에이전트 가드레일, 대화 압축, SSE keepalive, 락 TTL/하트비트, 90초 종료 예산(합계 83초 < 90초)
     max_iterations: int = 3
     compression_enabled: bool = True
+    prune_trigger_messages: int = 6
+    prune_keep_messages: int = 4
+    simple_prune_threshold: int = 12
+    max_summary_tokens: int = 500
     lock_ttl_ms: int = 30_000
     lock_heartbeat_interval_sec: float = 10.0
     lock_safety_margin_sec: float = 5.0
@@ -54,7 +73,13 @@ class OpsSettings(BaseServiceSettings):
     # FastMCP 클라이언트
     mcp_enabled: bool = False
     mcp_server_url: str = "http://mcp-server:8001/mcp"
-    mcp_api_token: str = "dev-mcp-secret"
+    mcp_api_token: str = "dev-mcp-secret"  # noqa: S105 - local-dev default; rejected in production
+    mcp_connect_timeout_sec: float = 2.0
+    mcp_read_timeout_sec: float = 10.0
+    mcp_write_timeout_sec: float = 10.0
+    mcp_pool_timeout_sec: float = 5.0
+    mcp_retry_cooldown_sec: float = 5.0
+    mcp_empty_tools_retry_sec: float = 60.0
 
     # 경량 인증 및 관리자 쓰기 API 가드
     admin_api_key: str = "dev-admin-key"
@@ -65,31 +90,46 @@ class OpsSettings(BaseServiceSettings):
     langfuse_secret_key: str = ""
     langfuse_base_url: str = "https://cloud.langfuse.com"
 
-    def validate_common_startup(self) -> None:
-        if self.ops_db_pool_size < 1:
-            raise RuntimeError("OPS_DB_POOL_SIZE must be at least 1.")
-        if self.ops_db_max_overflow < 0:
-            raise RuntimeError("OPS_DB_MAX_OVERFLOW must be non-negative.")
-        if self.langgraph_pool_max_size < 1:
-            raise RuntimeError("LANGGRAPH_POOL_MAX_SIZE must be at least 1.")
-        if self.llm_read_timeout_sec <= 0:
-            raise RuntimeError("LLM_READ_TIMEOUT_SEC must be positive.")
-        if not (1 <= self.max_iterations <= 10):
-            raise RuntimeError("MAX_ITERATIONS must be between 1 and 10.")
-        if self.lock_ttl_ms <= 0:
-            raise RuntimeError("LOCK_TTL_MS must be positive.")
-        if self.lock_heartbeat_interval_sec <= 0:
-            raise RuntimeError("LOCK_HEARTBEAT_INTERVAL_SEC must be positive.")
-        if self.lock_safety_margin_sec < 0:
-            raise RuntimeError("LOCK_SAFETY_MARGIN_SEC must be non-negative.")
-        ttl_sec = self.lock_ttl_ms / 1000.0
-        if ttl_sec <= (self.lock_heartbeat_interval_sec + self.lock_safety_margin_sec):
-            raise RuntimeError(
-                "LOCK_TTL_MS (in seconds) must be strictly greater than "
-                "LOCK_HEARTBEAT_INTERVAL_SEC + LOCK_SAFETY_MARGIN_SEC."
-            )
-        if self.sse_keepalive_interval_sec <= 0:
-            raise RuntimeError("SSE_KEEPALIVE_INTERVAL_SEC must be positive.")
+    def _validate_service_urls(self) -> None:
+        validate_http_url("LITELLM_LLM_BASE_URL", self.litellm_llm_base_url)
+        validate_http_url("RETRIEVAL_SERVICE_URL", self.retrieval_service_url)
+        if self.mcp_enabled:
+            validate_http_url("MCP_SERVER_URL", self.mcp_server_url)
+        if self.langfuse_public_key.strip() or self.langfuse_secret_key.strip():
+            validate_http_url("LANGFUSE_BASE_URL", self.langfuse_base_url)
+
+    def _validate_client_timeouts(self) -> None:
+        for env_name, val in (
+            ("LLM_READ_TIMEOUT_SEC", self.llm_read_timeout_sec),
+            ("RETRIEVAL_CONNECT_TIMEOUT_SEC", self.retrieval_connect_timeout_sec),
+            ("RETRIEVAL_READ_TIMEOUT_SEC", self.retrieval_read_timeout_sec),
+            ("RETRIEVAL_SYNC_STATUS_READ_TIMEOUT_SEC", self.retrieval_sync_status_read_timeout_sec),
+            ("MCP_CONNECT_TIMEOUT_SEC", self.mcp_connect_timeout_sec),
+            ("MCP_READ_TIMEOUT_SEC", self.mcp_read_timeout_sec),
+            ("MCP_WRITE_TIMEOUT_SEC", self.mcp_write_timeout_sec),
+            ("MCP_POOL_TIMEOUT_SEC", self.mcp_pool_timeout_sec),
+            ("LOCK_HEARTBEAT_INTERVAL_SEC", self.lock_heartbeat_interval_sec),
+            ("SSE_KEEPALIVE_INTERVAL_SEC", self.sse_keepalive_interval_sec),
+        ):
+            _require_positive_finite(env_name, val)
+
+        for env_name, val in (
+            ("LOCK_SAFETY_MARGIN_SEC", self.lock_safety_margin_sec),
+            ("MCP_RETRY_COOLDOWN_SEC", self.mcp_retry_cooldown_sec),
+            ("MCP_EMPTY_TOOLS_RETRY_SEC", self.mcp_empty_tools_retry_sec),
+        ):
+            _require_non_negative_finite(env_name, val)
+
+    def _validate_compression_and_shutdown(self) -> None:
+        if self.prune_keep_messages < 2:
+            raise RuntimeError("PRUNE_KEEP_MESSAGES must be at least 2.")
+        if self.prune_trigger_messages < self.prune_keep_messages:
+            raise RuntimeError("PRUNE_TRIGGER_MESSAGES must be greater than or equal to PRUNE_KEEP_MESSAGES.")
+        if self.simple_prune_threshold < self.prune_trigger_messages:
+            raise RuntimeError("SIMPLE_PRUNE_THRESHOLD must be greater than or equal to PRUNE_TRIGGER_MESSAGES.")
+        if self.max_summary_tokens < 64:
+            raise RuntimeError("MAX_SUMMARY_TOKENS must be at least 64.")
+
         if self.lame_duck_timeout_sec < 0 or self.sse_drain_timeout_sec < 0 or self.bg_drain_timeout_sec < 0:
             raise RuntimeError("Shutdown timeout budgets must be non-negative integers.")
         total_shutdown_sec = (
@@ -103,6 +143,30 @@ class OpsSettings(BaseServiceSettings):
                 f"Total shutdown budget ({total_shutdown_sec}s) exceeds "
                 f"{_SHUTDOWN_TOTAL_BUDGET_CAP_SEC}s cap within 90s stop_grace_period."
             )
+
+    def validate_common_startup(self) -> None:
+        if self.ops_db_pool_size < 1:
+            raise RuntimeError("OPS_DB_POOL_SIZE must be at least 1.")
+        if self.ops_db_max_overflow < 0:
+            raise RuntimeError("OPS_DB_MAX_OVERFLOW must be non-negative.")
+        if self.langgraph_pool_max_size < 1:
+            raise RuntimeError("LANGGRAPH_POOL_MAX_SIZE must be at least 1.")
+        if not (1 <= self.max_iterations <= 10):
+            raise RuntimeError("MAX_ITERATIONS must be between 1 and 10.")
+        if self.lock_ttl_ms <= 0:
+            raise RuntimeError("LOCK_TTL_MS must be positive.")
+
+        self._validate_service_urls()
+        self._validate_client_timeouts()
+
+        ttl_sec = self.lock_ttl_ms / 1000.0
+        if ttl_sec <= (self.lock_heartbeat_interval_sec + self.lock_safety_margin_sec):
+            raise RuntimeError(
+                "LOCK_TTL_MS (in seconds) must be strictly greater than "
+                "LOCK_HEARTBEAT_INTERVAL_SEC + LOCK_SAFETY_MARGIN_SEC."
+            )
+
+        self._validate_compression_and_shutdown()
 
     def validate_production_startup(self) -> None:
         if self.default_user_id.strip():

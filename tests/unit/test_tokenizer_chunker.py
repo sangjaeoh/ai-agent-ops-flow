@@ -50,6 +50,20 @@ class TestKoreanTokenizer:
         assert "과" not in tokens
         assert "." not in tokens
 
+    def test_preserves_branch_clause_numbers_like_je4jo_ui_2(self) -> None:
+        text = "POL-EXPENSE 제4조의2 및 제12조의10 예외 기준을 확인해 주세요."
+        tokens = extract_tokens(text)
+        assert "제4조의2" in tokens
+        assert "제12조의10" in tokens
+
+        tsq = build_tsquery(text)
+        assert "제4조의2" in tsq
+        assert "제12조의10" in tsq
+
+        patterns = extract_bigm_patterns(text)
+        assert "%제4조의2%" in patterns
+        assert "%제12조의10%" in patterns
+
     def test_mixed_case_doc_code_preserved_and_deduplicated(self) -> None:
         tokens = extract_tokens("Pol-Expense 와 pol-expense 및 POL-EXPENSE 확인")
         lowered = [t.lower() for t in tokens]

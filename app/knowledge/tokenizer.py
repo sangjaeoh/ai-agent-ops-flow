@@ -32,8 +32,8 @@ _BIGM_TAG_PRIORITY: dict[str, int] = {
     "NNB": 5,
 }
 
-# kiwipiepy가 쪼갤 수 있는 도메인 토큰(제4조, 2항, POL-EXPENSE 등) 보존 패턴
-_CLAUSE_ARTICLE_RE = re.compile(r"제\d+조")
+# kiwipiepy가 쪼갤 수 있는 도메인 토큰(제4조, 제4조의2, 2항, POL-EXPENSE 등) 보존 패턴
+_CLAUSE_ARTICLE_RE = re.compile(r"제\d+조(?:의\d+)?")
 _CLAUSE_PARAGRAPH_RE = re.compile(r"\d+항")
 _DOC_CODE_RE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]+(?:-[A-Za-z0-9]+)+(?![A-Za-z0-9])")
 

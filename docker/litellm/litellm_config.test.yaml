@@ -1,0 +1,86 @@
+model_list:
+  - model_name: ops-fast
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite
+      api_key: os.environ/GEMINI_API_KEY
+      reasoning_effort: disable
+      rpm: 60
+      tpm: 120000
+      timeout: 20
+  - model_name: ops-fast-fallback
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite
+      api_key: os.environ/GEMINI_API_KEY
+      reasoning_effort: disable
+      rpm: 60
+      tpm: 120000
+      timeout: 20
+  - model_name: ops-fast-fallback-test
+    litellm_params:
+      model: gemini/invalid-model-for-fallback-smoke
+      api_key: os.environ/GEMINI_API_KEY
+      timeout: 5
+  - model_name: ops-main
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite
+      api_key: os.environ/GEMINI_API_KEY
+      reasoning_effort: low
+      rpm: 30
+      tpm: 120000
+      timeout: 20
+  - model_name: ops-main-fallback
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite
+      api_key: os.environ/GEMINI_API_KEY
+      reasoning_effort: low
+      rpm: 30
+      tpm: 120000
+      timeout: 20
+  - model_name: ops-embed
+    litellm_params:
+      model: infinity/BAAI/bge-m3
+      api_base: http://infinity:7997
+      timeout: 30
+  - model_name: ops-rerank
+    litellm_params:
+      model: infinity/BAAI/bge-reranker-v2-m3
+      api_base: http://infinity:7997
+      timeout: 8
+
+router_settings:
+  routing_strategy: simple-shuffle
+  redis_host: redis
+  redis_port: 6379
+  redis_db: 1
+  num_retries: 1
+  retry_policy:
+    TimeoutErrorRetries: 0
+  model_group_retry_policy:
+    ops-embed:
+      RateLimitErrorRetries: 0
+      TimeoutErrorRetries: 0
+      InternalServerErrorRetries: 0
+      ServiceUnavailableErrorRetries: 0
+      DefaultRetries: 0
+    ops-rerank:
+      RateLimitErrorRetries: 0
+      TimeoutErrorRetries: 0
+      InternalServerErrorRetries: 0
+      ServiceUnavailableErrorRetries: 0
+      DefaultRetries: 0
+  allowed_fails: 2
+  allowed_fails_policy:
+    TimeoutErrorAllowedFails: 5
+  cooldown_time: 30 # Production litellm-ml Deployment applies disable_cooldowns: true
+  fallbacks:
+    - ops-fast: ["ops-fast-fallback"]
+    - ops-fast-fallback-test: ["ops-fast"]
+    - ops-main: ["ops-main-fallback"]
+
+litellm_settings:
+  cache: false
+  callbacks: []
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  return_raw_model_name: true

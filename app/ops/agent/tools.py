@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
@@ -208,8 +209,17 @@ def normalize_tool_output_to_text(raw: Any) -> str:
     return str(raw)
 
 
+_UNTRUSTED_CLOSING_TAG_RE = re.compile(r"</untrusted_", re.IGNORECASE)
+
+
+def escape_untrusted_delimiter(text: str) -> str:
+    """비신뢰 데이터 내부의 닫는 `</untrusted_*` 태그를 이스케이프해 XML 구분자 탈출을 차단한다."""
+    return _UNTRUSTED_CLOSING_TAG_RE.sub("&lt;/untrusted_", text)
+
+
 def wrap_untrusted_retrieved_data(text: str) -> str:
-    return f"<untrusted_retrieved_data>\n{text}\n</untrusted_retrieved_data>"
+    safe_text = escape_untrusted_delimiter(text)
+    return f"<untrusted_retrieved_data>\n{safe_text}\n</untrusted_retrieved_data>"
 
 
 async def _invoke_raw_mcp_tool(raw_tool: BaseTool, args: dict[str, Any]) -> str:

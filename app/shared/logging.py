@@ -18,7 +18,7 @@ thread_id_var: ContextVar[str | None] = ContextVar("thread_id", default=None)
 
 REDACTED_VALUE = "[REDACTED]"
 
-_DSN_CREDENTIAL_RE = re.compile(r"://[^:/@\s]+:[^@\s]+@")
+_DSN_CREDENTIAL_RE = re.compile(r"://[^:/@\s]*:[^@\s]+@")
 
 _NON_SENSITIVE_EXACT_KEYS: frozenset[str] = frozenset({"lock_token", "token_count"})
 _NON_SENSITIVE_SUFFIXES: tuple[str, ...] = ("_tokens",)

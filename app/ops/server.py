@@ -9,7 +9,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from app.ops.config import OpsSettings, get_ops_settings
-from app.ops.main import app as default_app
+from app.ops.main import create_app
 from app.shared.logging import configure_logging
 
 logger = logging.getLogger(__name__)
@@ -41,9 +41,11 @@ def create_server(
     host: str = "0.0.0.0",
     port: int = 8000,
 ) -> DrainingUvicornServer:
-    target_app = fastapi_app or default_app
-    runtime = getattr(target_app.state, "runtime", None)
-    app_settings = settings or (runtime.settings if runtime is not None else None) or get_ops_settings()
+    existing_runtime = getattr(fastapi_app.state, "runtime", None) if fastapi_app is not None else None
+    app_settings = (
+        settings or (existing_runtime.settings if existing_runtime is not None else None) or get_ops_settings()
+    )
+    target_app = fastapi_app or create_app(settings=app_settings)
     config = uvicorn.Config(
         app=target_app,
         host=host,

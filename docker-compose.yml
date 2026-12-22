@@ -127,7 +127,7 @@ services:
       redis:
         condition: service_healthy
     volumes:
-      - ./docker/litellm/litellm_config.yaml:/app/config.yaml:ro
+      - ./docker/litellm/${LITELLM_CONFIG_FILE:-litellm_config.test.yaml}:/app/config.yaml:ro
     environment:
       MALLOC_ARENA_MAX: "2"
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-dev-litellm-master-key}
@@ -220,6 +220,7 @@ services:
       context: ./mcp_server
     ports:
       - "127.0.0.1:${MCP_HOST_PORT:-8001}:8001"
+    stop_grace_period: 15s
     mem_limit: 256m
     depends_on:
       postgres:
@@ -235,6 +236,7 @@ services:
       MCP_API_TOKEN: ${MCP_API_TOKEN:-dev-mcp-secret}
       WEBHOOK_CHANNELS_JSON: ${WEBHOOK_CHANNELS_JSON:-}
       NAGER_API_BASE_URL: ${NAGER_API_BASE_URL:-https://date.nager.at/api/v3}
+      LOCAL_HOLIDAYS_PATH: ${LOCAL_HOLIDAYS_PATH:-}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
       interval: 10s
@@ -299,6 +301,8 @@ services:
         condition: service_healthy
       litellm:
         condition: service_healthy
+      infinity:
+        condition: service_healthy
     environment:
       APP_ENV: ${APP_ENV:-local}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -343,6 +347,8 @@ services:
         condition: service_healthy
       migration:
         condition: service_completed_successfully
+      infinity:
+        condition: service_healthy
     environment:
       APP_ENV: ${APP_ENV:-local}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}

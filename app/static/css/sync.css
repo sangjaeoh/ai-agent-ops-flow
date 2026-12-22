@@ -1,0 +1,296 @@
+/* ======================================================
+   VIEW 4: SYNC & STATUS TELEMETRY (Flat Ledger Grid)
+   ====================================================== */
+.sync-stage {
+  padding: 1.25rem 1.5rem 2rem;
+  max-inline-size: 1180px;
+  inline-size: 100%;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.ledger-box {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.ready-strip {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  padding: 0.75rem 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.ready-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}
+
+.ready-tag {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ready-divider {
+  inline-size: 1px;
+  block-size: 14px;
+  background: var(--border);
+}
+
+.ready-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--ink-secondary);
+}
+
+.sync-time-note {
+  font-size: 0.75rem;
+  color: var(--ink-faint);
+}
+
+.poll-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.poll-label input {
+  inline-size: 0.9rem;
+  block-size: 0.9rem;
+  cursor: pointer;
+}
+
+/* 2-Column Unified Pipeline Ledger */
+.pipeline-ledger {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.pipeline-half {
+  padding: 0.875rem 1rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.pipeline-half:first-child {
+  border-inline-end: 1px solid var(--border);
+}
+
+.ledger-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.ledger-head h2 {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ledger-meta {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--ink-faint);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.ledger-counters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-rail);
+}
+
+.counter-cell {
+  padding: 0.55rem 0.7rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  border-inline-end: 1px solid var(--border);
+}
+
+.counter-cell:last-child {
+  border-inline-end: 0;
+}
+
+.counter-label {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  color: var(--ink-faint);
+}
+
+.counter-val {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.counter-val[data-tone="warn"] {
+  color: var(--warn-text);
+}
+
+.counter-val[data-tone="danger"] {
+  color: var(--danger-text);
+}
+
+/* Unified /metrics 3-Column Monochrome Ledger */
+.ledger-box-bar {
+  padding: 0.65rem 1rem;
+  border-block-end: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.ledger-box-bar h2 {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.metrics-ledger {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.metrics-col {
+  display: flex;
+  flex-direction: column;
+  border-inline-end: 1px solid var(--border);
+}
+
+.metrics-col:last-child {
+  border-inline-end: 0;
+}
+
+.metric-block {
+  padding: 0.85rem 1rem;
+  border-block-end: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  flex: 1;
+}
+
+.metric-block:last-child {
+  border-block-end: 0;
+}
+
+.metric-block-label {
+  font-size: 0.75rem;
+  color: var(--ink-faint);
+}
+
+.metric-block-val {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.metric-block-val .sub-note {
+  font-weight: 400;
+  font-size: 0.75rem;
+  color: var(--ink-faint);
+  margin-inline-start: 0.35rem;
+}
+
+.guard-table {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.guard-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.58rem 1rem;
+  border-block-end: 1px solid var(--border);
+  font-size: 0.8125rem;
+  color: var(--ink-secondary);
+  flex: 1;
+}
+
+.guard-item:last-child {
+  border-block-end: 0;
+}
+
+.guard-num {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.guard-num[data-nonzero="true"] {
+  color: var(--danger-text);
+}
+
+.status-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+@media (max-width: 1120px) {
+  .pipeline-ledger,
+  .metrics-ledger {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pipeline-half:first-child,
+  .metrics-col {
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--border);
+  }
+
+  .metrics-col:last-child {
+    border-block-end: 0;
+  }
+}
+
+@media (max-width: 960px) {
+  .sync-stage {
+    padding: 0.875rem;
+  }
+}

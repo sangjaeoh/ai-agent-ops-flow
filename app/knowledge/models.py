@@ -57,9 +57,7 @@ class SourceSyncState(KnowledgeBase):
     last_status: Mapped[str] = mapped_column(String(20), nullable=False)
     last_error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=text("now()")
-    )
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
 class RagChunk(KnowledgeBase):
@@ -98,6 +96,4 @@ class RagChunk(KnowledgeBase):
         nullable=False,
         server_default=text("'{}'::jsonb"),
     )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=text("now()")
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))

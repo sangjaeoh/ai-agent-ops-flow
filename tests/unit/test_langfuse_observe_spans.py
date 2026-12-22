@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Callable, Coroutine, Sequence
 from typing import Any
 
 import httpx
@@ -42,171 +43,263 @@ from tests.conftest import FakeStreamingChatModel
 from tests.helpers import ScriptedChatModel, parse_sse_events
 
 
+def _make_tree_litellm_handler() -> Callable[[httpx.Request], Coroutine[Any, Any, httpx.Response]]:
+    call_idx = 0
+
+    async def mock_litellm_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal call_idx
+        call_idx += 1
+        body = json.loads(request.content.decode("utf-8"))
+        alias = body["model"]
+        headers = {
+            "content-type": "application/json",
+            "x-litellm-model-name": (
+                "gemini/gemini-3.5-flash-lite" if alias == "ops-fast" else "gemini/gemini-3.1-flash-lite"
+            ),
+        }
+
+        if "response_format" in body:
+            payload_msg: dict[str, Any] = {"role": "assistant", "content": json.dumps({"route": "ops_query"})}
+        elif call_idx == 2:
+            payload_msg = {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "tc_rag_obs",
+                        "type": "function",
+                        "function": {
+                            "name": "search_workspace_knowledge",
+                            "arguments": json.dumps({"query": "경비 규정 제4조 2항", "top_k": 5}),
+                        },
+                    },
+                    {
+                        "id": "tc_read_obs",
+                        "type": "function",
+                        "function": {
+                            "name": "get_board_stats",
+                            "arguments": json.dumps({"days": 30}),
+                        },
+                    },
+                    {
+                        "id": "tc_write_obs",
+                        "type": "function",
+                        "function": {
+                            "name": "send_team_webhook",
+                            "arguments": json.dumps(
+                                {"channel_key": "general_affairs", "title": "안내", "message": "사전 공지"}
+                            ),
+                        },
+                    },
+                ],
+            }
+        else:
+            payload_msg = {"role": "assistant", "content": "규정 확인 및 총무팀 알림을 완료했습니다."}
+
+        return httpx.Response(
+            200,
+            headers=headers,
+            json={
+                "id": f"chatcmpl-{call_idx}",
+                "object": "chat.completion",
+                "created": 1,
+                "model": alias,
+                "choices": [{"index": 0, "message": payload_msg, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
+            },
+        )
+
+    return mock_litellm_handler
+
+
+async def _mock_tree_retrieval_handler(_request: httpx.Request) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json=SearchResponse(
+            query="경비 규정 제4조 2항",
+            mode=SearchMode.HYBRID_RERANK,
+            abstained=False,
+            signal=RetrievalSignal.OK,
+            items=[
+                SearchItem(
+                    source_id="policy:POL-EXPENSE:v1#c3",
+                    doc_key="policy:POL-EXPENSE",
+                    source_type=SourceType.POLICY_DOC,
+                    source_key="POL-EXPENSE",
+                    source_record_id=1,
+                    source_version=1,
+                    chunk_index=3,
+                    title="사내 경비 집행 및 정산 규정",
+                    section_title="제4조",
+                    content="팀 회식비는 1인당 월 50,000원 한도입니다.",
+                    score=0.92,
+                    rrf_score=0.04,
+                )
+            ],
+        ).model_dump(mode="json"),
+    )
+
+
+def _build_tree_mcp_tools() -> tuple[StructuredTool, StructuredTool]:
+    class _BoardStatsArgs(BaseModel):
+        days: int = 30
+
+    async def _fake_board_stats(days: int = 30) -> str:
+        class _FakeReadReq:
+            name = "get_board_stats"
+
+        async def _ok_read(_req: Any) -> CallToolResult:
+            return CallToolResult(
+                isError=False,
+                content=[TextContent(type="text", text=json.dumps({"total_posts": 15, "days": days}))],
+            )
+
+        res = await mcp_transport_error_interceptor(_FakeReadReq(), _ok_read)  # type: ignore[arg-type]
+        assert res.isError is False
+        return json.dumps({"total_posts": 15, "days": days})
+
+    class _WebhookRawArgs(BaseModel):
+        channel_key: str
+        title: str
+        message: str
+        idempotency_key: str
+
+    async def _fake_raw_webhook(
+        channel_key: str,
+        title: str,
+        message: str,
+        idempotency_key: str,
+    ) -> str:
+        class _FakeWriteReq:
+            name = "send_team_webhook"
+
+        async def _ok_write(_req: Any) -> CallToolResult:
+            return CallToolResult(
+                isError=False,
+                content=[TextContent(type="text", text=json.dumps({"status": "mock_sent"}))],
+            )
+
+        res = await mcp_transport_error_interceptor(_FakeWriteReq(), _ok_write)  # type: ignore[arg-type]
+        assert res.isError is False
+        return json.dumps({"status": "mock_sent", "channel_key": channel_key, "idempotency_key": idempotency_key})
+
+    board_stats_tool = StructuredTool(
+        name="get_board_stats",
+        description="board stats",
+        args_schema=_BoardStatsArgs,
+        coroutine=_fake_board_stats,
+    )
+    webhook_tool = wrap_send_team_webhook_tool(
+        StructuredTool(
+            name="send_team_webhook",
+            description="webhook",
+            args_schema=_WebhookRawArgs,
+            coroutine=_fake_raw_webhook,
+        )
+    )
+    return board_stats_tool, webhook_tool
+
+
+def _assert_trace_tree_connectivity(
+    spans: Sequence[Any],
+    trace_id: str,
+) -> tuple[dict[str, list[Any]], dict[int, Any]]:
+    assert len(spans) > 0
+    assert {format(s.context.trace_id, "032x") for s in spans} == {trace_id}
+
+    by_name: dict[str, list[Any]] = {}
+    by_span_id: dict[int, Any] = {}
+    for s in spans:
+        by_name.setdefault(s.name, []).append(s)
+        by_span_id[s.context.span_id] = s
+
+    assert "chat_stream" in by_name
+    root_span_id = by_name["chat_stream"][0].context.span_id
+
+    def _ancestors_reach_root(span: Any) -> bool:
+        cur = span
+        visited: set[int] = set()
+        while cur is not None:
+            if cur.context.span_id == root_span_id:
+                return True
+            if cur.context.span_id in visited:
+                return False
+            visited.add(cur.context.span_id)
+            parent_id = cur.parent.span_id if cur.parent is not None else None
+            cur = by_span_id.get(parent_id) if parent_id is not None else None
+        return False
+
+    for s in spans:
+        assert _ancestors_reach_root(s), f"Detached span outside root tree: {s.name}"
+    return by_name, by_span_id
+
+
+def _assert_tree_span_attributes(
+    spans: Sequence[Any],
+    by_name: dict[str, list[Any]],
+    by_span_id: dict[int, Any],
+    approval_id: str,
+) -> None:
+    router_spans = [
+        s
+        for s in by_name.get("intent_router", [])
+        if "langfuse.observation.metadata.routing_enabled" in (s.attributes or {})
+    ]
+    assert len(router_spans) == 1
+    assert json.loads(router_spans[0].attributes["langfuse.observation.metadata.route"]) == "ops_query"
+    assert json.loads(router_spans[0].attributes["langfuse.observation.metadata.routing_enabled"]) is True
+
+    rag_spans = by_name.get("hybrid_rag_search", [])
+    assert len(rag_spans) == 1
+    rag_attrs = rag_spans[0].attributes
+    assert rag_attrs["langfuse.observation.type"] == "retriever"
+    assert json.loads(rag_attrs["langfuse.observation.metadata.mode"]) == "hybrid_rerank"
+    assert json.loads(rag_attrs["langfuse.observation.metadata.top_k"]) == 5
+    assert json.loads(rag_attrs["langfuse.observation.metadata.signal"]) == "OK"
+    assert json.loads(rag_attrs["langfuse.observation.metadata.abstained"]) is False
+    assert json.loads(rag_attrs["langfuse.observation.metadata.source_count"]) == 1
+
+    read_spans = by_name.get("mcp_read_tool", [])
+    assert len(read_spans) == 1
+    assert json.loads(read_spans[0].attributes["langfuse.observation.metadata.tool_name"]) == "get_board_stats"
+    assert json.loads(read_spans[0].attributes["langfuse.observation.metadata.is_error"]) is False
+
+    write_spans = by_name.get("mcp_write_tool", [])
+    assert len(write_spans) == 1
+    w_attrs = write_spans[0].attributes
+    assert json.loads(w_attrs["langfuse.observation.metadata.tool_name"]) == "send_team_webhook"
+    assert json.loads(w_attrs["langfuse.observation.metadata.approval_id"]) == approval_id
+    assert json.loads(w_attrs["langfuse.observation.metadata.hitl_decision"]) == "approved"
+    assert json.loads(w_attrs["langfuse.observation.metadata.is_error"]) is False
+
+    mcp_client_spans = by_name.get("mcp_client_call", [])
+    assert len(mcp_client_spans) == 3
+    mcp_parent_by_tool = {
+        json.loads(s.attributes["langfuse.observation.metadata.tool_name"]): by_span_id[s.parent.span_id].name
+        for s in mcp_client_spans
+        if s.parent is not None and s.parent.span_id in by_span_id
+    }
+    assert mcp_parent_by_tool["get_board_stats"] == "mcp_read_tool"
+    assert mcp_parent_by_tool["send_team_webhook"] == "mcp_write_tool"
+    assert mcp_parent_by_tool["get_kr_holidays_and_workdays"] == "chat_stream"
+
+    gen_spans = [s for s in spans if (s.attributes or {}).get("langfuse.observation.type") == "generation"]
+    assert len(gen_spans) >= 3
+    gen_models = [s.attributes.get("langfuse.observation.model.name") for s in gen_spans]
+    assert "ops-fast" not in gen_models
+    assert "ops-main" not in gen_models
+    assert "gemini-3.5-flash-lite" in gen_models
+    assert "gemini-3.1-flash-lite" in gen_models
+
+
 class TestLangfuseObserveSpansAndFailOpen:
     async def test_single_trace_id_connects_root_observe_spans_and_real_model_generations(self) -> None:
-        call_idx = 0
-
-        async def mock_litellm_handler(request: httpx.Request) -> httpx.Response:
-            nonlocal call_idx
-            call_idx += 1
-            body = json.loads(request.content.decode("utf-8"))
-            alias = body["model"]
-            is_structured = "response_format" in body
-
-            headers = {
-                "content-type": "application/json",
-                "x-litellm-model-name": (
-                    "gemini/gemini-3.5-flash-lite" if alias == "ops-fast" else "gemini/gemini-3.1-flash-lite"
-                ),
-            }
-
-            if is_structured:
-                payload_msg: dict[str, Any] = {"role": "assistant", "content": json.dumps({"route": "ops_query"})}
-            elif call_idx == 2:
-                # 1st reasoner turn: request RAG + MCP read + MCP write
-                payload_msg = {
-                    "role": "assistant",
-                    "content": "",
-                    "tool_calls": [
-                        {
-                            "id": "tc_rag_obs",
-                            "type": "function",
-                            "function": {
-                                "name": "search_workspace_knowledge",
-                                "arguments": json.dumps({"query": "경비 규정 제4조 2항", "top_k": 5}),
-                            },
-                        },
-                        {
-                            "id": "tc_read_obs",
-                            "type": "function",
-                            "function": {
-                                "name": "get_board_stats",
-                                "arguments": json.dumps({"days": 30}),
-                            },
-                        },
-                        {
-                            "id": "tc_write_obs",
-                            "type": "function",
-                            "function": {
-                                "name": "send_team_webhook",
-                                "arguments": json.dumps(
-                                    {
-                                        "channel_key": "general_affairs",
-                                        "title": "안내",
-                                        "message": "사전 공지",
-                                    }
-                                ),
-                            },
-                        },
-                    ],
-                }
-            else:
-                payload_msg = {"role": "assistant", "content": "규정 확인 및 총무팀 알림을 완료했습니다."}
-
-            return httpx.Response(
-                200,
-                headers=headers,
-                json={
-                    "id": f"chatcmpl-{call_idx}",
-                    "object": "chat.completion",
-                    "created": 1,
-                    "model": alias,
-                    "choices": [{"index": 0, "message": payload_msg, "finish_reason": "stop"}],
-                    "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
-                },
-            )
-
-        async def mock_retrieval_handler(_request: httpx.Request) -> httpx.Response:
-            return httpx.Response(
-                200,
-                json=SearchResponse(
-                    query="경비 규정 제4조 2항",
-                    mode=SearchMode.HYBRID_RERANK,
-                    abstained=False,
-                    signal=RetrievalSignal.OK,
-                    items=[
-                        SearchItem(
-                            source_id="policy:POL-EXPENSE:v1#c3",
-                            doc_key="policy:POL-EXPENSE",
-                            source_type=SourceType.POLICY_DOC,
-                            source_key="POL-EXPENSE",
-                            source_record_id=1,
-                            source_version=1,
-                            chunk_index=3,
-                            title="사내 경비 집행 및 정산 규정",
-                            section_title="제4조",
-                            content="팀 회식비는 1인당 월 50,000원 한도입니다.",
-                            score=0.92,
-                            rrf_score=0.04,
-                        )
-                    ],
-                ).model_dump(mode="json"),
-            )
-
-        class _BoardStatsArgs(BaseModel):
-            days: int = 30
-
-        async def _fake_board_stats(days: int = 30) -> str:
-            class _FakeReadReq:
-                name = "get_board_stats"
-
-            async def _ok_read(_req: Any) -> CallToolResult:
-                return CallToolResult(
-                    isError=False,
-                    content=[TextContent(type="text", text=json.dumps({"total_posts": 15, "days": days}))],
-                )
-
-            res = await mcp_transport_error_interceptor(_FakeReadReq(), _ok_read)  # type: ignore[arg-type]
-            assert res.isError is False
-            return json.dumps({"total_posts": 15, "days": days})
-
-        class _WebhookRawArgs(BaseModel):
-            channel_key: str
-            title: str
-            message: str
-            idempotency_key: str
-
-        async def _fake_raw_webhook(
-            channel_key: str,
-            title: str,
-            message: str,
-            idempotency_key: str,
-        ) -> str:
-            class _FakeWriteReq:
-                name = "send_team_webhook"
-
-            async def _ok_write(_req: Any) -> CallToolResult:
-                return CallToolResult(
-                    isError=False,
-                    content=[TextContent(type="text", text=json.dumps({"status": "mock_sent"}))],
-                )
-
-            res = await mcp_transport_error_interceptor(_FakeWriteReq(), _ok_write)  # type: ignore[arg-type]
-            assert res.isError is False
-            return json.dumps(
-                {"status": "mock_sent", "channel_key": channel_key, "idempotency_key": idempotency_key}
-            )
-
-        board_stats_tool = StructuredTool(
-            name="get_board_stats",
-            description="board stats",
-            args_schema=_BoardStatsArgs,
-            coroutine=_fake_board_stats,
-        )
-        webhook_tool = wrap_send_team_webhook_tool(
-            StructuredTool(
-                name="send_team_webhook",
-                description="webhook",
-                args_schema=_WebhookRawArgs,
-                coroutine=_fake_raw_webhook,
-            )
-        )
-
+        board_stats_tool, webhook_tool = _build_tree_mcp_tools()
         mock_llm_http = httpx.AsyncClient(
-            transport=httpx.MockTransport(mock_litellm_handler),
+            transport=httpx.MockTransport(_make_tree_litellm_handler()),
             event_hooks={"request": [_on_litellm_request], "response": [_on_litellm_response]},
         )
-        mock_ret_http = httpx.AsyncClient(transport=httpx.MockTransport(mock_retrieval_handler))
+        mock_ret_http = httpx.AsyncClient(transport=httpx.MockTransport(_mock_tree_retrieval_handler))
         retrieval_client = RetrievalClient(
             base_url="http://mock-retrieval",
             internal_api_token="tok",
@@ -243,7 +336,6 @@ class TestLangfuseObserveSpansAndFailOpen:
             ctx = AgentContext(user_id="EMP-001", thread_id="t-obs-tree", trace_id=trace_id)
 
             with obs.trace_span(trace_id=trace_id, name="chat_stream", user_id="EMP-001", session_id="t-obs-tree"):
-                # 1. Run until HITL interrupt
                 async for _ in graph.astream(
                     {"messages": [HumanMessage(content="경비 규정 보고 알림 보내줘")]},
                     config=config,
@@ -253,7 +345,6 @@ class TestLangfuseObserveSpansAndFailOpen:
                 ):
                     pass
 
-                # 2. Resume with approval under same trace_id
                 snap = await graph.aget_state({"configurable": {"thread_id": "t-obs-tree"}})
                 approval_id = snap.interrupts[0].value["approval_id"]
                 async for _ in graph.astream(
@@ -265,7 +356,6 @@ class TestLangfuseObserveSpansAndFailOpen:
                 ):
                     pass
 
-                # 3. Also verify MCP interceptor custom span directly under the same trace_id
                 class _FakeMcpReq:
                     name = "get_kr_holidays_and_workdays"
 
@@ -277,95 +367,8 @@ class TestLangfuseObserveSpansAndFailOpen:
 
             obs.flush()
             spans = exporter.get_finished_spans()
-            assert len(spans) > 0
-
-            # Every span in the tree MUST share the exact W3C 32-hex trace_id
-            span_trace_ids = {format(s.context.trace_id, "032x") for s in spans}
-            assert span_trace_ids == {trace_id}
-
-            by_name: dict[str, list[Any]] = {}
-            by_span_id: dict[int, Any] = {}
-            for s in spans:
-                by_name.setdefault(s.name, []).append(s)
-                by_span_id[s.context.span_id] = s
-
-            assert "chat_stream" in by_name
-            root_span = by_name["chat_stream"][0]
-            root_span_id = root_span.context.span_id
-
-            # Verify true parent-child tree connectivity: EVERY non-root span must trace up to `chat_stream`
-            def _ancestors_reach_root(span: Any) -> bool:
-                cur = span
-                visited: set[int] = set()
-                while cur is not None:
-                    if cur.context.span_id == root_span_id:
-                        return True
-                    if cur.context.span_id in visited:
-                        return False
-                    visited.add(cur.context.span_id)
-                    parent_id = cur.parent.span_id if cur.parent is not None else None
-                    cur = by_span_id.get(parent_id) if parent_id is not None else None
-                return False
-
-            for s in spans:
-                assert _ancestors_reach_root(s), f"Detached span outside root tree: {s.name}"
-
-            # 1) Custom @observe intent_router span (distinct from LangGraph chain span via metadata.routing_enabled)
-            router_spans = [
-                s for s in by_name.get("intent_router", [])
-                if "langfuse.observation.metadata.routing_enabled" in (s.attributes or {})
-            ]
-            assert len(router_spans) == 1
-            r_attrs = router_spans[0].attributes
-            assert json.loads(r_attrs["langfuse.observation.metadata.route"]) == "ops_query"
-            assert json.loads(r_attrs["langfuse.observation.metadata.routing_enabled"]) is True
-
-            # 2) Custom @observe hybrid_rag_search retriever span
-            rag_spans = by_name.get("hybrid_rag_search", [])
-            assert len(rag_spans) == 1
-            rag_attrs = rag_spans[0].attributes
-            assert rag_attrs["langfuse.observation.type"] == "retriever"
-            assert json.loads(rag_attrs["langfuse.observation.metadata.mode"]) == "hybrid_rerank"
-            assert json.loads(rag_attrs["langfuse.observation.metadata.top_k"]) == 5
-            assert json.loads(rag_attrs["langfuse.observation.metadata.signal"]) == "OK"
-            assert json.loads(rag_attrs["langfuse.observation.metadata.abstained"]) is False
-            assert json.loads(rag_attrs["langfuse.observation.metadata.source_count"]) == 1
-
-            # 3) Custom @observe mcp_read_tool, mcp_write_tool, and nested mcp_client_call spans
-            read_spans = by_name.get("mcp_read_tool", [])
-            assert len(read_spans) == 1
-            assert json.loads(read_spans[0].attributes["langfuse.observation.metadata.tool_name"]) == "get_board_stats"
-            assert json.loads(read_spans[0].attributes["langfuse.observation.metadata.is_error"]) is False
-
-            write_spans = by_name.get("mcp_write_tool", [])
-            assert len(write_spans) == 1
-            w_attrs = write_spans[0].attributes
-            assert json.loads(w_attrs["langfuse.observation.metadata.tool_name"]) == "send_team_webhook"
-            assert json.loads(w_attrs["langfuse.observation.metadata.approval_id"]) == approval_id
-            assert json.loads(w_attrs["langfuse.observation.metadata.hitl_decision"]) == "approved"
-            assert json.loads(w_attrs["langfuse.observation.metadata.is_error"]) is False
-
-            mcp_client_spans = by_name.get("mcp_client_call", [])
-            assert len(mcp_client_spans) == 3
-            mcp_parent_by_tool = {
-                json.loads(s.attributes["langfuse.observation.metadata.tool_name"]): by_span_id[s.parent.span_id].name
-                for s in mcp_client_spans
-                if s.parent is not None and s.parent.span_id in by_span_id
-            }
-            assert mcp_parent_by_tool["get_board_stats"] == "mcp_read_tool"
-            assert mcp_parent_by_tool["send_team_webhook"] == "mcp_write_tool"
-            assert mcp_parent_by_tool["get_kr_holidays_and_workdays"] == "chat_stream"
-
-            # 4) LLM generations under the same trace_id resolve actual provider model names (never aliases)
-            gen_spans = [
-                s for s in spans if (s.attributes or {}).get("langfuse.observation.type") == "generation"
-            ]
-            assert len(gen_spans) >= 3
-            gen_models = [s.attributes.get("langfuse.observation.model.name") for s in gen_spans]
-            assert "ops-fast" not in gen_models
-            assert "ops-main" not in gen_models
-            assert "gemini-3.5-flash-lite" in gen_models
-            assert "gemini-3.1-flash-lite" in gen_models
+            by_name, by_span_id = _assert_trace_tree_connectivity(spans, trace_id)
+            _assert_tree_span_attributes(spans, by_name, by_span_id, approval_id)
         finally:
             await mock_llm_http.aclose()
             await mock_ret_http.aclose()
@@ -450,14 +453,16 @@ class TestLangfuseObserveSpansAndFailOpen:
 
             rag_spans = [s for s in spans if s.name == "hybrid_rag_search"]
             assert len(rag_spans) == 1
-            assert json.loads(rag_spans[0].attributes["langfuse.observation.metadata.signal"]) == "RAG_SERVICE_UNAVAILABLE"
+            assert (
+                json.loads(rag_spans[0].attributes["langfuse.observation.metadata.signal"]) == "RAG_SERVICE_UNAVAILABLE"
+            )
             assert json.loads(rag_spans[0].attributes["langfuse.observation.metadata.unavailable"]) is True
             assert rag_spans[0].attributes.get("langfuse.observation.level") == "ERROR"
 
             bypass_spans = [
-                s for s in spans
-                if s.name == "intent_router"
-                and "langfuse.observation.metadata.bypassed" in (s.attributes or {})
+                s
+                for s in spans
+                if s.name == "intent_router" and "langfuse.observation.metadata.bypassed" in (s.attributes or {})
             ]
             assert len(bypass_spans) == 1
             assert json.loads(bypass_spans[0].attributes["langfuse.observation.metadata.routing_enabled"]) is False
@@ -511,6 +516,7 @@ class TestLangfuseObserveSpansAndFailOpen:
         obs._enabled = True
 
         try:
+
             def _broken_start_observation(*_args: Any, **_kwargs: Any) -> Any:
                 raise RuntimeError("simulated Langfuse SDK outage")
 
@@ -604,7 +610,9 @@ class TestLangfuseObserveSpansAndFailOpen:
             mcp_spans = [s for s in spans if s.name == "mcp_client_call"]
             assert len(mcp_spans) == 1
             assert json.loads(mcp_spans[0].attributes["langfuse.observation.metadata.is_error"]) is True
-            assert json.loads(mcp_spans[0].attributes["langfuse.observation.metadata.error_code"]) == "mcp_transport_error"
+            assert (
+                json.loads(mcp_spans[0].attributes["langfuse.observation.metadata.error_code"]) == "mcp_transport_error"
+            )
             assert mcp_spans[0].attributes.get("langfuse.observation.level") == "ERROR"
         finally:
             await mock_http.aclose()
@@ -736,7 +744,10 @@ class TestLangfuseObserveSpansAndFailOpen:
             rag_err_spans = [s for s in spans if s.name == "hybrid_rag_search"]
             assert len(rag_err_spans) == 1
             assert rag_err_spans[0].attributes.get("langfuse.observation.level") == "ERROR"
-            assert json.loads(rag_err_spans[0].attributes["langfuse.observation.metadata.error_code"]) == "tool_execution_error"
+            assert (
+                json.loads(rag_err_spans[0].attributes["langfuse.observation.metadata.error_code"])
+                == "tool_execution_error"
+            )
 
             router_err_spans = [
                 s
@@ -745,7 +756,9 @@ class TestLangfuseObserveSpansAndFailOpen:
             ]
             assert len(router_err_spans) == 1
             assert json.loads(router_err_spans[0].attributes["langfuse.observation.metadata.routing_enabled"]) is True
-            assert json.loads(router_err_spans[0].attributes["langfuse.observation.metadata.error_type"]) == "RuntimeError"
+            assert (
+                json.loads(router_err_spans[0].attributes["langfuse.observation.metadata.error_type"]) == "RuntimeError"
+            )
         finally:
             await retrieval_client.aclose()
             lf_client.shutdown()

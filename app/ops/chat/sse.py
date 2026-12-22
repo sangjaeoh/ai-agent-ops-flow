@@ -19,6 +19,7 @@ from app.ops.agent.graph import (
     should_stream_chunk,
 )
 from app.ops.agent.memory import schedule_background_profile_extraction
+from app.ops.agent.prompts import PROMPT_VERSIONS
 from app.ops.chat.guards import (
     extract_final_ai_text,
     extract_interrupt_payload,
@@ -164,9 +165,7 @@ class GraphStreamTranslator:
 
         self.route: str = initial_route
         self.iterations: int = initial_iterations
-        self.latest_sources: list[dict[str, Any]] = [
-            dict(item) for item in initial_sources if isinstance(item, dict)
-        ]
+        self.latest_sources: list[dict[str, Any]] = [dict(item) for item in initial_sources if isinstance(item, dict)]
         self.stop_reason: str = "completed"
         self.interrupted: bool = False
         self.last_status_node: str | None = None
@@ -177,9 +176,9 @@ class GraphStreamTranslator:
 
     @property
     def assistant_content(self) -> str:
-        if self.final_assistant_text is not None:
-            return self.final_assistant_text
-        return "".join(self.streamed_tokens)
+        if self.has_emitted_tokens:
+            return "".join(self.streamed_tokens)
+        return self.final_assistant_text or ""
 
     def maybe_status_frame(self, node_name: str | None) -> str | None:
         if not node_name or node_name == self.last_status_node:
@@ -254,9 +253,7 @@ class GraphStreamTranslator:
                     self.latest_sources = [item.model_dump() for item in validated_items]
                     if source_ids != self.last_emitted_source_ids:
                         self.last_emitted_source_ids = source_ids
-                        frames.append(
-                            format_sse("sources", SourcesEventPayload(items=validated_items).model_dump())
-                        )
+                        frames.append(format_sse("sources", SourcesEventPayload(items=validated_items).model_dump()))
         return frames
 
     def translate_part(self, item: dict[str, Any], *, start_ts: float) -> list[str]:
@@ -298,9 +295,7 @@ class GuardedSseStreamRunner:
         self._graph = runtime.require_graph()
         self._obs = runtime.require_observability()
         self._metrics = runtime.metrics
-        self._session_factory = (
-            ops_session_factory if ops_session_factory is not None else runtime.ops_session_factory
-        )
+        self._session_factory = ops_session_factory if ops_session_factory is not None else runtime.ops_session_factory
         self._config = SseRuntimeConfig.from_settings(runtime.settings)
 
         self._thread_id = thread_id
@@ -324,7 +319,7 @@ class GuardedSseStreamRunner:
                 name=self._span_name,
                 user_id=self._user_id,
                 session_id=self._thread_id,
-                metadata={"version": APP_VERSION_SHORT},
+                metadata={"version": APP_VERSION_SHORT, "prompt_versions": PROMPT_VERSIONS},
             ):
                 cb = self._obs.create_callback_handler()
                 run_config: dict[str, Any] = {
@@ -334,6 +329,7 @@ class GuardedSseStreamRunner:
                         "user_id": self._user_id,
                         "thread_id": self._thread_id,
                         "trace_id": self._trace_id,
+                        "prompt_versions": PROMPT_VERSIONS,
                     },
                 }
                 if cb is not None:
@@ -346,6 +342,10 @@ class GuardedSseStreamRunner:
                     trace_id=self._trace_id,
                     compression_enabled=self._config.compression_enabled,
                     max_iterations=self._config.max_iterations,
+                    prune_trigger_messages=self._config.prune_trigger_messages,
+                    prune_keep_messages=self._config.prune_keep_messages,
+                    simple_prune_threshold=self._config.simple_prune_threshold,
+                    max_summary_tokens=self._config.max_summary_tokens,
                 )
                 async for part in self._graph.astream(
                     self._graph_input,
@@ -439,6 +439,80 @@ class GuardedSseStreamRunner:
             ).model_dump(),
         )
 
+    def _unexpected_producer_exit_frame(
+        self,
+        stream_task: asyncio.Task[None],
+        *,
+        has_emitted_tokens: bool,
+    ) -> str:
+        if not stream_task.cancelled():
+            with suppress(BaseException):
+                stream_task.exception()
+        logger.warning(
+            "그래프 프로듀서 태스크가 예기치 않게 종료됨 (thread_id=%s, cancelled=%s)",
+            self._thread_id,
+            stream_task.cancelled(),
+        )
+        return format_sse(
+            "error",
+            ErrorEventPayload(
+                code="stream_interrupted",
+                message="Response stream was interrupted before completion.",
+                retryable=True,
+                partial=has_emitted_tokens,
+            ).model_dump(),
+        )
+
+    async def _poll_part_queue(
+        self,
+        *,
+        part_queue: asyncio.Queue[tuple[str, Any]],
+        stream_task: asyncio.Task[None],
+        lock_wait_task: asyncio.Task[bool],
+        cancel_wait_task: asyncio.Task[bool],
+        lock_lost_event: asyncio.Event,
+        has_emitted_tokens: bool,
+        get_task: asyncio.Task[tuple[str, Any]] | None,
+    ) -> tuple[str, Any, asyncio.Task[tuple[str, Any]] | None]:
+        if get_task is not None and get_task.done():
+            return ("item", get_task.result(), None)
+        if get_task is None and not part_queue.empty():
+            return ("item", part_queue.get_nowait(), None)
+        if get_task is None and stream_task.done():
+            frame = self._unexpected_producer_exit_frame(
+                stream_task,
+                has_emitted_tokens=has_emitted_tokens,
+            )
+            return ("abort", frame, None)
+
+        active_get = get_task or asyncio.create_task(part_queue.get(), name=f"queue-get-{self._thread_id}")
+        wait_set: set[asyncio.Task[Any]] = {active_get, lock_wait_task, stream_task, cancel_wait_task}
+        done_tasks, _pending_tasks = await asyncio.wait(
+            wait_set,
+            timeout=self._config.keepalive_timeout,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+
+        abort_frame = await self._check_abort_frame(
+            lock_lost_event=lock_lost_event,
+            stream_task=stream_task,
+            has_emitted_tokens=has_emitted_tokens,
+        )
+        if abort_frame is not None:
+            return ("abort", abort_frame, active_get)
+        if not done_tasks:
+            # keepalive 타임아웃이 나도 프레임 유실을 막기 위해 `active_get`을 유지한다.
+            return ("keepalive", ": keepalive\n\n", active_get)
+        if active_get in done_tasks:
+            return ("item", active_get.result(), None)
+
+        # 프로듀서가 종료되었으므로 이미 큐에 들어온 항목이 `active_get`으로 전달되도록 한 틱 양보한다.
+        await asyncio.sleep(0)
+        if active_get.done():
+            return ("item", active_get.result(), None)
+        await _cancel_task(active_get)
+        return ("retry", None, None)
+
     async def event_generator(self) -> AsyncIterator[str]:
         start_ts = time.perf_counter()
         current_trace = trace_id_var.get()
@@ -501,72 +575,27 @@ class GuardedSseStreamRunner:
                     yield abort_frame
                     return
 
-                if get_task is not None and get_task.done():
-                    kind, item = get_task.result()
-                    get_task = None
-                elif get_task is None and not part_queue.empty():
-                    kind, item = part_queue.get_nowait()
-                elif get_task is None and stream_task.done():
-                    if not stream_task.cancelled():
-                        with suppress(BaseException):
-                            stream_task.exception()
-                    logger.warning(
-                        "그래프 프로듀서 태스크가 예기치 않게 종료됨 (thread_id=%s, cancelled=%s)",
-                        self._thread_id,
-                        stream_task.cancelled(),
-                    )
-                    yield format_sse(
-                        "error",
-                        ErrorEventPayload(
-                            code="stream_interrupted",
-                            message="Response stream was interrupted before completion.",
-                            retryable=True,
-                            partial=translator.has_emitted_tokens,
-                        ).model_dump(),
-                    )
+                outcome, payload, get_task = await self._poll_part_queue(
+                    part_queue=part_queue,
+                    stream_task=stream_task,
+                    lock_wait_task=lock_wait_task,
+                    cancel_wait_task=cancel_wait_task,
+                    lock_lost_event=lock_lost_event,
+                    has_emitted_tokens=translator.has_emitted_tokens,
+                    get_task=get_task,
+                )
+                if outcome == "abort":
+                    yield str(payload)
                     return
-                else:
-                    if get_task is None:
-                        get_task = asyncio.create_task(part_queue.get(), name=f"queue-get-{self._thread_id}")
+                if outcome == "keepalive":
+                    yield str(payload)
+                    continue
+                if outcome == "retry":
+                    continue
 
-                    wait_set: set[asyncio.Task[Any]] = {get_task, lock_wait_task, stream_task, cancel_wait_task}
-                    done_tasks, _pending_tasks = await asyncio.wait(
-                        wait_set,
-                        timeout=self._config.keepalive_timeout,
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
-
-                    abort_frame = await self._check_abort_frame(
-                        lock_lost_event=lock_lost_event,
-                        stream_task=stream_task,
-                        has_emitted_tokens=translator.has_emitted_tokens,
-                    )
-                    if abort_frame is not None:
-                        yield abort_frame
-                        return
-
-                    if not done_tasks:
-                        # keepalive 타임아웃이 나도 프레임 유실을 막기 위해 `get_task`를 유지한다.
-                        yield ": keepalive\n\n"
-                        continue
-
-                    if get_task in done_tasks:
-                        kind, item = get_task.result()
-                        get_task = None
-                    else:
-                        # 프로듀서가 종료되었으므로 이미 큐에 들어온 항목이 `get_task`로 전달되도록 한 틱 양보한다.
-                        await asyncio.sleep(0)
-                        if get_task.done():
-                            kind, item = get_task.result()
-                            get_task = None
-                        else:
-                            await _cancel_task(get_task)
-                            get_task = None
-                            continue
-
+                kind, item = payload
                 if kind == "eof":
                     break
-
                 if kind == "error":
                     yield build_stream_error_frame(
                         item,

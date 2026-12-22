@@ -255,11 +255,7 @@ class LiteLLMAwareCallbackHandler(CallbackHandler):
             if isinstance(response_metadata, dict):
                 candidate = (
                     response_metadata.get(LITELLM_MODEL_METADATA_KEY)
-                    or (
-                        generation_info.get(LITELLM_MODEL_METADATA_KEY)
-                        if isinstance(generation_info, dict)
-                        else None
-                    )
+                    or (generation_info.get(LITELLM_MODEL_METADATA_KEY) if isinstance(generation_info, dict) else None)
                     or response_metadata.get("model_name")
                     or response_metadata.get("model")
                 )

@@ -15,7 +15,6 @@ from langgraph.runtime import Runtime
 
 from app.ops.agent.nodes.streaming import extract_streamable_text
 from app.ops.agent.prompts import (
-    MAX_SUMMARY_TOKENS,
     build_summary_messages,
     truncate_summary_to_token_cap,
 )
@@ -73,9 +72,7 @@ def select_messages_to_prune(
     kept_ids = {str(m.id) for m in kept if getattr(m, "id", None)}
     kept_obj_ids = {id(m) for m in kept}
     to_remove = [
-        m
-        for m in msg_list
-        if getattr(m, "id", None) and str(m.id) not in kept_ids and id(m) not in kept_obj_ids
+        m for m in msg_list if getattr(m, "id", None) and str(m.id) not in kept_ids and id(m) not in kept_obj_ids
     ]
     return to_remove, cast(list[AnyMessage], list(kept))
 
@@ -94,7 +91,31 @@ class CompressionNodes:
         ctx = get_context(runtime)
         if not ctx.compression_enabled:
             return "end"
-        to_remove, _kept = select_messages_to_prune(list(state.get("messages") or []))
+        to_remove, _kept = select_messages_to_prune(
+            list(state.get("messages") or []),
+            trigger_messages=ctx.prune_trigger_messages,
+            keep_messages=ctx.prune_keep_messages,
+        )
+        if len(to_remove) < MIN_PRUNE_MESSAGES:
+            return "end"
+        return "summarize_and_prune"
+
+    def route_after_simple(
+        self,
+        state: AgentState,
+        runtime: Runtime[AgentContext],
+    ) -> Literal["summarize_and_prune", "end"]:
+        ctx = get_context(runtime)
+        if not ctx.compression_enabled:
+            return "end"
+        messages = list(state.get("messages") or [])
+        if len(messages) <= ctx.simple_prune_threshold:
+            return "end"
+        to_remove, _kept = select_messages_to_prune(
+            messages,
+            trigger_messages=ctx.prune_trigger_messages,
+            keep_messages=ctx.prune_keep_messages,
+        )
         if len(to_remove) < MIN_PRUNE_MESSAGES:
             return "end"
         return "summarize_and_prune"
@@ -111,7 +132,11 @@ class CompressionNodes:
             return noop_update
 
         messages = list(state.get("messages") or [])
-        to_remove, _kept = select_messages_to_prune(messages)
+        to_remove, _kept = select_messages_to_prune(
+            messages,
+            trigger_messages=ctx.prune_trigger_messages,
+            keep_messages=ctx.prune_keep_messages,
+        )
         if len(to_remove) < MIN_PRUNE_MESSAGES:
             return noop_update
 
@@ -119,6 +144,7 @@ class CompressionNodes:
         summary_prompt = build_summary_messages(
             existing_summary=existing_summary,
             messages_to_archive=to_remove,
+            max_tokens=ctx.max_summary_tokens,
         )
 
         fast_model = self._model_router.get_fast_model()
@@ -136,7 +162,7 @@ class CompressionNodes:
             raw_summary = extract_streamable_text(summary_response)
         else:
             raw_summary = str(summary_response)
-        new_summary = truncate_summary_to_token_cap(raw_summary, max_tokens=MAX_SUMMARY_TOKENS)
+        new_summary = truncate_summary_to_token_cap(raw_summary, max_tokens=ctx.max_summary_tokens)
         if not new_summary:
             return noop_update
 

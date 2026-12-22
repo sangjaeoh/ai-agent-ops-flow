@@ -128,7 +128,9 @@ async def test_local_two_instances_concurrent_stream_409_and_hitl_resume_execute
         ):
             tid = "multi-stream-thread"
             t1 = asyncio.create_task(
-                c1.post("/api/v1/chat/stream", json={"thread_id": tid, "message": "안녕"}, headers={"X-User-Id": "EMP-001"})
+                c1.post(
+                    "/api/v1/chat/stream", json={"thread_id": tid, "message": "안녕"}, headers={"X-User-Id": "EMP-001"}
+                )
             )
             await asyncio.sleep(0.06)
             r2 = await c2.post(
@@ -160,9 +162,7 @@ async def test_local_two_instances_concurrent_stream_409_and_hitl_resume_execute
         ]
     )
     hitl_fast_2 = ScriptedChatModel(route_result="ops_query")
-    hitl_main_2 = ScriptedChatModel(
-        scripted_responses=[AIMessage(content="인스턴스 2에서 알림을 1회 발송했습니다.")]
-    )
+    hitl_main_2 = ScriptedChatModel(scripted_responses=[AIMessage(content="인스턴스 2에서 알림을 1회 발송했습니다.")])
 
     hitl_app_1 = create_app(
         settings=settings,

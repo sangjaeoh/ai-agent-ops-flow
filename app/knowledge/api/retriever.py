@@ -6,18 +6,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol, runtime_checkable
 
-from langchain_core.embeddings import Embeddings
 from pgvector import Vector
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
 from app.knowledge.tokenizer import build_tsquery, extract_bigm_patterns
 from app.shared.enums import RetrievalSignal, SearchMode, SourceType
-from app.shared.ml_client import MLServiceUnavailableError, RerankerProtocol
+from app.shared.ml_client import EmbeddingsProtocol, MLServiceUnavailableError, RerankerProtocol
 
 DEFAULT_SEARCH_TIMEOUT_SEC = 14.5
 DEFAULT_RERANK_MIN_REMAINING_SEC = 1.0
-_DB_STATEMENT_TIMEOUT_SQL = "SET LOCAL statement_timeout = '3s'"
+DEFAULT_DB_STATEMENT_TIMEOUT_MS = 3000
 
 
 @dataclass(frozen=True)
@@ -182,7 +181,7 @@ def build_hybrid_rrf_sql(*, has_fts: bool, has_bigm: bool) -> str:
     """`knowledge.rag_chunks` 대상 3채널(부분 HNSW, FTS GIN, pg_bigm GIN) RRF SQL을 생성한다."""
     fts_cte, bigm_cte = _build_lexical_ctes(has_fts=has_fts, has_bigm=has_bigm)
 
-    return f"""
+    return """
         WITH dense_raw AS (
             SELECT id,
                    (1.0 - (embedding <=> %(query_vec)s::vector)) AS cosine_sim
@@ -195,8 +194,8 @@ def build_hybrid_rrf_sql(*, has_fts: bool, has_bigm: bool) -> str:
             SELECT id, ROW_NUMBER() OVER (ORDER BY cosine_sim DESC, id ASC) AS rnk
             FROM dense_raw
         ),
-        {fts_cte},
-        {bigm_cte},
+        __FTS_CTE__,
+        __BIGM_CTE__,
         rrf AS (
             SELECT COALESCE(d.id, f.id, b.id) AS id,
                    (
@@ -229,16 +228,16 @@ def build_hybrid_rrf_sql(*, has_fts: bool, has_bigm: bool) -> str:
         WHERE c.is_active = TRUE
         ORDER BY r.rrf_score DESC, c.id ASC
         LIMIT %(candidate_limit)s
-    """
+    """.replace("__FTS_CTE__", fts_cte).replace("__BIGM_CTE__", bigm_cte)
 
 
 def build_lexical_rrf_sql(*, has_fts: bool, has_bigm: bool) -> str:
     """`knowledge.rag_chunks` 대상 2채널 어휘 전용(FTS GIN, pg_bigm GIN) RRF SQL을 생성한다."""
     fts_cte, bigm_cte = _build_lexical_ctes(has_fts=has_fts, has_bigm=has_bigm)
 
-    return f"""
-        WITH {fts_cte},
-        {bigm_cte},
+    return """
+        WITH __FTS_CTE__,
+        __BIGM_CTE__,
         rrf AS (
             SELECT COALESCE(f.id, b.id) AS id,
                    (
@@ -268,7 +267,7 @@ def build_lexical_rrf_sql(*, has_fts: bool, has_bigm: bool) -> str:
         WHERE c.is_active = TRUE
         ORDER BY r.rrf_score DESC, c.id ASC
         LIMIT %(candidate_limit)s
-    """
+    """.replace("__FTS_CTE__", fts_cte).replace("__BIGM_CTE__", bigm_cte)
 
 
 def _tokenize_query(query: str) -> tuple[str, list[str]]:
@@ -293,7 +292,7 @@ class PostgresHybridRetriever:
         self,
         *,
         pool: AsyncConnectionPool,
-        embeddings: Embeddings,
+        embeddings: EmbeddingsProtocol,
         reranker: RerankerProtocol,
         rerank_top_k: int = 12,
         rerank_score_threshold: float = 0.35,
@@ -302,6 +301,7 @@ class PostgresHybridRetriever:
         channel_limit: int = 20,
         search_timeout_sec: float = DEFAULT_SEARCH_TIMEOUT_SEC,
         rerank_min_remaining_sec: float = DEFAULT_RERANK_MIN_REMAINING_SEC,
+        db_statement_timeout_ms: int = DEFAULT_DB_STATEMENT_TIMEOUT_MS,
     ) -> None:
         self._pool = pool
         self._embeddings = embeddings
@@ -313,6 +313,8 @@ class PostgresHybridRetriever:
         self._channel_limit = max(1, channel_limit)
         self._search_timeout_sec = search_timeout_sec
         self._rerank_min_remaining_sec = rerank_min_remaining_sec
+        timeout_ms = max(1, int(db_statement_timeout_ms))
+        self._statement_timeout_sql = f"SET LOCAL statement_timeout = '{timeout_ms}ms'"
 
     def _row_to_chunk(self, row: dict[str, Any], *, score: float, rrf_score: float = 0.0) -> RetrievedChunk:
         metadata = row.get("metadata") or {}
@@ -390,7 +392,7 @@ class PostgresHybridRetriever:
         fetch_limit = max(top_k, self._channel_limit)
 
         async with self._pool.connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(_DB_STATEMENT_TIMEOUT_SQL)
+            await cur.execute(self._statement_timeout_sql)
             await cur.execute("SET LOCAL hnsw.iterative_scan = 'relaxed_order'")
             await cur.execute(
                 """
@@ -441,13 +443,12 @@ class PostgresHybridRetriever:
         }
 
         async with self._pool.connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(_DB_STATEMENT_TIMEOUT_SQL)
+            await cur.execute(self._statement_timeout_sql)
             await cur.execute(sql, params)
             rows = await cur.fetchall()
 
         items = [
-            self._row_to_chunk(row, score=float(row["rrf_score"]), rrf_score=float(row["rrf_score"]))
-            for row in rows
+            self._row_to_chunk(row, score=float(row["rrf_score"]), rrf_score=float(row["rrf_score"])) for row in rows
         ]
         return RetrievalResult.from_items(query, SearchMode.LEXICAL, items)
 
@@ -476,7 +477,7 @@ class PostgresHybridRetriever:
         }
 
         async with self._pool.connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(_DB_STATEMENT_TIMEOUT_SQL)
+            await cur.execute(self._statement_timeout_sql)
             await cur.execute("SET LOCAL hnsw.iterative_scan = 'relaxed_order'")
             await cur.execute(sql, params)
             rows = await cur.fetchall()
@@ -485,8 +486,7 @@ class PostgresHybridRetriever:
             return RetrievalResult.abstained_empty(query, SearchMode.HYBRID_RERANK)
 
         candidates = [
-            self._row_to_chunk(row, score=float(row["rrf_score"]), rrf_score=float(row["rrf_score"]))
-            for row in rows
+            self._row_to_chunk(row, score=float(row["rrf_score"]), rrf_score=float(row["rrf_score"])) for row in rows
         ]
 
         remaining_sec = deadline - asyncio.get_running_loop().time()

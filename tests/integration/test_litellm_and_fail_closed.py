@@ -240,7 +240,9 @@ async def test_infinity_outage_fail_closed_preserves_api_ready_simple_chat_and_m
                             {"id": "chaos_rag_2", "name": "search_workspace_knowledge", "args": {"query": "재시도"}}
                         ],
                     ),
-                    AIMessage(content="사내 문서 검색 서비스에 일시적인 장애가 발생했습니다. 잠시 후 다시 시도해 주세요."),
+                    AIMessage(
+                        content="사내 문서 검색 서비스에 일시적인 장애가 발생했습니다. 잠시 후 다시 시도해 주세요."
+                    ),
                 ]
             )
             graph = build_ops_graph(

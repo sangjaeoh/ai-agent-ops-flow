@@ -21,6 +21,8 @@ ALL_KNOWLEDGE_QUEUES: tuple[str, ...] = (
     QUEUE_DLQ,
 )
 
+# Shared RabbitMQ topology & retry defaults (used identically by outbox-relay and rag-worker
+# so declare_knowledge_topology() never triggers PRECONDITION_FAILED on existing queues)
 UPSERT_RETRY_TTL_MS = 30_000
 DELETE_RETRY_TTL_MS = 10_000
 DEFAULT_MAX_RETRIES = 4

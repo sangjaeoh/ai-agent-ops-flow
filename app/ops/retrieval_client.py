@@ -142,14 +142,10 @@ class RetrievalClient:
                 raise
 
             effective_abstained = (
-                result.abstained
-                or result.signal == RetrievalSignal.NO_RELEVANT_DOCUMENTS
-                or not result.items
+                result.abstained or result.signal == RetrievalSignal.NO_RELEVANT_DOCUMENTS or not result.items
             )
             effective_signal = (
-                RetrievalSignal.NO_RELEVANT_DOCUMENTS.value
-                if effective_abstained
-                else RetrievalSignal.OK.value
+                RetrievalSignal.NO_RELEVANT_DOCUMENTS.value if effective_abstained else RetrievalSignal.OK.value
             )
             source_count = 0 if effective_abstained else len(result.items)
             span.set_result(

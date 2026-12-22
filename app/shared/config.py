@@ -89,8 +89,7 @@ def validate_production_secret(name: str, value: str) -> None:
     stripped = value.strip()
     if not stripped or stripped.lower().startswith("dev-"):
         raise RuntimeError(
-            f"APP_ENV=production forbids blank or 'dev-' prefixed {name}. "
-            "Configure a strong production secret."
+            f"APP_ENV=production forbids blank or 'dev-' prefixed {name}. Configure a strong production secret."
         )
 
 
@@ -112,15 +111,9 @@ def validate_production_dsn(
 
     raw_password = parsed.password
     if raw_password is None:
-        raise RuntimeError(
-            f"APP_ENV=production requires a strong password in {name}."
-        )
+        raise RuntimeError(f"APP_ENV=production requires a strong password in {name}.")
     decoded_password = unquote(raw_password).strip()
-    if (
-        not decoded_password
-        or decoded_password.lower().startswith("dev-")
-        or decoded_password in forbidden_passwords
-    ):
+    if not decoded_password or decoded_password.lower().startswith("dev-") or decoded_password in forbidden_passwords:
         raise RuntimeError(
             f"APP_ENV=production forbids blank, default, or 'dev-' prefixed password in {name}. "
             "Configure a strong production credential."
@@ -133,7 +126,7 @@ def validate_production_redis_url(
     *,
     forbidden_passwords: Collection[str] = DEFAULT_LOCAL_DSN_PASSWORDS,
 ) -> None:
-    """운영 환경 Redis URL의 유효성과 기본 로컬 URL·취약 비밀번호 잔존 여부를 검증한다."""
+    """운영 환경 Redis URL의 유효성과 인증·TLS·취약 비밀번호 여부를 검증한다."""
     stripped = url.strip()
     if not stripped:
         raise RuntimeError(f"APP_ENV=production requires a non-blank {name}.")
@@ -142,10 +135,17 @@ def validate_production_redis_url(
     if parsed.scheme not in ("redis", "rediss") or not parsed.hostname:
         raise RuntimeError(f"{name} must be a valid redis:// or rediss:// URL.")
 
-    if stripped == DEFAULT_LOCAL_REDIS_LOCK_URL:
+    normalized_no_slash = stripped.rstrip("/")
+    if normalized_no_slash == DEFAULT_LOCAL_REDIS_LOCK_URL:
         raise RuntimeError(
             f"APP_ENV=production forbids the default unauthenticated local URL in {name}. "
             "Configure an authenticated or TLS-protected production Redis URL."
+        )
+
+    if parsed.password is None and parsed.scheme != "rediss":
+        raise RuntimeError(
+            f"APP_ENV=production forbids unauthenticated plaintext redis:// URL in {name}. "
+            "Configure a strong password or use rediss://."
         )
 
     if parsed.password is not None:

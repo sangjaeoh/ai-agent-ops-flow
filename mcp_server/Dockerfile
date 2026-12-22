@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12.10-slim-bookworm
 
 COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /uvx /bin/
 
@@ -14,6 +14,13 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-install-project --no-dev
 
 COPY . ./mcp_server
+
+RUN groupadd --gid 10001 appuser \
+    && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin appuser \
+    && chown -R appuser:appuser /app \
+    && chmod 1777 /tmp
+
+USER appuser
 
 EXPOSE 8001
 

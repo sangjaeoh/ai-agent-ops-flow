@@ -36,7 +36,7 @@ from app.ops.agent.graph import (
 )
 from app.ops.chat import service as chat_service_module
 from app.ops.chat.service import ChatService
-from app.ops.chat.sse import create_sse_stream_response
+from app.ops.chat.sse import GraphStreamTranslator, create_sse_stream_response
 from app.ops.chat.sse_protocol import LockReleasingStreamingResponse
 from app.ops.config import OpsSettings
 from app.ops.domain.schemas import ChatResumeRequest, ChatStreamRequest
@@ -123,6 +123,18 @@ class TestStreamableNodesAndFiltering:
 
         flagged_chunk = AIMessageChunk(content="hidden thought", additional_kwargs={"thought": True})
         assert extract_streamable_text(flagged_chunk) == ""
+
+        # Text alongside tool_calls / tool_call_chunks must NOT leak as streamable text
+        text_with_tool_call = AIMessageChunk(
+            content="먼저 조회하겠습니다.",
+            tool_calls=[{"name": "search_workspace_knowledge", "args": {"query": "경비"}, "id": "tc1"}],
+        )
+        text_with_tool_chunk = AIMessageChunk(
+            content="조회 중...",
+            tool_call_chunks=[{"name": "search_workspace_knowledge", "args": "{}", "id": "tc1", "index": 0}],
+        )
+        assert extract_streamable_text(text_with_tool_call) == ""
+        assert extract_streamable_text(text_with_tool_chunk) == ""
 
     def test_make_approval_id_is_deterministic_and_normalizes_long_thought_signature_ids(self) -> None:
         long_gemini_id = "call_abc123__thought__" + ("x" * 120)
@@ -568,10 +580,30 @@ class TestChatSseStreamingAndErrors:
                             "stop_reason": "completed",
                             "iteration_count": 1,
                             "sources": [
-                                {"source_id": "bad:1", "source_type": "POLICY_DOC", "title": "깨진 항목", "score": "NaN-text"},
-                                {"source_id": "bad:nan", "source_type": "POLICY_DOC", "title": "NaN 점수", "score": "NaN"},
-                                {"source_id": "bad:inf", "source_type": "POLICY_DOC", "title": "Inf 점수", "score": float("inf")},
-                                {"source_id": "policy:POL-OK:v1#c0", "source_type": "POLICY_DOC", "title": "정상 규정", "score": 0.91},
+                                {
+                                    "source_id": "bad:1",
+                                    "source_type": "POLICY_DOC",
+                                    "title": "깨진 항목",
+                                    "score": "NaN-text",
+                                },
+                                {
+                                    "source_id": "bad:nan",
+                                    "source_type": "POLICY_DOC",
+                                    "title": "NaN 점수",
+                                    "score": "NaN",
+                                },
+                                {
+                                    "source_id": "bad:inf",
+                                    "source_type": "POLICY_DOC",
+                                    "title": "Inf 점수",
+                                    "score": float("inf"),
+                                },
+                                {
+                                    "source_id": "policy:POL-OK:v1#c0",
+                                    "source_type": "POLICY_DOC",
+                                    "title": "정상 규정",
+                                    "score": 0.91,
+                                },
                             ],
                         }
                     },
@@ -713,6 +745,7 @@ class TestChatSseStreamingAndErrors:
             async def _run_with_cancel() -> None:
                 nonlocal cancelled_observed
                 with anyio.CancelScope() as scope:
+
                     async def _cancel_after_lock() -> None:
                         await entered_stream_setup.wait()
                         scope.cancel()
@@ -742,7 +775,10 @@ class TestChatSseStreamingAndErrors:
         class _CleanupTrackingGraph:
             async def astream(self, *_args: Any, **_kwargs: Any) -> Any:
                 events.append("producer:start")
-                yield {"type": "messages", "data": (AIMessageChunk(content="chunk"), {"langgraph_node": "simple_answer"})}
+                yield {
+                    "type": "messages",
+                    "data": (AIMessageChunk(content="chunk"), {"langgraph_node": "simple_answer"}),
+                }
                 try:
                     await asyncio.sleep(10.0)
                 finally:
@@ -857,6 +893,7 @@ class TestChatSseStreamingAndErrors:
             cancelled_observed = False
 
             with anyio.CancelScope() as scope:
+
                 async def _cancel_resume() -> None:
                     await entered_resume_setup.wait()
                     scope.cancel()
@@ -918,6 +955,7 @@ class TestChatSseStreamingAndErrors:
 
         started = time.monotonic()
         with anyio.CancelScope() as outer_scope:
+
             async def _cancel_outer() -> None:
                 await aclose_entered.wait()
                 outer_scope.cancel()
@@ -937,3 +975,58 @@ class TestChatSseStreamingAndErrors:
         assert elapsed < 1.0
         assert lock2.release_calls == 1
         assert await lock2.is_locked("hanging-aclose-thread") is False
+
+    def test_translator_assistant_content_matches_streamed_tokens_and_suppresses_tool_turn_filler(self) -> None:
+        translator = GraphStreamTranslator(
+            thread_id="t-parity",
+            initial_route="ops_query",
+            initial_iterations=0,
+            initial_sources=[],
+            ttft_route_path="/api/v1/chat/stream",
+            metrics=None,
+        )
+        # Intermediate tool-call chunk with filler text emits zero token frames
+        tool_frames = translator.translate_part(
+            {
+                "type": "messages",
+                "data": (
+                    AIMessageChunk(
+                        content="잠시만요, 조회해 보겠습니다.",
+                        tool_call_chunks=[
+                            {"name": "search_workspace_knowledge", "args": "{}", "id": "tc1", "index": 0}
+                        ],
+                    ),
+                    {"langgraph_node": "agent_reasoner"},
+                ),
+            },
+            start_ts=time.perf_counter(),
+        )
+        assert not any(f.startswith("event: token") for f in tool_frames)
+
+        # Final answer tokens match assistant_content 1:1 even if finalize_turn carries a different fallback string
+        answer_frames = translator.translate_part(
+            {
+                "type": "messages",
+                "data": (
+                    AIMessageChunk(content="팀 회식비는 1인당 월 50,000원입니다."),
+                    {"langgraph_node": "agent_reasoner"},
+                ),
+            },
+            start_ts=time.perf_counter(),
+        )
+        token_frames = [f for f in answer_frames if f.startswith("event: token")]
+        assert len(token_frames) == 1
+        translator.final_assistant_text = "다른 문자열"
+        assert translator.assistant_content == "팀 회식비는 1인당 월 50,000원입니다."
+
+        # When zero tokens were emitted, assistant_content falls back to final_assistant_text
+        fallback_translator = GraphStreamTranslator(
+            thread_id="t-fallback",
+            initial_route="ops_query",
+            initial_iterations=0,
+            initial_sources=[],
+            ttft_route_path="/api/v1/chat/stream",
+            metrics=None,
+        )
+        fallback_translator.final_assistant_text = "폴백 응답"
+        assert fallback_translator.assistant_content == "폴백 응답"

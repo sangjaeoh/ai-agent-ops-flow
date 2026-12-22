@@ -9,17 +9,17 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse, urlunparse
 
 import httpx
 import psycopg
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-if str(ROOT_DIR) not in sys.path:
-    sys.path.insert(0, str(ROOT_DIR))
+from scripts._common import ROOT_DIR, ensure_root_on_sys_path, resolve_postgres_dsn
+
+ensure_root_on_sys_path()
 
 from app.shared.content import compute_content_hash, format_board_post_content
+from app.shared.enums import OpType, SourceType
 from app.shared.events import (
     EventMetadata,
     EventPayload,
@@ -38,7 +38,7 @@ class _SeedSettings(BaseSettings):
     )
 
     ops_db_dsn: str = ""
-    ops_api_rw_password: str = "ops_rw_pass"
+    ops_api_rw_password: str = "ops_rw_pass"  # noqa: S105  # local dev seed fallback
     postgres_db: str = "ops_flow"
     postgres_host_port: int = 5432
     api_host_port: int = 8000
@@ -54,40 +54,14 @@ def resolve_default_api_url() -> str:
 
 def resolve_ops_dsn(cli_dsn: str | None = None) -> str:
     """CLI 인자, 환경변수, `.env` 순으로 OPS_DB_DSN을 결정하며 호스트 포트 오버라이드를 반영한다."""
-    if cli_dsn and cli_dsn.strip():
-        return cli_dsn.strip()
-
-    explicit_env = os.environ.get("OPS_DB_DSN", "").strip()
-    if explicit_env:
-        return explicit_env
-
     settings = _SeedSettings()
-    in_docker = Path("/.dockerenv").exists()
-    host_port_env = os.environ.get("POSTGRES_HOST_PORT", "").strip()
-    host_port = int(host_port_env) if host_port_env.isdigit() else settings.postgres_host_port
-
-    raw_dsn = settings.ops_db_dsn.strip()
-    if raw_dsn:
-        parsed = urlparse(raw_dsn)
-        should_rewrite_host = not in_docker and parsed.hostname == "postgres"
-        should_override_local_port = (
-            not in_docker
-            and host_port_env.isdigit()
-            and parsed.hostname in ("postgres", "localhost", "127.0.0.1")
-        )
-        if should_rewrite_host or should_override_local_port:
-            user = parsed.username or "ops_api_rw"
-            password = parsed.password or settings.ops_api_rw_password
-            target_host = "localhost" if parsed.hostname == "postgres" else (parsed.hostname or "localhost")
-            db_path = parsed.path or f"/{settings.postgres_db}"
-            return urlunparse(
-                (parsed.scheme or "postgresql", f"{user}:{password}@{target_host}:{host_port}", db_path, "", "", "")
-            )
-        return raw_dsn
-
-    host = "postgres" if in_docker else "localhost"
-    port = 5432 if in_docker else host_port
-    return f"postgresql://ops_api_rw:{settings.ops_api_rw_password}@{host}:{port}/{settings.postgres_db}"
+    return resolve_postgres_dsn(
+        cli_dsn=cli_dsn,
+        configured_dsn=settings.ops_db_dsn,
+        default_password=settings.ops_api_rw_password,
+        default_db=settings.postgres_db,
+        default_host_port=settings.postgres_host_port,
+    )
 
 
 async def seed_database(dsn: str, seed_dir: Path = DEFAULT_SEED_DIR) -> dict[str, int]:
@@ -154,11 +128,11 @@ async def seed_database(dsn: str, seed_dir: Path = DEFAULT_SEED_DIR) -> dict[str
                 policy_id = int(row[0])
                 counts["policies_inserted"] += 1
                 event = KnowledgeSyncEvent(
-                    source_type="POLICY_DOC",
+                    source_type=SourceType.POLICY_DOC,
                     source_key=str(pol["doc_code"]),
                     source_record_id=policy_id,
                     source_version=version,
-                    op_type="UPSERT",
+                    op_type=OpType.UPSERT,
                     op_rank=0,
                     content_hash=compute_content_hash(content_md),
                     trace_id=seed_trace_id,
@@ -227,11 +201,11 @@ async def seed_database(dsn: str, seed_dir: Path = DEFAULT_SEED_DIR) -> dict[str
                     content=str(post["content"]),
                 )
                 event = KnowledgeSyncEvent(
-                    source_type="BOARD_POST",
+                    source_type=SourceType.BOARD_POST,
                     source_key=str(post_id),
                     source_record_id=post_id,
                     source_version=1,
-                    op_type="UPSERT",
+                    op_type=OpType.UPSERT,
                     op_rank=0,
                     content_hash=compute_content_hash(canonical_post),
                     trace_id=seed_trace_id,

@@ -22,6 +22,27 @@ def _assert_memory_owner(requested_user_id: str, current_user: str) -> None:
         )
 
 
+@router.get("", response_model=MemoryProfileResponse)
+async def get_self_memory(
+    runtime: OpsRuntimeDep,
+    current_user: Annotated[str, Depends(get_current_user)],
+) -> MemoryProfileResponse:
+    raw_items = await get_user_memory_items(runtime.store, current_user)
+    return MemoryProfileResponse(
+        user_id=current_user,
+        items=[MemoryProfileItem.model_validate(item) for item in raw_items],
+    )
+
+
+@router.delete("", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_self_memory(
+    runtime: OpsRuntimeDep,
+    current_user: Annotated[str, Depends(get_current_user)],
+) -> Response:
+    await delete_user_memories(runtime.store, current_user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/{user_id}", response_model=MemoryProfileResponse)
 async def get_user_memory(
     user_id: str,

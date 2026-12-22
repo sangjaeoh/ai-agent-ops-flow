@@ -6,7 +6,7 @@
 [![Type Checker: Mypy](https://img.shields.io/badge/typecheck-mypy-2A6DB2)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**10컨테이너 이벤트 기반 도메인 분리 · Stateless HPA `api` · SQLAlchemy 2.0 Async + Alembic · LiteLLM Proxy · 자체 호스팅 `Infinity` INT8 ONNX**로 구현한 사내 워크스페이스 Ops 허브 AI 에이전트 레퍼런스 아키텍처입니다.
+**10컨테이너 이벤트 기반 도메인 분리 · Stateless HPA `api` · SQLAlchemy 2.0 Async + Alembic · LiteLLM Proxy · 자체 호스팅 `Infinity` INT8 ONNX**로 구현한 사내 워크스페이스 Ops 허브 AI 에이전트 레퍼런스 아키텍처입니다. (패키지 릴리스 버전 `v0.1.0` · 아키텍처 세대 `v4.1`)
 
 ---
 
@@ -50,7 +50,7 @@ flowchart LR
 1. **4+2 하이브리드 DB 계층 & PgBouncer 무분기 호환**: 업무·워커·뷰 조회 4개 서비스(`api`, `outbox-relay`, `rag-worker`, `mcp-server`)를 **SQLAlchemy 2.0 Async (`postgresql+psycopg://`)**로 표준화하고, 3채널 Hybrid RAG RRF CTE(`retrieval-service`)와 LangGraph SDK 풀 2곳만 공식 `psycopg_pool` 예외로 유지합니다. 전 서비스 `prepare_threshold=None`으로 PgBouncer Transaction Pooling과 코드 분기 없이 호환됩니다.
 2. **Alembic + LangGraph + 3-Role 공존 부트스트랩**: `python -m migrations.runner` 단일 진입점이 `pg_advisory_lock` 하에 레거시 v4.0 자동 스탬프 → Alembic `upgrade("head")` (`SET LOCAL lock_timeout='5s'`) → LangGraph `setup()` → 3-Role `GRANT` 및 `ops.alembic_version` `REVOKE ALL`(`SQLSTATE 42501`)을 원자적으로 조율합니다.
 3. **전 서비스 100% JSON 구조화 로깅 · Prometheus RED/TTFT · Langfuse v5**: `structlog.stdlib.ProcessorFormatter` 어댑터와 `mcp_server/log_config.py`(`McpJsonFormatter`)가 전 5개 앱 서비스의 부팅 첫 줄부터 민감 키·DSN 마스킹된 JSON 로그를 출력합니다. `api`는 REST·SSE·TTFT 3종 Histogram(`GET /metrics`)과 `observed_span()` 기반 Langfuse v5 Span + 전 서비스 `X-Trace-Id` 로그 상관관계를 제공합니다.
-4. **Stateless HPA `api` & 장애 격리**: 4개 서비스 런타임 import 격리(`tests/unit/test_import_isolation.py`), `OpsRuntime` 단일 DI 컨테이너, `RedisThreadLock`(EVALSHA + 10s 하트비트 + 자가 펜싱 + `release_lock_bounded`), 90초 Graceful Shutdown(`83s < 90s`, Langfuse 3s 데몬 스레드 격리), `Infinity` 장애 시 `RAG_SERVICE_UNAVAILABLE` Fail-Closed 및 `/ready 200` 유지.
+4. **Stateless HPA `api` & 장애 격리**: 5개 서비스(`api`, `outbox-relay`, `retrieval-service`, `rag-worker`, `mcp-server`) 런타임 import 격리(`tests/unit/test_import_isolation.py`), `OpsRuntime` 단일 DI 컨테이너, `RedisThreadLock`(EVALSHA + 10s 하트비트 + 자가 펜싱 + `release_lock_bounded`), 90초 Graceful Shutdown(`83s < 90s`, Langfuse 3s 데몬 스레드 격리), `Infinity` 장애 시 `RAG_SERVICE_UNAVAILABLE` Fail-Closed 및 `/ready 200` 유지.
 5. **로컬 `< 6.5 GiB` 예산 & 정량 검증**: 2-Tier Gemini 라우팅(`gemini/gemini-3.5-flash-lite`, `gemini/gemini-3.1-flash-lite`), 32행 분할 배치 UPSERT(`rag-worker < 768m`), `retrieval-service` `asyncio.timeout(14.5)` + `statement_timeout='3s'`, 5-버킷 검색·라우팅·10턴 압축 벤치마크.
 
 ---
@@ -77,15 +77,18 @@ flowchart LR
 ai-agent-ops-flow/
 ├── Makefile / LICENSE / .github/workflows/ci.yml
 ├── app/
-│   ├── shared/        # version, heartbeat, enums, retrieval_contracts, sqlalchemy, database(psycopg_pool 예외), logging, errors, middleware, events, ml_client, broker/
+│   ├── shared/        # version, heartbeat, enums, retrieval_contracts, outbox_model, sqlalchemy, database(psycopg_pool 예외),
+│   │                  # logging, errors, middleware(TraceId + SecurityHeaders), events, ml_client(EmbeddingsProtocol), broker/
 │   ├── ops/           # runtime(OpsRuntime), dependencies, server, main, locks, llm, observability, metrics, retrieval_client, mcp_client,
-│   │                  # domain/, chat/{guards,service,sse_protocol,sse}, agent/{state,prompts,tools,memory,graph,nodes/}, api/v1/
-│   ├── relay/         # outbox-relay (SQLAlchemy 2.0 Async 2-Phase Claim + Confirm)
-│   └── knowledge/     # models, chunker, tokenizer, worker/(rag-worker), api/(retrieval-service)
-├── mcp_server/        # 완전 독립 Docker 이미지 (log_config, database, views, server, tools/)
+│   │                  # domain/{models,schemas,repository,repositories/}, chat/{guards,service,sse_protocol,sse}, agent/{state,prompts,tools,memory,graph,nodes/}, api/v1/
+│   ├── relay/         # outbox-relay (SQLAlchemy 2.0 Async 2-Phase Claim + Confirm, shared/outbox_model 사용)
+│   ├── knowledge/     # models, chunker, tokenizer, worker/(rag-worker), api/(retrieval-service)
+│   └── static/        # 번들러 없는 정적 콘솔 (index.html, css/, js/{views,components}/ — innerHTML 0건)
+├── docker/            # postgres/, rabbitmq/, litellm/{litellm_config.yaml, litellm_config.test.yaml}
+├── mcp_server/        # 완전 독립 Docker 이미지 (log_config, database, views, tool_registry, server, tools/)
 ├── migrations/        # Alembic env/versions + runner.py 단일 부트스트랩 진입점
-├── scripts/           # prepare_infinity_onnx, gate_infinity_resources, smoke_litellm, seed_data, eval_benchmark
-└── tests/             # helpers.py, unit/(15개 모듈), integration/(helpers.py + 9개 모듈)
+├── scripts/           # _common, prepare_infinity_onnx, gate_infinity_resources, smoke_litellm, seed_data, eval_benchmark, eval/
+└── tests/             # helpers.py, unit/(15개 모듈, 235건), integration/(helpers.py + 9개 모듈, 44건), frontend/(4개 *.test.mjs, 20건)
 ```
 
 ---
@@ -94,18 +97,23 @@ ai-agent-ops-flow/
 
 ```bash
 cp .env.example .env   # GEMINI_API_KEY 등 설정 (포트 충돌 시 POSTGRES_HOST_PORT=5433 LITELLM_HOST_PORT=4001 지정)
-make up                # docker compose up -d --build
+make setup             # 루트(.venv) 및 독립 mcp_server(.venv) 가상환경 동기화
+make prepare-onnx      # .cache/infinity_onnx/{bge-m3,bge-reranker-v2-m3} INT8 ONNX 모델 준비
+make up                # ONNX 캐시 사전 확인 후 docker compose up -d --build
 make seed              # uv run python scripts/seed_data.py --wait
 ```
 
 개발 검증 명령:
 
 ```bash
-make check             # ruff check + mypy (app mcp_server migrations) + pytest tests/unit
-make lint              # uv run ruff check .
-make typecheck         # uv run mypy app mcp_server migrations
-make test-unit         # uv run pytest tests/unit
-POSTGRES_HOST_PORT=5433 make test-int  # 기본 통합 테스트 (live_llm/multi_replica/infra_chaos 제외)
+make check             # lint + format-check + typecheck + test-unit + test-frontend
+make lint              # uv run ruff check . (C901<=15 & 보안 린트 포함)
+make format-check      # uv run ruff format --check .
+make lock-check        # uv lock --check && uv lock --directory mcp_server --check
+make typecheck         # uv run mypy app mcp_server migrations scripts
+make test-unit         # uv run pytest tests/unit (235 passed, 0 warnings)
+make test-frontend     # node --test tests/frontend/*.test.mjs (20 passed)
+POSTGRES_HOST_PORT=5433 make test-int  # 기본 통합 테스트 (38/44 passed; live_llm/multi_replica/infra_chaos 제외)
 ```
 
 *   API 테스트 콘솔 / Swagger UI: `http://localhost:8000` / `http://localhost:8000/docs`

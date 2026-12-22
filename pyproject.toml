@@ -56,6 +56,10 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["."]
 testpaths = ["tests"]
+filterwarnings = [
+    "error",
+    "ignore:(?s)Pydantic serializer warnings.*PydanticSerializationUnexpectedValue.*field_name='parsed':UserWarning:pydantic\\.main",
+]
 markers = [
     "live_llm: tests that require real external LLM API access (GEMINI_API_KEY)",
     "multi_replica: tests requiring 2-replica api concurrency or shutdown verification",
@@ -67,17 +71,22 @@ target-version = "py312"
 line-length = 120
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "ASYNC", "BLE", "S110", "RUF"]
+select = ["E", "F", "I", "UP", "B", "ASYNC", "BLE", "S105", "S106", "S107", "S110", "S112", "S608", "C901", "RUF"]
 ignore = ["E501"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
 
 [tool.ruff.lint.per-file-ignores]
 "scripts/smoke_litellm.py" = ["E402"]
 "scripts/seed_data.py" = ["E402"]
 "scripts/gate_infinity_resources.py" = ["E402"]
 "scripts/eval_benchmark.py" = ["E402"]
+"tests/**" = ["S105", "S106", "S107", "S608"]
 
 [tool.mypy]
 python_version = "3.12"
+explicit_package_bases = true
 disallow_untyped_defs = true
 check_untyped_defs = true
 warn_unused_ignores = true
@@ -96,3 +105,18 @@ module = [
     "prometheus_client.*",
 ]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = [
+    "huggingface_hub.*",
+    "optimum.*",
+    "transformers.*",
+    "onnx.*",
+    "onnxruntime.*",
+    "torch.*",
+]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+disallow_untyped_defs = false

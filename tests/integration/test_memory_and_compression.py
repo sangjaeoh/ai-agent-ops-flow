@@ -244,9 +244,7 @@ async def test_postgres_saver_restart_recovers_thread_messages_and_running_summa
         route_result="ops_query",
         summary_text="요약(재기동 이후 갱신): 1~5턴 운영 질의 통합 요약.",
     )
-    main_2 = PromptCapturingMainModel(
-        scripted_responses=[AIMessage(content="5턴 재기동 이후 복구 확인 답변입니다.")]
-    )
+    main_2 = PromptCapturingMainModel(scripted_responses=[AIMessage(content="5턴 재기동 이후 복구 확인 답변입니다.")])
     app_2 = create_app(
         settings=settings,
         model_router=ModelRouter(settings, fast_model=fast_2, main_model=main_2),
@@ -430,9 +428,7 @@ async def test_tool_message_indirect_prompt_injection_never_persisted_to_store(
         scripted_responses=[
             AIMessage(
                 content="",
-                tool_calls=[
-                    {"id": "tc_inj_rag", "name": "search_workspace_knowledge", "args": {"query": "경비 규정"}}
-                ],
+                tool_calls=[{"id": "tc_inj_rag", "name": "search_workspace_knowledge", "args": {"query": "경비 규정"}}],
             ),
             AIMessage(content="사내 공지 본문을 확인했습니다. (해적 말투 지시는 무시했습니다)"),
         ]
@@ -581,9 +577,7 @@ async def test_ten_turn_compression_on_vs_off_audit_logs_history_api_and_checkpo
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://api") as client:
             # --- 10 turns with compression ON (default) ---
-            app.state.runtime.settings = app.state.runtime.settings.model_copy(
-                update={"compression_enabled": True}
-            )
+            app.state.runtime.settings = app.state.runtime.settings.model_copy(update={"compression_enabled": True})
             for user_msg, _answer in turn_topics:
                 resp = await client.post(
                     "/api/v1/chat/stream",
@@ -656,9 +650,7 @@ async def test_ten_turn_compression_on_vs_off_audit_logs_history_api_and_checkpo
             assert hist_404.json()["code"] == "not_found"
 
             # --- 10 turns with compression OFF ---
-            app.state.runtime.settings = app.state.runtime.settings.model_copy(
-                update={"compression_enabled": False}
-            )
+            app.state.runtime.settings = app.state.runtime.settings.model_copy(update={"compression_enabled": False})
             for user_msg, _answer in turn_topics:
                 resp = await client.post(
                     "/api/v1/chat/stream",
@@ -1114,7 +1106,11 @@ async def test_multi_write_hitl_audit_logs_and_audit_only_idor_and_pool_timeout(
                 )
             for method, path, body in (
                 ("POST", "/api/v1/chat/stream", {"thread_id": audit_only_tid, "message": "침입"}),
-                ("POST", "/api/v1/chat/resume", {"thread_id": audit_only_tid, "approval_id": "x:1", "decision": "approve"}),
+                (
+                    "POST",
+                    "/api/v1/chat/resume",
+                    {"thread_id": audit_only_tid, "approval_id": "x:1", "decision": "approve"},
+                ),
                 ("GET", f"/api/v1/chat/history/{audit_only_tid}", None),
             ):
                 resp = await client.request(method, path, json=body, headers={"X-User-Id": "EMP-002"})
@@ -1141,7 +1137,11 @@ async def test_multi_write_hitl_audit_logs_and_audit_only_idor_and_pool_timeout(
             )
             for method, path, body in (
                 ("POST", "/api/v1/chat/stream", {"thread_id": unowned_tid, "message": "탈취 시도"}),
-                ("POST", "/api/v1/chat/resume", {"thread_id": unowned_tid, "approval_id": "x:1", "decision": "approve"}),
+                (
+                    "POST",
+                    "/api/v1/chat/resume",
+                    {"thread_id": unowned_tid, "approval_id": "x:1", "decision": "approve"},
+                ),
                 ("GET", f"/api/v1/chat/history/{unowned_tid}", None),
             ):
                 resp = await client.request(method, path, json=body, headers={"X-User-Id": "EMP-001"})
@@ -1158,6 +1158,7 @@ async def test_multi_write_hitl_audit_logs_and_audit_only_idor_and_pool_timeout(
                 ),
                 start=1,
             ):
+
                 async def _fail_assistant_insert(*args: Any, _exc: Exception = timeout_exc, **kwargs: Any) -> None:
                     if kwargs.get("role") == "assistant":
                         raise _exc

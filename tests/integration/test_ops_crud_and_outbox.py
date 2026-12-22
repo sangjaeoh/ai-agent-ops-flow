@@ -131,9 +131,7 @@ async def test_e2e_crud_outbox_relay_rabbitmq_worker_retrieval_within_5s(
                         async def _post_v1_searchable() -> Any:
                             res = await retrieval_client.search("방문자 주차권 3시간 발급")
                             return any(
-                                it.source_key == str(post_id)
-                                and it.source_version == 1
-                                and "3시간" in it.content
+                                it.source_key == str(post_id) and it.source_version == 1 and "3시간" in it.content
                                 for it in res.items
                             )
 
@@ -191,9 +189,7 @@ async def test_e2e_crud_outbox_relay_rabbitmq_worker_retrieval_within_5s(
                         async def _post_v2_searchable() -> bool:
                             res = await retrieval_client.search("방문자 주차권 6시간 확대")
                             return any(
-                                it.source_key == str(post_id)
-                                and it.source_version == 2
-                                and "6시간" in it.content
+                                it.source_key == str(post_id) and it.source_version == 2 and "6시간" in it.content
                                 for it in res.items
                             )
 
@@ -403,12 +399,16 @@ async def test_e2e_crud_outbox_relay_rabbitmq_worker_retrieval_within_5s(
                         # Verify only last_error_code is exposed (no raw last_error field)
                         assert all("last_error" not in st for st in bff["recent_states"])
 
-                        # 8. Console HTML includes BFF sync-status badge and recovery hooks
+                        # 8. Console HTML includes BFF sync-status badge and ES module recovery hooks
                         html_resp = await ops_client.get("/")
                         assert html_resp.status_code == 200
                         assert "outbox-sync-badge" in html_resp.text
-                        assert "knowledge_status" in html_resp.text
-                        assert "worker_counts" in html_resp.text
+                        assert "/static/js/main.js" in html_resp.text
+
+                        sync_js_resp = await ops_client.get("/static/js/views/sync.js")
+                        assert sync_js_resp.status_code == 200
+                        assert "knowledge_status" in sync_js_resp.text
+                        assert "worker_counts" in sync_js_resp.text
             finally:
                 await retrieval_http.aclose()
     finally:

@@ -225,10 +225,7 @@ class McpClient:
                 raise
             except BaseException as exc:
                 leaves = _iter_leaf_exceptions(exc)
-                if any(
-                    isinstance(leaf, (asyncio.CancelledError, KeyboardInterrupt, SystemExit))
-                    for leaf in leaves
-                ):
+                if any(isinstance(leaf, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)) for leaf in leaves):
                     raise
                 error_code, summary, _retryable = _classify_mcp_exception(exc)
                 logger.warning(

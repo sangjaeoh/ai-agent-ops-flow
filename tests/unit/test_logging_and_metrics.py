@@ -30,10 +30,11 @@ from app.shared.logging import (
     REDACTED_VALUE,
     build_log_formatter,
     configure_logging,
+    mask_dsn_credentials,
     thread_id_var,
     trace_id_var,
 )
-from app.shared.middleware import TraceIdMiddleware, resolve_trace_id
+from app.shared.middleware import DEFAULT_CSP_POLICY, SecurityHeadersMiddleware, TraceIdMiddleware, resolve_trace_id
 from app.shared.ml_client import MLServiceUnavailableError
 
 _HEX_32_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -171,6 +172,12 @@ class TestStructlogLoggingContract:
         with pytest.raises(json.JSONDecodeError):
             json.loads(rendered)
 
+    def test_mask_dsn_credentials_redacts_password_only_redis_and_rediss_urls(self) -> None:
+        assert mask_dsn_credentials("redis://:secret@redis:6379/0") == "redis://[REDACTED]@redis:6379/0"
+        assert mask_dsn_credentials("rediss://:secret@redis.prod:6379/0") == "rediss://[REDACTED]@redis.prod:6379/0"
+        assert mask_dsn_credentials("postgresql://user:pw@db:5432/ops") == "postgresql://[REDACTED]@db:5432/ops"
+        assert mask_dsn_credentials("redis://redis:6379/0") == "redis://redis:6379/0"
+
     def test_configure_logging_propagates_uvicorn_access_as_json(self, monkeypatch: pytest.MonkeyPatch) -> None:
         buf = io.StringIO()
         monkeypatch.setattr("sys.stdout", buf)
@@ -269,6 +276,54 @@ class TestSharedMiddlewareAndMetrics:
         for upper in SSE_TTFT_BUCKETS:
             assert f'le="{upper}"' in text
 
+    async def test_security_headers_middleware_enforces_headers_and_exempts_docs_from_csp(self) -> None:
+        app = FastAPI()
+        app.add_middleware(SecurityHeadersMiddleware)
+
+        @app.get("/health")
+        async def health() -> JSONResponse:
+            return JSONResponse({"status": "ok"})
+
+        @app.get("/docs")
+        async def docs() -> JSONResponse:
+            return JSONResponse({"docs": True})
+
+        @app.get("/docs/oauth2-redirect")
+        async def docs_oauth() -> JSONResponse:
+            return JSONResponse({"oauth": True})
+
+        @app.get("/redoc")
+        async def redoc() -> JSONResponse:
+            return JSONResponse({"redoc": True})
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            res_health = await client.get("/health")
+            assert res_health.headers["x-content-type-options"] == "nosniff"
+            assert res_health.headers["x-frame-options"] == "DENY"
+            assert res_health.headers["referrer-policy"] == "no-referrer"
+            assert res_health.headers["content-security-policy"] == DEFAULT_CSP_POLICY
+
+            for exempt_path in ("/docs", "/docs/", "/docs/oauth2-redirect", "/redoc", "/redoc/"):
+                res_exempt = await client.get(exempt_path)
+                assert res_exempt.headers["x-content-type-options"] == "nosniff"
+                assert res_exempt.headers["x-frame-options"] == "DENY"
+                assert res_exempt.headers["referrer-policy"] == "no-referrer"
+                assert "content-security-policy" not in res_exempt.headers
+
+        app_no_csp = FastAPI()
+        app_no_csp.add_middleware(SecurityHeadersMiddleware, csp_policy=None)
+
+        @app_no_csp.get("/ping")
+        async def ping() -> JSONResponse:
+            return JSONResponse({"ok": True})
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_no_csp), base_url="http://test") as client:
+            res_no_csp = await client.get("/ping")
+            assert res_no_csp.headers["x-content-type-options"] == "nosniff"
+            assert res_no_csp.headers["x-frame-options"] == "DENY"
+            assert res_no_csp.headers["referrer-policy"] == "no-referrer"
+            assert "content-security-policy" not in res_no_csp.headers
+
 
 class TestWave1ReliabilityHotfixes:
     async def test_rabbitmq_delays_0_5s_before_nack_when_transfer_fails(
@@ -316,15 +371,18 @@ class TestWave1ReliabilityHotfixes:
         async def fake_declare(_ch: Any) -> dict[str, Any]:
             return {QUEUE_UPSERT: _FakeQueue()}
 
-        async def fail_transfer(**_kwargs: Any) -> None:
+        captured_error_codes: list[str | None] = []
+
+        async def fail_transfer(**kwargs: Any) -> None:
             events.append("transfer_failed")
+            captured_error_codes.append(kwargs.get("error_code"))
             raise RuntimeError("broker publish confirm failed")
 
         monkeypatch.setattr("app.shared.broker.rabbitmq.declare_knowledge_topology", fake_declare)
         monkeypatch.setattr(consumer, "_transfer_then_ack", fail_transfer)
 
         async def failing_handler(_evt: KnowledgeSyncEvent, _ctx: Any) -> None:
-            raise RetryableConsumerError("transient")
+            raise RetryableConsumerError("transient_err", "transient")
 
         await consumer.start(QUEUE_UPSERT, failing_handler, prefetch_count=1)
 
@@ -354,6 +412,7 @@ class TestWave1ReliabilityHotfixes:
 
         await captured_callback[0](_FakeIncoming())
         assert events == ["transfer_failed", "sleep:0.5", "nack:True"]
+        assert captured_error_codes == ["transient_err"]
 
     async def test_redis_thread_lock_uses_register_script_and_bounded_retry_delay(self) -> None:
         script_calls: list[tuple[str, list[str], list[str]]] = []
@@ -521,7 +580,7 @@ class TestWave1ReliabilityHotfixes:
                 rerank_called = True
                 return [0.9 for _ in docs]
 
-        # 1. Verify all 3 modes run inside a transaction and issue SET LOCAL statement_timeout = '3s'
+        # 1. Verify all 3 modes run inside a transaction and issue SET LOCAL statement_timeout = '3000ms'
         retriever = PostgresHybridRetriever(
             pool=_FakePool(),  # type: ignore[arg-type]
             embeddings=_FastEmbeddings(),  # type: ignore[arg-type]
@@ -531,7 +590,7 @@ class TestWave1ReliabilityHotfixes:
             executed_sql.clear()
             res = await retriever.search("경비 규정", top_k=3, mode=mode)
             assert res.signal == "OK"
-            assert "SET LOCAL statement_timeout = '3s'" in executed_sql
+            assert "SET LOCAL statement_timeout = '3000ms'" in executed_sql
         assert tx_entries == 3
 
         # 2. End-to-end deadline timeout converts to MLServiceUnavailableError
@@ -640,7 +699,7 @@ class TestWave3MetricsSeparationAndMcpLogParity:
             "    rec.event = 'mcp_tool_error'\n"
             "    rec.authorization = 'Bearer sec-token'\n"
             "    rec.mcp_api_token = 'dev-mcp-secret'\n"
-            "    rec.nested = {'api_key': 'bare-ak', 'X-Internal-Token': 'hdr-tok', 'raw_exc': ValueError('postgresql://u:exc_pw@db/ops')}\n"
+            "    rec.nested = {'api_key': 'bare-ak', 'X-Internal-Token': 'hdr-tok', 'redis_url': 'redis://:redis_only_pw@redis:6379/0', 'rediss_url': 'rediss://:tls_pw@redis:6379/0', 'raw_exc': ValueError('postgresql://u:exc_pw@db/ops')}\n"
             "    rec.lock_token = 'keep-lock-token'\n"
             "    rec.output_tokens = 42\n"
             "    print(fmt.format(rec))\n"
@@ -664,9 +723,121 @@ class TestWave3MetricsSeparationAndMcpLogParity:
         assert parsed["mcp_api_token"] == REDACTED_VALUE
         assert parsed["nested"]["api_key"] == REDACTED_VALUE
         assert parsed["nested"]["X-Internal-Token"] == REDACTED_VALUE
+        assert parsed["nested"]["redis_url"] == "redis://[REDACTED]@redis:6379/0"
+        assert parsed["nested"]["rediss_url"] == "rediss://[REDACTED]@redis:6379/0"
+        assert "redis_only_pw" not in proc.stdout
+        assert "tls_pw" not in proc.stdout
         assert "exc_pw" not in proc.stdout
         assert "postgresql://[REDACTED]@db/ops" in parsed["nested"]["raw_exc"]
         assert parsed["lock_token"] == "keep-lock-token"
         assert parsed["output_tokens"] == 42
         assert "mcp_ro_pass" not in parsed["exception"]
         assert "postgresql://[REDACTED]@postgres:5432/ops_flow" in parsed["exception"]
+
+    def test_mcp_server_logging_and_db_helpers_match_shared_parity(self) -> None:
+        from app.shared import logging as shared_logging
+        from app.shared import sqlalchemy as shared_sqlalchemy
+        from mcp_server import database as mcp_database
+        from mcp_server import log_config as mcp_log_config
+
+        # Logging parity: sensitive key sets, allowlisted keys, and DSN redaction regex
+        assert mcp_log_config.REDACTED_VALUE == shared_logging.REDACTED_VALUE
+        assert mcp_log_config._DSN_CREDENTIAL_RE.pattern == shared_logging._DSN_CREDENTIAL_RE.pattern
+        assert mcp_log_config._SENSITIVE_EXACT_KEYS == shared_logging._SENSITIVE_EXACT_KEYS
+        assert mcp_log_config._SENSITIVE_SUFFIXES == shared_logging._SENSITIVE_SUFFIXES
+        assert mcp_log_config._NON_SENSITIVE_EXACT_KEYS == shared_logging._NON_SENSITIVE_EXACT_KEYS
+        assert mcp_log_config._NON_SENSITIVE_SUFFIXES == shared_logging._NON_SENSITIVE_SUFFIXES
+
+        for sample in (
+            "redis://:secret@redis:6379/0",
+            "rediss://:secret@redis.prod:6379/0",
+            "postgresql://user:pass@postgres:5432/ops_flow",
+        ):
+            assert mcp_log_config._redact_sensitive_value(sample) == shared_logging.mask_dsn_credentials(sample)
+
+        # DB parity: pool/connect constants, DSN normalization, and PgBouncer connect_args
+        assert mcp_database.DEFAULT_POOL_TIMEOUT_SEC == shared_sqlalchemy.DEFAULT_POOL_TIMEOUT_SEC
+        assert mcp_database.DEFAULT_POOL_RECYCLE_SEC == shared_sqlalchemy.DEFAULT_POOL_RECYCLE_SEC
+        assert mcp_database.DEFAULT_QUERY_CACHE_SIZE == shared_sqlalchemy.DEFAULT_QUERY_CACHE_SIZE
+        assert mcp_database.DEFAULT_CONNECT_TIMEOUT_SEC == shared_sqlalchemy.DEFAULT_CONNECT_TIMEOUT_SEC
+
+        for raw_dsn in (
+            "postgres://u:p@db:5432/ops_flow",
+            "postgresql://u:p@db:5432/ops_flow",
+            "postgresql+psycopg://u:p@db:5432/ops_flow",
+        ):
+            assert mcp_database.to_sqlalchemy_psycopg_dsn(raw_dsn) == shared_sqlalchemy.to_sqlalchemy_psycopg_dsn(
+                raw_dsn
+            )
+
+        shared_engine = shared_sqlalchemy.create_async_pg_engine(
+            "postgresql://u:p@db:5432/ops_flow",
+            pool_size=2,
+            max_overflow=2,
+        )
+        mcp_engine = mcp_database.create_mcp_engine(
+            "postgresql://u:p@db:5432/ops_flow",
+            pool_size=2,
+            max_overflow=2,
+        )
+        try:
+            assert shared_engine.pool._pre_ping is True
+            assert mcp_engine.pool._pre_ping is True
+            assert shared_engine.pool._recycle == shared_sqlalchemy.DEFAULT_POOL_RECYCLE_SEC
+            assert mcp_engine.pool._recycle == mcp_database.DEFAULT_POOL_RECYCLE_SEC
+
+            # Verify connect_args prepare_threshold=None and connect_timeout parity
+            from unittest.mock import patch
+
+            with patch.object(shared_sqlalchemy, "create_async_engine") as spy_shared:
+                shared_sqlalchemy.create_async_pg_engine("postgresql://u:p@db:5432/ops", pool_size=2, max_overflow=2)
+            with patch.object(mcp_database, "create_async_engine") as spy_mcp:
+                mcp_database.create_mcp_engine("postgresql://u:p@db:5432/ops", pool_size=2, max_overflow=2)
+
+            shared_kwargs = spy_shared.call_args.kwargs
+            mcp_kwargs = spy_mcp.call_args.kwargs
+            assert shared_kwargs["connect_args"] == mcp_kwargs["connect_args"]
+            assert shared_kwargs["connect_args"]["prepare_threshold"] is None
+            assert shared_kwargs["connect_args"]["connect_timeout"] == 5
+            assert shared_kwargs["pool_pre_ping"] is True and mcp_kwargs["pool_pre_ping"] is True
+            assert shared_kwargs["pool_use_lifo"] is True and mcp_kwargs["pool_use_lifo"] is True
+            assert shared_kwargs["pool_recycle"] == mcp_kwargs["pool_recycle"] == 1800
+            assert shared_kwargs["query_cache_size"] == mcp_kwargs["query_cache_size"] == 200
+        finally:
+            shared_engine.sync_engine.dispose()
+            mcp_engine.sync_engine.dispose()
+
+    def test_mcp_server_bind_request_trace_id_validates_32hex(self) -> None:
+        import subprocess
+        from pathlib import Path
+
+        mcp_python = Path(__file__).resolve().parents[2] / "mcp_server" / ".venv" / "bin" / "python"
+        assert mcp_python.exists()
+        probe_code = (
+            "from mcp_server import server\n"
+            "from mcp_server.log_config import trace_id_var\n"
+            "cases = [\n"
+            "    ('ABCDEF0123456789ABCDEF0123456789', 'abcdef0123456789abcdef0123456789'),\n"
+            "    ('  0123456789abcdef0123456789abcdef  ', '0123456789abcdef0123456789abcdef'),\n"
+            "    ('not-a-hex-trace', None),\n"
+            "    ('abc123', None),\n"
+            "    ('g' * 32, None),\n"
+            "    ('', None),\n"
+            "]\n"
+            "for raw, expected in cases:\n"
+            "    server.get_http_headers = lambda r=raw: {'x-trace-id': r}\n"
+            "    tid, tok = server._bind_request_trace_id()\n"
+            "    try:\n"
+            "        assert tid == expected, (raw, tid, expected)\n"
+            "        assert trace_id_var.get() == expected\n"
+            "    finally:\n"
+            "        trace_id_var.reset(tok)\n"
+        )
+        proc = subprocess.run(
+            [str(mcp_python), "-c", probe_code],
+            cwd=Path(__file__).resolve().parents[2],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"

@@ -59,6 +59,10 @@ class SseRuntimeConfig:
 
     max_iterations: int
     compression_enabled: bool
+    prune_trigger_messages: int
+    prune_keep_messages: int
+    simple_prune_threshold: int
+    max_summary_tokens: int
     heartbeat_interval: float
     safety_margin: float
     keepalive_timeout: float | None
@@ -69,6 +73,10 @@ class SseRuntimeConfig:
         return cls(
             max_iterations=int(settings.max_iterations),
             compression_enabled=bool(settings.compression_enabled),
+            prune_trigger_messages=int(settings.prune_trigger_messages),
+            prune_keep_messages=int(settings.prune_keep_messages),
+            simple_prune_threshold=int(settings.simple_prune_threshold),
+            max_summary_tokens=int(settings.max_summary_tokens),
             heartbeat_interval=float(settings.lock_heartbeat_interval_sec),
             safety_margin=float(settings.lock_safety_margin_sec),
             keepalive_timeout=keepalive_raw if keepalive_raw > 0 else None,

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Path
 from fastapi.responses import StreamingResponse
 
 from app.ops.auth import get_current_user
@@ -38,7 +38,7 @@ async def resume_chat(
 
 @router.get("/history/{thread_id}", response_model=ChatHistoryResponse)
 async def get_chat_history(
-    thread_id: str,
+    thread_id: Annotated[str, Path(min_length=1, max_length=64)],
     user_id: Annotated[str, Depends(get_current_user)],
     service: ChatServiceDep,
 ) -> ChatHistoryResponse:

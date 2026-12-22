@@ -46,9 +46,28 @@ _EXCLUDED_BLOCK_KEYS: tuple[str, ...] = (
 )
 
 
+def _extract_block_text(block: Any) -> str:
+    if isinstance(block, str):
+        return block
+    if not isinstance(block, dict):
+        return ""
+    if block.get("thought") is True or any(block.get(key) not in (None, "", False) for key in _EXCLUDED_BLOCK_KEYS):
+        return ""
+    block_type = str(block.get("type", "")).lower()
+    if block_type in _EXCLUDED_BLOCK_TYPES:
+        return ""
+    if block_type in ("", "text"):
+        text = block.get("text")
+        if isinstance(text, str) and text:
+            return text
+    return ""
+
+
 def extract_streamable_text(message_chunk: Any) -> str:
     """thinking·reasoning·redacted 블록과 도구 호출을 제외하고 사용자 노출 텍스트 토큰만 추출한다."""
     if not isinstance(message_chunk, AIMessage):
+        return ""
+    if getattr(message_chunk, "tool_calls", None) or getattr(message_chunk, "tool_call_chunks", None):
         return ""
 
     content = getattr(message_chunk, "content", None)
@@ -67,23 +86,7 @@ def extract_streamable_text(message_chunk: Any) -> str:
         return content
 
     if isinstance(content, list):
-        parts: list[str] = []
-        for block in content:
-            if isinstance(block, str):
-                parts.append(block)
-            elif isinstance(block, dict):
-                if block.get("thought") is True or any(
-                    block.get(key) not in (None, "", False) for key in _EXCLUDED_BLOCK_KEYS
-                ):
-                    continue
-                block_type = str(block.get("type", "")).lower()
-                if block_type in _EXCLUDED_BLOCK_TYPES:
-                    continue
-                if block_type in ("", "text"):
-                    text = block.get("text")
-                    if isinstance(text, str) and text:
-                        parts.append(text)
-        return "".join(parts)
+        return "".join(_extract_block_text(block) for block in content)
 
     return ""
 

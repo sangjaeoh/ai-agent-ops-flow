@@ -26,6 +26,7 @@ FORBIDDEN_RELAY_MODULES: frozenset[str] = frozenset(
         "alembic",
         "fastapi",
         "langgraph",
+        "app.ops",
     }
 )
 
@@ -33,6 +34,21 @@ FORBIDDEN_RETRIEVAL_MODULES: frozenset[str] = frozenset(
     {
         "sqlalchemy",
         "alembic",
+        "langchain_core",
+        "langgraph",
+    }
+)
+
+FORBIDDEN_RAG_WORKER_MODULES: frozenset[str] = frozenset(
+    {
+        "fastapi",
+        "langgraph",
+        "langchain_core",
+        "alembic",
+        "torch",
+        "optimum",
+        "onnxruntime",
+        "app.ops",
     }
 )
 
@@ -150,10 +166,37 @@ class TestApiImportIsolation:
         payload = json.loads(result.stdout.strip().splitlines()[-1])
         assert payload["loaded"] == [], f"Forbidden modules loaded in retrieval-service process: {payload['loaded']}"
 
+    def test_rag_worker_imports_do_not_load_forbidden_modules(self) -> None:
+        probe_script = (
+            "import json, sys\n"
+            "import app.knowledge.config\n"
+            "import app.knowledge.chunker\n"
+            "import app.knowledge.tokenizer\n"
+            "import app.knowledge.models\n"
+            "import app.knowledge.worker.indexer\n"
+            "import app.knowledge.worker.main\n"
+            "import app.shared.enums\n"
+            "import app.shared.events\n"
+            "import app.shared.ml_client\n"
+            "import app.shared.broker.rabbitmq\n"
+            f"forbidden = {sorted(FORBIDDEN_RAG_WORKER_MODULES)!r}\n"
+            "loaded = sorted(m for m in forbidden if m in sys.modules or any(k.startswith(m + '.') for k in sys.modules))\n"
+            "print(json.dumps({'loaded': loaded}))\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", probe_script],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, f"Subprocess failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
+        payload = json.loads(result.stdout.strip().splitlines()[-1])
+        assert payload["loaded"] == [], f"Forbidden modules loaded in rag-worker process: {payload['loaded']}"
+
     def test_mcp_server_isolated_venv_imports_do_not_load_forbidden_modules(self) -> None:
         repo_root = Path(__file__).resolve().parents[2]
         mcp_python = repo_root / "mcp_server" / ".venv" / "bin" / "python"
-        assert mcp_python.exists(), f"Expected independent mcp_server venv at {mcp_python}"
+        assert mcp_python.exists(), f"Expected independent mcp_server venv at {mcp_python}. Run 'make setup' first."
         probe_script = (
             "import json, sys\n"
             "import mcp_server.database\n"

@@ -79,7 +79,9 @@ class TestLiteLLMAwareCallbackHandlerGuards:
             observed_in_super["run_id"] = run_id
             observed_in_super["parent_run_id"] = parent_run_id
             observed_in_super["llm_output"] = dict(response.llm_output or {})
-            observed_in_super["gen_model_name"] = response.generations[-1][-1].message.response_metadata.get("model_name")
+            observed_in_super["gen_model_name"] = response.generations[-1][-1].message.response_metadata.get(
+                "model_name"
+            )
             observed_in_super["response_id"] = id(response)
             return "super-called"
 
@@ -209,7 +211,9 @@ class TestLiteLLMAwareCallbackHandlerGuards:
                         "object": "chat.completion.chunk",
                         "created": 1,
                         "model": alias,
-                        "choices": [{"index": 0, "delta": {"role": "assistant", "content": content}, "finish_reason": None}],
+                        "choices": [
+                            {"index": 0, "delta": {"role": "assistant", "content": content}, "finish_reason": None}
+                        ],
                     }
                 )
                 + "\n\n"
@@ -271,8 +275,7 @@ class TestLiteLLMAwareCallbackHandlerGuards:
 
             obs.flush()
             recorded_models = {
-                span.attributes.get("langfuse.observation.model.name")
-                or span.attributes.get("gen_ai.request.model")
+                span.attributes.get("langfuse.observation.model.name") or span.attributes.get("gen_ai.request.model")
                 for span in exporter.get_finished_spans()
             }
             assert "gemini-3.5-flash-lite" in recorded_models
@@ -341,8 +344,7 @@ class TestLiteLLMAwareCallbackHandlerGuards:
             obs.flush()
             spans = exporter.get_finished_spans()
             gen_models = [
-                span.attributes.get("gen_ai.request.model")
-                or span.attributes.get("langfuse.observation.model.name")
+                span.attributes.get("gen_ai.request.model") or span.attributes.get("langfuse.observation.model.name")
                 for span in spans
             ]
             assert "gemini-2.5-flash" in gen_models
@@ -383,7 +385,9 @@ class TestChatOpenAISdkGuardsAndHttpxHooks:
             ModelRouter(OpsSettings(litellm_llm_base_url="  ", litellm_master_key="key")).get_fast_model()
 
         with pytest.raises(LLMConfigurationError, match="LITELLM_MASTER_KEY"):
-            ModelRouter(OpsSettings(litellm_llm_base_url="http://localhost:4000/v1", litellm_master_key="")).get_main_model()
+            ModelRouter(
+                OpsSettings(litellm_llm_base_url="http://localhost:4000/v1", litellm_master_key="")
+            ).get_main_model()
 
     async def test_httpx_hooks_reset_header_var_propagate_trace_id_and_ignore_model_id_hash(self) -> None:
         # Unmanaged slot (or absent slot) must ignore response headers safely.
@@ -575,9 +579,13 @@ class TestChatOpenAISdkGuardsAndHttpxHooks:
                 assert cb.last_resolved_model == "gemini-3.5-flash-lite"
 
                 # 2. Direct with_structured_output.ainvoke
-                decision = await router.get_fast_model().with_structured_output(RouteDecision).ainvoke(
-                    [HumanMessage(content="안녕")],
-                    config={"callbacks": [cb]},
+                decision = (
+                    await router.get_fast_model()
+                    .with_structured_output(RouteDecision)
+                    .ainvoke(
+                        [HumanMessage(content="안녕")],
+                        config={"callbacks": [cb]},
+                    )
                 )
                 assert decision.route == "simple"
                 assert cb.last_resolved_model == "gemini-3.5-flash-lite"

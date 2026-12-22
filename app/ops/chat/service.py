@@ -212,9 +212,7 @@ class ChatService:
             snap_values = getattr(locked_snapshot, "values", None) or {}
             initial_route = str(snap_values.get("route") or "ops_query")
             initial_iterations = int(snap_values.get("iteration_count") or 0)
-            initial_sources = [
-                dict(item) for item in (snap_values.get("sources") or []) if isinstance(item, dict)
-            ]
+            initial_sources = [dict(item) for item in (snap_values.get("sources") or []) if isinstance(item, dict)]
             raw_turn_id = str(snap_values.get("turn_id") or "").strip()
             if not raw_turn_id and ops_session_factory is not None:
                 async with ops_session_factory() as session:

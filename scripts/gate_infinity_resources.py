@@ -9,16 +9,14 @@ import os
 import platform
 import re
 import subprocess
-import sys
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlparse, urlunparse
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-if str(ROOT_DIR) not in sys.path:
-    sys.path.insert(0, str(ROOT_DIR))
+from scripts._common import ROOT_DIR, ensure_root_on_sys_path, rewrite_docker_host_url
+
+ensure_root_on_sys_path()
 
 from app.shared.config import BaseServiceSettings
 from app.shared.ml_client import (
@@ -55,9 +53,7 @@ FULL_STACK_SERVICES: tuple[str, ...] = (
     "mcp-server",
 )
 
-SCENARIO2_QUERY = (
-    "사내 규정 제4조 2항 경비 한도랑 방금 총무팀이 공지 게시판에 올린 12월 회식 예외 안내 알려줘."
-)
+SCENARIO2_QUERY = "사내 규정 제4조 2항 경비 한도랑 방금 총무팀이 공지 게시판에 올린 12월 회식 예외 안내 알려줘."
 
 # 500자 규정·게시글 청크를 모사한 12건의 벤치마크 후보 문서 풀
 BENCHMARK_CANDIDATES: list[tuple[str, str]] = [
@@ -395,6 +391,123 @@ def _extract_published_service_url(
     return None
 
 
+def _validate_gate_args(
+    *,
+    embed_batch_size: int,
+    top_k: int,
+    warmup_runs: int,
+    timed_runs: int,
+) -> None:
+    if embed_batch_size < 1:
+        raise ValueError("embed_batch_size must be >= 1.")
+    if top_k < 2:
+        raise ValueError("top_k must be >= 2 to verify Top-2 ranking.")
+    if warmup_runs < 0:
+        raise ValueError("warmup_runs must be >= 0.")
+    if timed_runs < 1:
+        raise ValueError("timed_runs must be >= 1.")
+
+
+async def _measure_ml_latencies(
+    *,
+    base_url: str,
+    api_key: str,
+    embed_alias: str,
+    rerank_alias: str,
+    embed_batch_size: int,
+    doc_texts: list[str],
+    warmup_runs: int,
+    timed_runs: int,
+    infinity_cid: str,
+) -> dict[str, Any]:
+    embeddings = LiteLLMEmbeddings(
+        base_url=base_url,
+        api_key=api_key,
+        model=embed_alias,
+        embed_batch_size=embed_batch_size,
+    )
+    reranker = LiteLLMReranker(
+        base_url=base_url,
+        api_key=api_key,
+        model=rerank_alias,
+    )
+    active_mem_samples: list[int] = []
+    stop_sampling = asyncio.Event()
+
+    async def _sample_active_memory() -> None:
+        while not stop_sampling.is_set():
+            sample = await asyncio.to_thread(_sample_single_container_mem_bytes, infinity_cid)
+            if sample is not None:
+                active_mem_samples.append(sample)
+            try:
+                await asyncio.wait_for(stop_sampling.wait(), timeout=1.0)
+            except TimeoutError:
+                continue
+
+    sampler_task = asyncio.create_task(_sample_active_memory())
+    try:
+        t0 = time.perf_counter()
+        query_vec = await embeddings.aembed_query(SCENARIO2_QUERY)
+        embed_query_sec = time.perf_counter() - t0
+
+        batch_docs = (doc_texts * ((embed_batch_size // len(doc_texts)) + 1))[:embed_batch_size]
+        t0 = time.perf_counter()
+        batch_vecs = await embeddings.aembed_documents(batch_docs)
+        embed_batch_sec = time.perf_counter() - t0
+
+        scores: list[float] = []
+        for _ in range(warmup_runs):
+            scores = await reranker.ascore(SCENARIO2_QUERY, doc_texts)
+
+        rerank_latencies: list[float] = []
+        for _ in range(timed_runs):
+            t0 = time.perf_counter()
+            scores = await reranker.ascore(SCENARIO2_QUERY, doc_texts)
+            rerank_latencies.append(time.perf_counter() - t0)
+    finally:
+        stop_sampling.set()
+        await sampler_task
+        await embeddings.aclose()
+        await reranker.aclose()
+
+    return {
+        "query_vec": query_vec,
+        "embed_query_sec": embed_query_sec,
+        "batch_vecs": batch_vecs,
+        "embed_batch_sec": embed_batch_sec,
+        "scores": scores,
+        "rerank_latencies": rerank_latencies,
+        "active_mem_samples": active_mem_samples,
+    }
+
+
+def _evaluate_full_stack_gates(
+    post_stats: dict[str, dict[str, Any]],
+    *,
+    peak_inf_bytes: int,
+    gates: dict[str, Any],
+) -> float:
+    missing_services = [svc for svc in FULL_STACK_SERVICES if svc not in post_stats]
+    full_stack_services_present = len(missing_services) == 0
+    full_stack_ram_bytes = sum(
+        (
+            max(int(post_stats[svc]["mem_bytes"]), peak_inf_bytes)
+            if svc == "infinity"
+            else int(post_stats[svc]["mem_bytes"])
+        )
+        for svc in FULL_STACK_SERVICES
+        if svc in post_stats
+    )
+    full_stack_ram_gib = round(full_stack_ram_bytes / (1024**3), 4)
+    full_stack_ram_pass = full_stack_services_present and full_stack_ram_gib < FULL_STACK_RAM_LIMIT_GIB
+    gates["full_stack_missing_services"] = missing_services
+    gates["full_stack_services_present"] = full_stack_services_present
+    gates["full_stack_ram_limit_gib"] = FULL_STACK_RAM_LIMIT_GIB
+    gates["full_stack_ram_gib"] = full_stack_ram_gib
+    gates["full_stack_ram_pass"] = full_stack_ram_pass
+    return full_stack_ram_gib
+
+
 async def run_gate(
     *,
     mode: Literal["phase2a", "full"],
@@ -408,14 +521,12 @@ async def run_gate(
     timed_runs: int,
     restart_infinity: bool,
 ) -> tuple[int, dict[str, Any]]:
-    if embed_batch_size < 1:
-        raise ValueError("embed_batch_size must be >= 1.")
-    if top_k < 2:
-        raise ValueError("top_k must be >= 2 to verify Top-2 ranking.")
-    if warmup_runs < 0:
-        raise ValueError("warmup_runs must be >= 0.")
-    if timed_runs < 1:
-        raise ValueError("timed_runs must be >= 1.")
+    _validate_gate_args(
+        embed_batch_size=embed_batch_size,
+        top_k=top_k,
+        warmup_runs=warmup_runs,
+        timed_runs=timed_runs,
+    )
 
     containers = _discover_compose_containers()
     infinity_info = containers.get("infinity")
@@ -424,6 +535,7 @@ async def run_gate(
             "Compose service 'infinity' is not running. Start it with `docker compose up -d infinity` first."
         )
 
+    warm_startup_sec: float | None
     if restart_infinity:
         warm_startup_sec, startup_source = _restart_infinity_and_measure_startup(str(infinity_info["Id"]))
         containers = _discover_compose_containers()
@@ -440,59 +552,22 @@ async def run_gate(
     doc_texts = [text for _, text in candidates]
     doc_ids = [doc_id for doc_id, _ in candidates]
 
-    embeddings = LiteLLMEmbeddings(
+    ml = await _measure_ml_latencies(
         base_url=base_url,
         api_key=api_key,
-        model=embed_alias,
+        embed_alias=embed_alias,
+        rerank_alias=rerank_alias,
         embed_batch_size=embed_batch_size,
+        doc_texts=doc_texts,
+        warmup_runs=warmup_runs,
+        timed_runs=timed_runs,
+        infinity_cid=infinity_cid,
     )
-    reranker = LiteLLMReranker(
-        base_url=base_url,
-        api_key=api_key,
-        model=rerank_alias,
-    )
-
-    active_mem_samples: list[int] = []
-    stop_sampling = asyncio.Event()
-
-    async def _sample_active_memory() -> None:
-        while not stop_sampling.is_set():
-            sample = await asyncio.to_thread(_sample_single_container_mem_bytes, infinity_cid)
-            if sample is not None:
-                active_mem_samples.append(sample)
-            try:
-                await asyncio.wait_for(stop_sampling.wait(), timeout=1.0)
-            except TimeoutError:
-                continue
-
-    sampler_task = asyncio.create_task(_sample_active_memory())
-    try:
-        # 1. LiteLLM -> Infinity 경로로 단건 쿼리 및 배치(EMBED_BATCH_SIZE=16) 임베딩 측정
-        t0 = time.perf_counter()
-        query_vec = await embeddings.aembed_query(SCENARIO2_QUERY)
-        embed_query_sec = time.perf_counter() - t0
-
-        batch_docs = (doc_texts * ((embed_batch_size // len(doc_texts)) + 1))[:embed_batch_size]
-        t0 = time.perf_counter()
-        batch_vecs = await embeddings.aembed_documents(batch_docs)
-        embed_batch_sec = time.perf_counter() - t0
-
-        # 2. 리랭커 예열 실행
-        scores: list[float] = []
-        for _ in range(warmup_runs):
-            scores = await reranker.ascore(SCENARIO2_QUERY, doc_texts)
-
-        # 3. 리랭커 지연 시간 본 측정 (RERANK_TOP_K=12)
-        rerank_latencies: list[float] = []
-        for _ in range(timed_runs):
-            t0 = time.perf_counter()
-            scores = await reranker.ascore(SCENARIO2_QUERY, doc_texts)
-            rerank_latencies.append(time.perf_counter() - t0)
-    finally:
-        stop_sampling.set()
-        await sampler_task
-        await embeddings.aclose()
-        await reranker.aclose()
+    query_vec: list[float] = ml["query_vec"]
+    batch_vecs: list[list[float]] = ml["batch_vecs"]
+    scores: list[float] = ml["scores"]
+    rerank_latencies: list[float] = ml["rerank_latencies"]
+    active_mem_samples: list[int] = ml["active_mem_samples"]
 
     post_stats = _collect_compose_docker_stats(containers)
     pre_inf_bytes = int(pre_stats.get("infinity", {}).get("mem_bytes", 0))
@@ -500,11 +575,7 @@ async def run_gate(
     active_inf_peak_bytes = max(active_mem_samples) if active_mem_samples else 0
     peak_inf_bytes = max(pre_inf_bytes, active_inf_peak_bytes, post_inf_bytes)
 
-    pre_inf_gib = round(pre_inf_bytes / (1024**3), 4)
-    post_inf_gib = round(post_inf_bytes / (1024**3), 4)
-    active_inf_peak_gib = round(active_inf_peak_bytes / (1024**3), 4) if active_inf_peak_bytes else post_inf_gib
     infinity_ram_gib = round(peak_inf_bytes / (1024**3), 4)
-
     ranked = sorted(zip(doc_ids, scores, strict=True), key=lambda pair: pair[1], reverse=True)
     top2_ids = [doc_id for doc_id, _ in ranked[:2]]
 
@@ -518,9 +589,7 @@ async def run_gate(
         and len(batch_vecs) == embed_batch_size
         and all(len(v) == EMBEDDING_DIMENSION and all(math.isfinite(x) for x in v) for v in batch_vecs)
     )
-    sigmoid_scale_pass = len(scores) == len(doc_texts) and all(
-        math.isfinite(s) and 0.0 <= s <= 1.0 for s in scores
-    )
+    sigmoid_scale_pass = len(scores) == len(doc_texts) and all(math.isfinite(s) and 0.0 <= s <= 1.0 for s in scores)
     top2_ranking_pass = set(top2_ids) == EXPECTED_TOP2_IDS
     infinity_ram_pass = 0.0 < infinity_ram_gib < INFINITY_RAM_LIMIT_GIB
     warm_startup_pass = warm_startup_sec is not None and warm_startup_sec < WARM_STARTUP_LIMIT_SEC
@@ -537,13 +606,6 @@ async def run_gate(
         "sigmoid_scale_pass": sigmoid_scale_pass,
         "top2_ranking_pass": top2_ranking_pass,
     }
-
-    total_stack_ram_gib = round(sum(int(s["mem_bytes"]) for s in post_stats.values()) / (1024**3), 4)
-    non_infinity_ram_gib = round(
-        sum(int(s["mem_bytes"]) for svc, s in post_stats.items() if svc != "infinity") / (1024**3),
-        4,
-    )
-
     overall_pass = (
         infinity_ram_pass
         and warm_startup_pass
@@ -552,35 +614,25 @@ async def run_gate(
         and sigmoid_scale_pass
         and top2_ranking_pass
     )
-
     full_stack_ram_gib: float | None = None
     if mode == "full":
-        missing_services = [svc for svc in FULL_STACK_SERVICES if svc not in post_stats]
-        full_stack_services_present = len(missing_services) == 0
-        full_stack_ram_bytes = sum(
-            (max(int(post_stats[svc]["mem_bytes"]), peak_inf_bytes) if svc == "infinity" else int(post_stats[svc]["mem_bytes"]))
-            for svc in FULL_STACK_SERVICES
-            if svc in post_stats
-        )
-        full_stack_ram_gib = round(full_stack_ram_bytes / (1024**3), 4)
-        full_stack_ram_pass = full_stack_services_present and full_stack_ram_gib < FULL_STACK_RAM_LIMIT_GIB
-        gates["full_stack_missing_services"] = missing_services
-        gates["full_stack_services_present"] = full_stack_services_present
-        gates["full_stack_ram_limit_gib"] = FULL_STACK_RAM_LIMIT_GIB
-        gates["full_stack_ram_gib"] = full_stack_ram_gib
-        gates["full_stack_ram_pass"] = full_stack_ram_pass
-        overall_pass = overall_pass and full_stack_ram_pass
-
+        full_stack_ram_gib = _evaluate_full_stack_gates(post_stats, peak_inf_bytes=peak_inf_bytes, gates=gates)
+        overall_pass = overall_pass and bool(gates["full_stack_ram_pass"])
     gates["overall_pass"] = overall_pass
 
+    post_inf_gib = round(post_inf_bytes / (1024**3), 4)
     docker_memory: dict[str, Any] = {
         "infinity_peak_gib": infinity_ram_gib,
-        "infinity_pre_gib": pre_inf_gib,
-        "infinity_active_peak_gib": active_inf_peak_gib,
+        "infinity_pre_gib": round(pre_inf_bytes / (1024**3), 4),
+        "infinity_active_peak_gib": round(active_inf_peak_bytes / (1024**3), 4)
+        if active_inf_peak_bytes
+        else post_inf_gib,
         "infinity_post_gib": post_inf_gib,
         "infinity_active_samples": len(active_mem_samples),
-        "non_infinity_total_gib": non_infinity_ram_gib,
-        "compose_total_gib": total_stack_ram_gib,
+        "non_infinity_total_gib": round(
+            sum(int(s["mem_bytes"]) for svc, s in post_stats.items() if svc != "infinity") / (1024**3), 4
+        ),
+        "compose_total_gib": round(sum(int(s["mem_bytes"]) for s in post_stats.values()) / (1024**3), 4),
         "containers": post_stats,
     }
     if full_stack_ram_gib is not None:
@@ -600,9 +652,9 @@ async def run_gate(
         },
         "embedding": {
             "dimension": len(query_vec),
-            "query_sec": round(embed_query_sec, 4),
+            "query_sec": round(float(ml["embed_query_sec"]), 4),
             "batch_size": len(batch_vecs),
-            "batch_sec": round(embed_batch_sec, 4),
+            "batch_sec": round(float(ml["embed_batch_sec"]), 4),
         },
         "rerank": {
             "runs": timed_runs,
@@ -624,11 +676,7 @@ async def run_gate(
 
 
 def _rewrite_docker_internal_host(url: str) -> str:
-    parsed = urlparse(url)
-    if parsed.hostname == "litellm":
-        port_part = f":{parsed.port}" if parsed.port else ""
-        return urlunparse(parsed._replace(netloc=f"localhost{port_part}"))
-    return url
+    return rewrite_docker_host_url(url, docker_host="litellm")
 
 
 def _resolve_default_base_url(

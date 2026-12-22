@@ -154,6 +154,9 @@ class OpsRuntime:
         self.retrieval_client = retrieval_client or RetrievalClient(
             base_url=self.settings.retrieval_service_url,
             internal_api_token=self.settings.internal_api_token,
+            connect_timeout_sec=self.settings.retrieval_connect_timeout_sec,
+            read_timeout_sec=self.settings.retrieval_read_timeout_sec,
+            sync_status_read_timeout_sec=self.settings.retrieval_sync_status_read_timeout_sec,
         )
 
         self._owns_mcp = mcp_client is None
@@ -161,6 +164,12 @@ class OpsRuntime:
             server_url=self.settings.mcp_server_url,
             api_token=self.settings.mcp_api_token,
             enabled=self.settings.mcp_enabled,
+            connect_timeout_sec=self.settings.mcp_connect_timeout_sec,
+            read_timeout_sec=self.settings.mcp_read_timeout_sec,
+            write_timeout_sec=self.settings.mcp_write_timeout_sec,
+            pool_timeout_sec=self.settings.mcp_pool_timeout_sec,
+            retry_cooldown_sec=self.settings.mcp_retry_cooldown_sec,
+            empty_tools_retry_sec=self.settings.mcp_empty_tools_retry_sec,
         )
 
         self._owns_lock = thread_lock is None

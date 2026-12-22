@@ -100,8 +100,18 @@ def _build_amqp_message(
     )
 
 
-async def declare_knowledge_topology(channel: Any) -> dict[str, Any]:
+async def declare_knowledge_topology(
+    channel: Any,
+    *,
+    upsert_retry_ttl_ms: int = UPSERT_RETRY_TTL_MS,
+    delete_retry_ttl_ms: int = DELETE_RETRY_TTL_MS,
+    delivery_limit: int = DELIVERY_LIMIT,
+) -> dict[str, Any]:
     """RabbitMQ 3.13 선언 순서를 지켜 5개 Quorum 큐 토폴로지를 선언한다.
+
+    주의: `outbox-relay`와 `rag-worker`가 동일한 큐 토폴로지를 공유하므로
+    `upsert_retry_ttl_ms`, `delete_retry_ttl_ms`, `delivery_limit` 기본값은 양쪽 서비스에서
+    일관되게 유지되어야 한다(이미 선언된 큐와 인자가 다르면 `PRECONDITION_FAILED` 발생).
 
     선언 순서:
       1. Topic 익스체인지 `ops.knowledge.events`
@@ -128,7 +138,7 @@ async def declare_knowledge_topology(channel: Any) -> dict[str, Any]:
 
     main_queue_args = {
         "x-queue-type": "quorum",
-        "x-delivery-limit": DELIVERY_LIMIT,
+        "x-delivery-limit": delivery_limit,
         "x-dead-letter-exchange": "",
         "x-dead-letter-routing-key": QUEUE_DLQ,
         "x-dead-letter-strategy": "at-least-once",
@@ -154,7 +164,7 @@ async def declare_knowledge_topology(channel: Any) -> dict[str, Any]:
         durable=True,
         arguments={
             "x-queue-type": "quorum",
-            "x-message-ttl": UPSERT_RETRY_TTL_MS,
+            "x-message-ttl": upsert_retry_ttl_ms,
             "x-dead-letter-exchange": "",
             "x-dead-letter-routing-key": QUEUE_UPSERT,
             "x-dead-letter-strategy": "at-least-once",
@@ -167,7 +177,7 @@ async def declare_knowledge_topology(channel: Any) -> dict[str, Any]:
         durable=True,
         arguments={
             "x-queue-type": "quorum",
-            "x-message-ttl": DELETE_RETRY_TTL_MS,
+            "x-message-ttl": delete_retry_ttl_ms,
             "x-dead-letter-exchange": "",
             "x-dead-letter-routing-key": QUEUE_DELETE,
             "x-dead-letter-strategy": "at-least-once",
@@ -358,6 +368,146 @@ class RabbitMQEventConsumer:
         # Confirm 완료 후 원본 메시지 ACK
         await incoming.ack()
 
+    async def _route_failure(
+        self,
+        *,
+        channel: Any,
+        incoming: Any,
+        raw_body: bytes,
+        retry_count: int,
+        source_queue: str,
+        target_queue: str,
+        message_id: str | None,
+        trace_id: str,
+        error_code: str,
+    ) -> None:
+        await self._transfer_then_ack(
+            channel=channel,
+            incoming=incoming,
+            target_queue=target_queue,
+            body=raw_body,
+            message_id=message_id,
+            trace_id=trace_id,
+            retry_count=retry_count + 1,
+            source_queue=source_queue,
+            error_code=error_code,
+        )
+
+    async def _execute_event_with_routing(
+        self,
+        *,
+        subscription: _ActiveSubscription,
+        incoming: Any,
+        event: KnowledgeSyncEvent,
+        raw_body: bytes,
+        retry_count: int,
+        source_queue: str,
+        handler: EventHandler,
+    ) -> None:
+        queue_name = subscription.queue_name
+        ctx = DeliveryContext(
+            queue_name=queue_name,
+            retry_count=retry_count,
+            max_retries=self._max_retries,
+        )
+        try:
+            await handler(event, ctx)
+        except RequeueMessageError:
+            logger.info(
+                "정상 종료 중 메시지 재큐잉 (event_id=%s, queue=%s)",
+                event.event_id,
+                queue_name,
+                extra={"event": "broker_shutdown_requeue", "queue_name": queue_name},
+            )
+            # 종료 중인 컨슈머로 재전달되어 x-delivery-limit가 소진되지 않도록 먼저 구독을 취소한다.
+            await self._cancel_subscription(subscription)
+            await incoming.nack(requeue=True)
+            return
+        except NonRetryableConsumerError as non_retry_exc:
+            logger.error(
+                "재시도 불가 컨슈머 오류 (event_id=%s, queue=%s, code=%s): %s",
+                event.event_id,
+                queue_name,
+                non_retry_exc.error_code,
+                non_retry_exc.message,
+                extra={
+                    "event": "broker_route_dlq",
+                    "queue_name": queue_name,
+                    "error_code": non_retry_exc.error_code,
+                },
+            )
+            await self._route_failure(
+                channel=subscription.channel,
+                incoming=incoming,
+                raw_body=raw_body,
+                retry_count=retry_count,
+                source_queue=source_queue,
+                target_queue=QUEUE_DLQ,
+                message_id=str(event.event_id),
+                trace_id=event.trace_id,
+                error_code=non_retry_exc.error_code,
+            )
+            return
+        except RetryableConsumerError as retry_exc:
+            target = QUEUE_DLQ if ctx.will_dead_letter else _RETRY_QUEUE_MAP[queue_name]
+            logger.warning(
+                "재시도 가능 컨슈머 오류 (event_id=%s, queue=%s, retry=%d/%d -> %s): %s",
+                event.event_id,
+                queue_name,
+                retry_count,
+                self._max_retries,
+                target,
+                retry_exc.message,
+                extra={
+                    "event": "broker_route_retry" if target != QUEUE_DLQ else "broker_route_dlq",
+                    "queue_name": queue_name,
+                    "target_queue": target,
+                    "error_code": retry_exc.error_code,
+                    "retry_count": retry_count + 1,
+                },
+            )
+            await self._route_failure(
+                channel=subscription.channel,
+                incoming=incoming,
+                raw_body=raw_body,
+                retry_count=retry_count,
+                source_queue=source_queue,
+                target_queue=target,
+                message_id=str(event.event_id),
+                trace_id=event.trace_id,
+                error_code=retry_exc.error_code,
+            )
+            return
+        except Exception as unexpected_exc:
+            target = QUEUE_DLQ if ctx.will_dead_letter else _RETRY_QUEUE_MAP[queue_name]
+            logger.exception(
+                "예기치 않은 컨슈머 오류 (event_id=%s, queue=%s -> %s): %s",
+                event.event_id,
+                queue_name,
+                target,
+                unexpected_exc,
+                extra={
+                    "event": "broker_unexpected_error",
+                    "queue_name": queue_name,
+                    "target_queue": target,
+                    "error_code": SyncErrorCode.WORKER_ERROR.value,
+                },
+            )
+            await self._route_failure(
+                channel=subscription.channel,
+                incoming=incoming,
+                raw_body=raw_body,
+                retry_count=retry_count,
+                source_queue=source_queue,
+                target_queue=target,
+                message_id=str(event.event_id),
+                trace_id=event.trace_id,
+                error_code=SyncErrorCode.WORKER_ERROR.value,
+            )
+            return
+
+        await incoming.ack()
+
     async def _handle_delivery(
         self,
         *,
@@ -378,25 +528,6 @@ class RabbitMQEventConsumer:
         header_trace_id = _decode_header_str(headers.get("x-trace-id"), "")
         raw_body = bytes(incoming.body)
 
-        async def _route_failure(
-            *,
-            target_queue: str,
-            message_id: str | None,
-            trace_id: str,
-            error_code: str,
-        ) -> None:
-            await self._transfer_then_ack(
-                channel=channel,
-                incoming=incoming,
-                target_queue=target_queue,
-                body=raw_body,
-                message_id=message_id,
-                trace_id=trace_id,
-                retry_count=retry_count + 1,
-                source_queue=source_queue,
-                error_code=error_code,
-            )
-
         trace_token = trace_id_var.set(header_trace_id or None)
         try:
             try:
@@ -412,7 +543,12 @@ class RabbitMQEventConsumer:
                         "error_code": SyncErrorCode.INVALID_EVENT_PAYLOAD.value,
                     },
                 )
-                await _route_failure(
+                await self._route_failure(
+                    channel=channel,
+                    incoming=incoming,
+                    raw_body=raw_body,
+                    retry_count=retry_count,
+                    source_queue=source_queue,
                     target_queue=QUEUE_DLQ,
                     message_id=incoming.message_id,
                     trace_id=header_trace_id or "unknown",
@@ -423,94 +559,15 @@ class RabbitMQEventConsumer:
             trace_id_var.reset(trace_token)
             trace_token = trace_id_var.set(event.trace_id)
 
-            ctx = DeliveryContext(
-                queue_name=queue_name,
+            await self._execute_event_with_routing(
+                subscription=subscription,
+                incoming=incoming,
+                event=event,
+                raw_body=raw_body,
                 retry_count=retry_count,
-                max_retries=self._max_retries,
+                source_queue=source_queue,
+                handler=handler,
             )
-
-            try:
-                await handler(event, ctx)
-            except RequeueMessageError:
-                logger.info(
-                    "정상 종료 중 메시지 재큐잉 (event_id=%s, queue=%s)",
-                    event.event_id,
-                    queue_name,
-                    extra={"event": "broker_shutdown_requeue", "queue_name": queue_name},
-                )
-                # 종료 중인 컨슈머로 재전달되어 x-delivery-limit가 소진되지 않도록 먼저 구독을 취소한다.
-                await self._cancel_subscription(subscription)
-                await incoming.nack(requeue=True)
-                return
-            except NonRetryableConsumerError as non_retry_exc:
-                logger.error(
-                    "재시도 불가 컨슈머 오류 (event_id=%s, queue=%s, code=%s): %s",
-                    event.event_id,
-                    queue_name,
-                    non_retry_exc.error_code,
-                    non_retry_exc.message,
-                    extra={
-                        "event": "broker_route_dlq",
-                        "queue_name": queue_name,
-                        "error_code": non_retry_exc.error_code,
-                    },
-                )
-                await _route_failure(
-                    target_queue=QUEUE_DLQ,
-                    message_id=str(event.event_id),
-                    trace_id=event.trace_id,
-                    error_code=non_retry_exc.error_code,
-                )
-                return
-            except RetryableConsumerError as retry_exc:
-                target = QUEUE_DLQ if ctx.will_dead_letter else _RETRY_QUEUE_MAP[queue_name]
-                logger.warning(
-                    "재시도 가능 컨슈머 오류 (event_id=%s, queue=%s, retry=%d/%d -> %s): %s",
-                    event.event_id,
-                    queue_name,
-                    retry_count,
-                    self._max_retries,
-                    target,
-                    retry_exc.message,
-                    extra={
-                        "event": "broker_route_retry" if target != QUEUE_DLQ else "broker_route_dlq",
-                        "queue_name": queue_name,
-                        "target_queue": target,
-                        "error_code": retry_exc.error_code,
-                        "retry_count": retry_count + 1,
-                    },
-                )
-                await _route_failure(
-                    target_queue=target,
-                    message_id=str(event.event_id),
-                    trace_id=event.trace_id,
-                    error_code=retry_exc.error_code,
-                )
-                return
-            except Exception as unexpected_exc:
-                target = QUEUE_DLQ if ctx.will_dead_letter else _RETRY_QUEUE_MAP[queue_name]
-                logger.exception(
-                    "예기치 않은 컨슈머 오류 (event_id=%s, queue=%s -> %s): %s",
-                    event.event_id,
-                    queue_name,
-                    target,
-                    unexpected_exc,
-                    extra={
-                        "event": "broker_unexpected_error",
-                        "queue_name": queue_name,
-                        "target_queue": target,
-                        "error_code": SyncErrorCode.WORKER_ERROR.value,
-                    },
-                )
-                await _route_failure(
-                    target_queue=target,
-                    message_id=str(event.event_id),
-                    trace_id=event.trace_id,
-                    error_code=SyncErrorCode.WORKER_ERROR.value,
-                )
-                return
-
-            await incoming.ack()
         except Exception:
             logger.exception(
                 "AMQP 메시지 확정·이관 실패 (queue=%s); 브로커 재전달을 위해 unacked 상태로 복귀",

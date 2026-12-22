@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 import pytest
+from fastapi import FastAPI
 from langchain_core.messages import AIMessageChunk
 
 from app.ops.auth import get_current_user, require_admin_key, validate_auth_settings
@@ -15,6 +17,7 @@ from app.shared.content import (
     format_board_post_content,
     normalize_content,
 )
+from app.shared.errors import register_common_error_handlers
 from app.shared.events import (
     MAX_EVENT_PAYLOAD_BYTES,
     ROUTING_KEY_DELETE,
@@ -96,9 +99,7 @@ class TestAuthAndFailClosed:
         validate_auth_settings(valid_prod)
 
         # When MCP is disabled, default MCP_API_TOKEN does not block startup
-        validate_auth_settings(
-            valid_prod.model_copy(update={"mcp_enabled": False, "mcp_api_token": "dev-mcp-secret"})
-        )
+        validate_auth_settings(valid_prod.model_copy(update={"mcp_enabled": False, "mcp_api_token": "dev-mcp-secret"}))
 
         with pytest.raises(RuntimeError, match="DEFAULT_USER_ID"):
             validate_auth_settings(valid_prod.model_copy(update={"default_user_id": "EMP-001"}))
@@ -154,6 +155,67 @@ class TestAuthAndFailClosed:
         assert get_current_user(x_user_id=None, settings=local_settings) == "EMP-001"
         assert get_current_user(x_user_id="  EMP-003 ", settings=local_settings) == "EMP-003"
 
+    def test_get_current_user_rejects_overlong_and_control_characters_with_400(self) -> None:
+        local_settings = OpsSettings(app_env="local", default_user_id="EMP-001")
+        assert get_current_user(x_user_id="U" * 64, settings=local_settings) == "U" * 64
+
+        for bad_user in ("U" * 65, "EMP\n001", "EMP\x001", "EMP\x7f1", "EMP\t001"):
+            with pytest.raises(ApiError) as exc_info:
+                get_current_user(x_user_id=bad_user, settings=local_settings)
+            assert exc_info.value.status_code == 400
+            assert exc_info.value.code == "bad_request"
+
+    def test_require_admin_key_strips_whitespace_and_rejects_blank(self) -> None:
+        prod_settings = OpsSettings(
+            app_env="production",
+            default_user_id="",
+            admin_api_key="super-secret",
+            internal_api_token="prod-internal",
+            mcp_api_token="prod-mcp",
+            litellm_master_key="prod-litellm",
+            ops_db_dsn="postgresql://ops_api_rw:StrongOpsPass99@db.prod.internal:5432/ops_flow",
+            redis_lock_url="redis://:StrongRedisPass99@redis.prod.internal:6379/0",
+        )
+        require_admin_key(x_admin_key="  super-secret  ", settings=prod_settings)
+        for bad_key in (None, "", "   ", "wrong-key"):
+            with pytest.raises(ApiError) as exc_info:
+                require_admin_key(x_admin_key=bad_key, settings=prod_settings)
+            assert exc_info.value.status_code == 401
+            assert exc_info.value.code == "unauthorized"
+
+    async def test_unhandled_exception_returns_json_500_without_leaking_details(
+        self,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        app = FastAPI()
+        register_common_error_handlers(app)
+
+        @app.get("/boom")
+        async def boom() -> None:
+            raise RuntimeError("postgresql://ops_api_rw:leak_secret_pw@db:5432/ops_flow")
+
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        with caplog.at_level("ERROR"):
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                resp = await client.get("/boom")
+
+        assert resp.status_code == 500
+        assert resp.json() == {
+            "code": "internal_error",
+            "detail": "An internal server error occurred.",
+        }
+        assert "leak_secret_pw" not in resp.text
+        assert any("Unhandled exception" in rec.message for rec in caplog.records)
+
+    async def test_chat_history_rejects_overlong_thread_id_with_422(self) -> None:
+        settings = OpsSettings(app_env="local", mcp_enabled=False, langfuse_public_key="", langfuse_secret_key="")
+        app = create_app(settings=settings, open_db_pool=False, open_redis=False)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                resp = await client.get(f"/api/v1/chat/history/{'t' * 65}")
+        assert resp.status_code == 422
+        assert resp.json()["code"] == "validation_error"
+
 
 class TestSmokeLitellmScript:
     async def test_smoke_litellm_script_logic_with_mock_models(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -193,7 +255,9 @@ class TestSmokeLitellmScript:
             model_name="gemini/gemini-3.1-flash-lite",
             chunks=[
                 AIMessageChunk(content=[{"type": "redacted_thinking", "text": "HIDDEN_FB_RT"}]),
-                AIMessageChunk(content=[{"type": "text", "text": "POL-EXPENSE 회식비 한도는 1인당 월 50,000원입니다."}]),
+                AIMessageChunk(
+                    content=[{"type": "text", "text": "POL-EXPENSE 회식비 한도는 1인당 월 50,000원입니다."}]
+                ),
             ],
         )
         fake_fallback = FakeStreamingChatModel(

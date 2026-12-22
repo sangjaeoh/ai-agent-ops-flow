@@ -7,7 +7,6 @@ from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, cast
 
-from langchain_core.embeddings import Embeddings
 from psycopg import Error as PsycopgError
 from sqlalchemy import CursorResult, func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -26,7 +25,7 @@ from app.shared.broker.protocol import (
 from app.shared.content import compute_content_hash, format_board_post_content
 from app.shared.enums import OpType, SourceType, SyncErrorCode, SyncStatus
 from app.shared.events import KnowledgeSyncEvent
-from app.shared.ml_client import MLServiceUnavailableError
+from app.shared.ml_client import EmbeddingsProtocol, MLServiceUnavailableError
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +78,7 @@ class KnowledgeIndexer:
         self,
         *,
         session_factory: async_sessionmaker[AsyncSession],
-        embeddings: Embeddings,
+        embeddings: EmbeddingsProtocol,
         embed_max_concurrency: int = 1,
         embed_batch_size: int = 16,
         max_chunk_chars: int = 500,

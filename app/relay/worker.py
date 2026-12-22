@@ -14,7 +14,6 @@ from pydantic import ValidationError
 from sqlalchemy import CursorResult, and_, case, func, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.ops.domain.models import DomainOutbox
 from app.shared.broker.protocol import EventPublisher
 from app.shared.enums import OpType, OutboxStatus, SourceType
 from app.shared.events import (
@@ -25,6 +24,7 @@ from app.shared.events import (
 )
 from app.shared.heartbeat import touch_heartbeat_file
 from app.shared.logging import trace_id_var
+from app.shared.outbox_model import DomainOutbox
 
 logger = logging.getLogger(__name__)
 
@@ -270,9 +270,7 @@ class OutboxRelay:
     @staticmethod
     def _build_event(job: ClaimedOutboxRow) -> KnowledgeSyncEvent:
         occurred_at = (
-            job.created_at.astimezone(UTC)
-            if job.created_at.tzinfo is not None
-            else job.created_at.replace(tzinfo=UTC)
+            job.created_at.astimezone(UTC) if job.created_at.tzinfo is not None else job.created_at.replace(tzinfo=UTC)
         )
         source_type = SourceType(job.source_type)
         op_type = OpType(job.op_type)

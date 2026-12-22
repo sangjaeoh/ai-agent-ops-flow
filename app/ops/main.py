@@ -7,6 +7,7 @@ from typing import Any
 
 from fastapi import FastAPI, status
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.types import Scope
 
 from app.ops.api.v1.chat import router as chat_router
@@ -29,11 +30,12 @@ from app.ops.metrics import (
 )
 from app.ops.retrieval_client import RetrievalClient
 from app.ops.runtime import OpsRuntime
-from app.shared.middleware import TraceIdMiddleware
+from app.shared.middleware import SecurityHeadersMiddleware, TraceIdMiddleware
 from app.shared.sqlalchemy import check_engine_health
 from app.shared.version import APP_VERSION
 
-STATIC_INDEX_PATH = Path(__file__).resolve().parents[1] / "static" / "index.html"
+STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
+STATIC_INDEX_PATH = STATIC_DIR / "index.html"
 
 
 def create_app(
@@ -107,7 +109,9 @@ def create_app(
     application.dependency_overrides[get_ops_settings] = lambda: runtime.settings
 
     register_error_handlers(application)
+    application.add_middleware(SecurityHeadersMiddleware)
     application.add_middleware(TraceIdMiddleware, on_request_complete=_on_request_complete)
+    application.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     application.include_router(chat_router)
     application.include_router(memory_router)
@@ -147,6 +151,3 @@ def create_app(
         )
 
     return application
-
-
-app = create_app()

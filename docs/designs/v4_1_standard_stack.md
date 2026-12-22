@@ -27,18 +27,18 @@ v4.0은 기능과 정량 벤치마크를 통과했지만, 외부 시니어 코�
 
 1.  **비표준 데이터 접근·마이그레이션·로깅으로 인한 온보딩 및 유지보수 마찰**:
     *   4개 서비스(`api`, `outbox-relay`, `rag-worker`, `mcp-server`)가 ORM·Core 모델 없이 Raw `psycopg 3` SQL 문자열을 직접 조합한다. 145줄 커스텀 SQL 러너([migrations/runner.py](../../migrations/runner.py))는 표준 리비전 그래프·`lock_timeout` 없이 스키마를 관리하며, 마이그레이션 후 스키마 전체 권한을 부여하는 `POST_MIGRATION_GRANTS_SQL` 때문에 `ops_api_rw`가 `ops.schema_migrations` DML 권한까지 상속받는다.
-    *   FastAPI 라우터가 `Depends` DI 대신 `request.app.state` 직접 참조와 DB 풀 null 검사 중복(`_require_ops_pool` 3개 라우터 중복 + `chat.py` 인라인 중복)에 의존한다. 또한 `api`([app/ops/server.py](../../app/ops/server.py#L46-L52)), `retrieval-service`([docker-compose.yml](../../docker-compose.yml#L348)), `mcp-server`([mcp_server/server.py](../../mcp_server/server.py#L365-L370))에서 Uvicorn 기본 평문 로거·배너가 JSON stdout에 혼입된다.
+    *   FastAPI 라우터가 `Depends` DI 대신 `request.app.state` 직접 참조와 DB 풀 null 검사 중복(`_require_ops_pool` 3개 라우터 중복 + `chat.py` 인라인 중복)에 의존한다. 또한 `api`([app/ops/server.py](../../app/ops/server.py)), `retrieval-service`([docker-compose.yml](../../docker-compose.yml)), `mcp-server`([mcp_server/server.py](../../mcp_server/server.py))에서 Uvicorn 기본 평문 로거·배너가 JSON stdout에 혼입된다.
 2.  **설계 계약과 어긋나는 실제 SRE·관측 결함**:
-    *   [app/shared/database.py](../../app/shared/database.py#L20-L59)의 커넥션 풀에 `timeout`이 지정되지 않아 기본 30초 대기로 동작하며 빠른 503 백프레셔 계약과 불일치한다.
-    *   [app/ops/main.py](../../app/ops/main.py#L219)의 동기 `obs.flush()`가 종료 타임아웃 가드 바깥에 놓여 있고 Langfuse SDK 클라이언트에 HTTP 타임아웃 상한이 없어, Langfuse 지연 시 90초 Graceful Shutdown 예산을 초과해 `SIGKILL` 종료될 위험이 있다.
-    *   [app/ops/api/v1/chat.py](../../app/ops/api/v1/chat.py#L460-L480)는 추론·도구 대기 중 SSE keepalive 주석 프레임을 보내지 않아 L7 프록시 유휴 절단에 취약하며, 매 프레임마다 3개의 `asyncio.Task`를 생성·취소한다.
+    *   [app/shared/database.py](../../app/shared/database.py)의 커넥션 풀에 `timeout`이 지정되지 않아 기본 30초 대기로 동작하며 빠른 503 백프레셔 계약과 불일치한다.
+    *   [app/ops/main.py](../../app/ops/main.py)의 동기 `obs.flush()`가 종료 타임아웃 가드 바깥에 놓여 있고 Langfuse SDK 클라이언트에 HTTP 타임아웃 상한이 없어, Langfuse 지연 시 90초 Graceful Shutdown 예산을 초과해 `SIGKILL` 종료될 위험이 있다.
+    *   [app/ops/api/v1/chat.py](../../app/ops/api/v1/chat.py)는 추론·도구 대기 중 SSE keepalive 주석 프레임을 보내지 않아 L7 프록시 유휴 절단에 취약하며, 매 프레임마다 3개의 `asyncio.Task`를 생성·취소한다.
     *   [app/ops/metrics.py](../../app/ops/metrics.py)에 지연 분포(`Histogram`)가 없어 REST/SSE p95·p99 및 TTFT SLO를 관측할 수 없고, `retrieval-service` 내부 최악 지연(임베딩·DB·리랭크 및 풀 대기 합산)이 `RetrievalClient`(16초)를 초과해 타임아웃 후에도 취소되지 않은 `infinity` 후속 추론 부하가 남는다.
-    *   [app/ops/locks.py](../../app/ops/locks.py#L120-L158)는 매 호출마다 Lua 원문을 `EVAL`로 재전송하고, `mcp-server`는 외부 HTTP 호출마다 새 `httpx.AsyncClient`를 생성하며 `/ready` 프로브가 없다.
+    *   [app/ops/locks.py](../../app/ops/locks.py)는 매 호출마다 Lua 원문을 `EVAL`로 재전송하고, `mcp-server`는 외부 HTTP 호출마다 새 `httpx.AsyncClient`를 생성하며 `/ready` 프로브가 없다.
 3.  **업스트림 AI SDK 버전 드리프트 및 내부 구현 결합**:
-    *   [pyproject.toml](../../pyproject.toml#L6-L22)과 [mcp_server/pyproject.toml](../../mcp_server/pyproject.toml#L6-L11)에 상한 버전 핀이 없어 `uv.lock`에서 `aio-pika`(10.2.7)·`redis`(8.2.1) 메이저 점프와 `kiwipiepy`(0.20→0.26) OOM 유발 마이너 점프가 발생했다.
-    *   [app/ops/observability.py](../../app/ops/observability.py#L105-L273)의 169줄 `@observe()` 상태머신과 테스트는 private 경로(`langfuse._client.observe.get_client`)에 결합되어 있고, [app/ops/llm.py](../../app/ops/llm.py#L45-L73)와 전역 가변 `ContextVar`로 시간적 결합을 이루고 있다.
+    *   [pyproject.toml](../../pyproject.toml)과 [mcp_server/pyproject.toml](../../mcp_server/pyproject.toml)에 상한 버전 핀이 없어 `uv.lock`에서 `aio-pika`(10.2.7)·`redis`(8.2.1) 메이저 점프와 `kiwipiepy`(0.20→0.26) OOM 유발 마이너 점프가 발생했다.
+    *   [app/ops/observability.py](../../app/ops/observability.py)의 169줄 `@observe()` 상태머신과 테스트는 private 경로(`langfuse._client.observe.get_client`)에 결합되어 있고, [app/ops/llm.py](../../app/ops/llm.py)와 전역 가변 `ContextVar`로 시간적 결합을 이루고 있다.
 4.  **대형 파일 비대화 및 외부 진입 문서 부재**:
-    *   [app/ops/agent/nodes.py](../../app/ops/agent/nodes.py)(1,176줄)와 [app/ops/api/v1/chat.py](../../app/ops/api/v1/chat.py)(980줄)에 다수 책임이 단일 파일에 몰려 있고, `api`와 `retrieval-service` 간 `TraceIdMiddleware`/`ApiError`가 드리프트했다. 저장소 루트에 `README.md`가 없고 [docs/architecture.md](../architecture.md)에 표준 스택 채택·예외 경계·기각 근거(ADR)가 체계화되어 있지 않다.
+    *   `app/ops/agent/nodes.py`(1,176줄, 이후 [`app/ops/agent/nodes/`](../../app/ops/agent/nodes/__init__.py) 패키지로 분할)와 [app/ops/api/v1/chat.py](../../app/ops/api/v1/chat.py)(980줄)에 다수 책임이 단일 파일에 몰려 있고, `api`와 `retrieval-service` 간 `TraceIdMiddleware`/`ApiError`가 드리프트했다. 저장소 루트에 `README.md`가 없고 [docs/architecture.md](../architecture.md)에 표준 스택 채택·예외 경계·기각 근거(ADR)가 체계화되어 있지 않다.
 
 ## Goals
 
@@ -203,7 +203,7 @@ flowchart LR
 
 #### 2.1 `api` (`ops` ORM · 3-Tier 세션 수명주기 · 예외 매핑)
 
-*   **ORM 모델**: `OpsBase` 하위에 `ops` 스키마 5개 테이블(`employees`, `board_posts`, `policy_docs`, `domain_outbox`, `chat_audit_logs`)과 기존 [migrations/001_init.sql](../../migrations/001_init.sql)의 모든 제약·인덱스(Partial Index 2종 + `idx_chat_audit_logs_thread_created` + `CHECK` 제약)를 일치시켜 `alembic check` 빈 diff를 보장한다.
+*   **ORM 모델**: `OpsBase` 하위에 `ops` 스키마 5개 테이블(`employees`, `board_posts`, `policy_docs`, `domain_outbox`, `chat_audit_logs`)과 기존 `migrations/001_init.sql`의 모든 제약·인덱스(Partial Index 2종 + `idx_chat_audit_logs_thread_created` + `CHECK` 제약)를 일치시켜 `alembic check` 빈 diff를 보장한다.
 *   **JSONB 및 동시성 불변식**: `domain_outbox.payload_json`은 Python `None`을 SQL `NULL`로 저장해 `DELETE`/발행 완료 TOAST 정리를 유지하고, `board_posts` 수정의 원자적 CAS·DB 시계(`NOW()`), `policy_docs` 개정·삭제의 트랜잭션 Advisory Lock, `chat_audit_logs` 중복 무시 삽입을 보존한다. 200KiB Outbox 상한은 트랜잭션 진입 전 본문 UTF-8 바이트 길이 사전 검사로 대용량 요청을 즉시 차단하고, 트랜잭션 내부 최종 직렬화 검사를 권위 있는 단일 경계로 유지한다.
 *   **3-Tier 세션 수명주기 DI**:
     *   `get_ops_session` (`Depends`): 일반 CRUD(`posts`, `policies`)용. 트랜잭션을 자동 시작하지 않는 세션을 제공하고 각 쓰기 저장소 함수가 트랜잭션 경계를 소유한다.
@@ -274,12 +274,12 @@ sequenceDiagram
 3.  **Prometheus SSE 분리 Histogram 3종**:
     *   격리 `CollectorRegistry`에 REST 지연(`api_http_request_duration_seconds`), 실제 개시된 SSE 스트림 수명(`api_sse_stream_duration_seconds`), 최초 `token` 방출 지연(`api_sse_ttft_seconds`) 3종을 추가하고, 장수명 스트림(10–55초)과 RAG+리랭크 TTFT(최대 25초)가 `+Inf`로 뭉개지지 않도록 전용 버킷 상한(각각 최대 15초, 90초, 30초)을 명시한다. `/metrics` 자체 스크래핑과 SSE 엔드포인트의 빠른 JSON 거절(401/403/409/422/503)이 지연 분포를 왜곡하지 않도록 분리 계측한다.
 4.  **SSE Keepalive · 장기 Waiter 재사용 · 방어적 페이로드**:
-    *   `lock_lost_event`/`sse_cancel_event` waiter Task를 루프 바깥에 고정하고, 큐 읽기 `get_task`는 15초 keepalive 타임아웃 시 취소하지 않고 유지(완료된 경우에만 소비·재생성)해 keepalive 경계에서의 프레임 유실 경합을 차단하며 `finally`에서 전 태스크를 취소·대기한다. 표준 SSE 주석 `: keepalive\n\n`은 `data` 라인이 비어 있어 프론트엔드 파서([app/static/index.html](../../app/static/index.html#L864-L877)) 및 기존 SSE 테스트와 호환된다. `SourceItemPayload` 검증 실패 항목은 경고 로그 후 건너뛰고 최외곽 예외 안전망을 둔다.
+    *   `lock_lost_event`/`sse_cancel_event` waiter Task를 루프 바깥에 고정하고, 큐 읽기 `get_task`는 15초 keepalive 타임아웃 시 취소하지 않고 유지(완료된 경우에만 소비·재생성)해 keepalive 경계에서의 프레임 유실 경합을 차단하며 `finally`에서 전 태스크를 취소·대기한다. 표준 SSE 주석 `: keepalive\n\n`은 `data` 라인이 비어 있어 프론트엔드 파서([app/static/index.html](../../app/static/index.html) / [app/static/js/sse.js](../../app/static/js/sse.js)) 및 기존 SSE 테스트와 호환된다. `SourceItemPayload` 검증 실패 항목은 경고 로그 후 건너뛰고 최외곽 예외 안전망을 둔다.
 5.  **`EVALSHA` · Langfuse 데몬 스레드 종료 격리 · `retrieval-service` 종단간 데드라인 · RabbitMQ 핫루프 방지**:
     *   [app/ops/locks.py](../../app/ops/locks.py): `register_script()` 지원 시 `EVALSHA`(`NOSCRIPT` 자동 복구)를 사용하고, 1차 renew 실패 재시도 대기는 `min(interval_sec, 2.0, remaining_before_fence)`로 제한해 짧은 단위 테스트 주기를 보존한다.
     *   **Graceful Shutdown(`83s < 90s`)**: PID 1 `DrainingUvicornServer`의 4단계 종료 예산(`lame_duck 5s + SSE drain 60s + bg_drain 10s + close_resources 5s = 80s`) 중 `_close_resources()` **직전**에 `ObservabilityManager.shutdown()`(`self._client.shutdown()`으로 OTel `atexit` 이중 플러시 해제)을 **3초 데몬 스레드(`daemon=True`)**로 격리 실행해(`83s < 90s`) 비데몬 `default_executor` 스레드 조인에 의한 `SIGKILL` 행을 차단하고, `Langfuse` 초기화 시 HTTP 타임아웃(`5s`)을 설정한다.
     *   **`retrieval-service` 종단간 데드라인**: 정적 단계 합산 대신 `PostgresHybridRetriever.search()`를 `asyncio.timeout(14.5)`(`RetrievalClient 16s` 상한 이내)로 감싸고, `aembed_query`와 Kiwi 토크나이징을 `asyncio.gather()`로 병렬화하며, 3개 검색 모드 모두(`_search_lexical` 포함) 명시적 트랜잭션 내 `SET LOCAL statement_timeout = '3s'`를 적용하고, 리랭크 직전 잔여 예산 `< 1.0s` 시 `infinity` 호출 없이 Fail-Closed로 종결한다.
-    *   [app/shared/broker/rabbitmq.py](../../app/shared/broker/rabbitmq.py#L530-L537): 재시도/DLQ 큐 이관(`_transfer_then_ack`) 실패 후 `nack(requeue=True)` 전 `0.5s` 지연을 두어 브로커 순단 시 Quorum `x-delivery-limit=5` 즉시 소진 루프를 방지한다.
+    *   [app/shared/broker/rabbitmq.py](../../app/shared/broker/rabbitmq.py): 재시도/DLQ 큐 이관(`_transfer_then_ack`) 실패 후 `nack(requeue=True)` 전 `0.5s` 지연을 두어 브로커 순단 시 Quorum `x-delivery-limit=5` 즉시 소진 루프를 방지한다.
 
 ### 5. SDK 결합부 축소 및 대형 파일 모듈 분할
 
@@ -323,7 +323,7 @@ sequenceDiagram
 ### Alternative E: `migrations/env.py` 내 `asyncio.run()` 비동기 Alembic 엔진 사용
 
 *   **Pros**: Alembic 공식 `async` 템플릿과 형태가 유사하다.
-*   **Cons**: [tests/conftest.py](../../tests/conftest.py#L486-L490)가 실행 중인 `pytest-asyncio` 이벤트 루프 안에서 `await apply_migrations()`를 호출하므로 `RuntimeError: asyncio.run() cannot be called from a running event loop`로 통합 테스트가 실패한다.
+*   **Cons**: [tests/conftest.py](../../tests/conftest.py)가 실행 중인 `pytest-asyncio` 이벤트 루프 안에서 `await apply_migrations()`를 호출하므로 `RuntimeError: asyncio.run() cannot be called from a running event loop`로 통합 테스트가 실패한다.
 *   **Reason for Rejection**: `psycopg 3`는 동기·비동기를 단일 드라이버로 지원하므로 `migrations/env.py`는 동기 `NullPool` 엔진을 사용하고 `runner.py`가 `asyncio.to_thread()`로 호출한다.
 
 ### Alternative F: 커스텀 stdlib `JsonLogFormatter` 단독 유지 (`structlog` 미도입)
@@ -410,7 +410,7 @@ sequenceDiagram
 
 *   [docs/architecture.md](../architecture.md) — v4.0 아키텍처 명세 정본 (v4.1에서 4계층 5필드 ADR·패키지 경계·관측 범위 갱신 대상)
 *   [docs/designs/v4_architecture.md](v4_architecture.md) — v3.0→v4.0 델타 설계 정본 (무수정 보존)
-*   [docs/implementation-plan.md](../implementation-plan.md#L242) — Phase 5 컨테이너별 RAM 실측 및 벤치마크 정본
+*   [docs/implementation-plan.md](../implementation-plan.md#7-phase-5-정량-검증-및-종합-실측-결과) — Phase 5 컨테이너별 RAM 실측 및 벤치마크 정본
 
 ## Future Improvements
 
@@ -444,7 +444,7 @@ sequenceDiagram
 *   **Proposed Changes**:
     *   버전을 `4.1.0`으로 정렬하고, `psycopg`의 미사용 `pool` extra를 제거해 `psycopg[binary]>=3.3.4,<4`로 축소한다.
     *   나머지 의존성에 상한 핀(`fastmcp>=4.2.9,<5`, `httpx>=0.29.0,<0.30`, `pydantic-settings>=2.7,<3`)과 `sqlalchemy[asyncio]>=2.0.36,<3`을 추가한다(`app/shared/`, `pgvector`, `langgraph`, `alembic` 비의존 유지).
-    *   `uv lock --directory mcp_server && uv sync --frozen --no-install-project --directory mcp_server`로 `mcp_server/.venv`까지 동기화한다([tests/integration/test_mcp_and_hitl.py](../../tests/integration/test_mcp_and_hitl.py#L35)의 서브프로세스 실행 필수 전제).
+    *   `uv lock --directory mcp_server && uv sync --frozen --no-install-project --directory mcp_server`로 `mcp_server/.venv`까지 동기화한다([tests/integration/test_mcp_and_hitl.py](../../tests/integration/test_mcp_and_hitl.py)의 서브프로세스 실행 필수 전제).
 
 ##### 3. [app/shared/config.py](../../app/shared/config.py) (Modify)
 *   **Type / Scope**: Shared Service Settings
@@ -493,14 +493,14 @@ sequenceDiagram
 
 ##### 11. [app/shared/broker/rabbitmq.py](../../app/shared/broker/rabbitmq.py) (Modify)
 *   **Type / Scope**: RabbitMQ Consumer Adapter
-*   **Proposed Changes**: [app/shared/broker/rabbitmq.py](../../app/shared/broker/rabbitmq.py#L530-L537) `_transfer_then_ack` 예외 후 `incoming.nack(requeue=True)` 호출 전에 `await asyncio.sleep(0.5)` 지연을 추가해 브로커 순단 시 Quorum `x-delivery-limit=5` 즉시 소진 루프를 방지한다.
+*   **Proposed Changes**: [app/shared/broker/rabbitmq.py](../../app/shared/broker/rabbitmq.py) `_transfer_then_ack` 예외 후 `incoming.nack(requeue=True)` 호출 전에 `await asyncio.sleep(0.5)` 지연을 추가해 브로커 순단 시 Quorum `x-delivery-limit=5` 즉시 소진 루프를 방지한다.
 
 ##### 12. [app/knowledge/api/retriever.py](../../app/knowledge/api/retriever.py) (Modify), [app/knowledge/api/main.py](../../app/knowledge/api/main.py) (Modify), [docker-compose.yml](../../docker-compose.yml) (Modify)
 *   **Type / Scope**: `retrieval-service` Hybrid Search, FastAPI Entrypoint & Compose Command (`psycopg_pool` Exception Maintained)
 *   **Proposed Changes**:
     *   `app/knowledge/api/retriever.py`: `search()` 전체를 `async with asyncio.timeout(14.5):`로 감싸 `TimeoutError`를 `MLServiceUnavailableError`로 변환한다. `aembed_query()`와 Kiwi `to_thread` 토크나이징을 `asyncio.gather()`로 병렬화하고, 3개 검색 모드(`_search_vector`, `_search_lexical` [신규 `async with conn.transaction():` 추가], `_search_hybrid_rerank`) 모두에 `SET LOCAL statement_timeout = '3s'`를 실행한다. `self._reranker.ascore(...)` 호출 직전 잔여 예산 `< 1.0s`이면 `MLServiceUnavailableError`로 Fail-Closed 종결한다. 중복된 `fts_cte`/`bigm_cte` 55줄을 공통 빌더 헬퍼로 추출한다.
     *   `app/knowledge/api/main.py`: `version="4.1.0"`으로 갱신하고, `_RetrievalApiError`/`TraceIdMiddleware`를 제거해 `app/shared/errors.py`·`app/shared/middleware.py`(`register_common_error_handlers` + 서비스 고유 `MLServiceUnavailableError`/`PoolTimeout` 핸들러)를 사용한다. `configure_logging()`에 `log_format`/`app_env`를 전달하고, 파일 말미에 `main()`(`configure_logging(...)` + `uvicorn.run(app, host="0.0.0.0", port=8002, log_config=None)`)을 추가한다.
-    *   `docker-compose.yml` ([L348](../../docker-compose.yml#L348)): `retrieval-service` 커맨드를 `["python", "-m", "app.knowledge.api.main"]`으로 변경해 부팅 첫 줄부터 JSON 로그를 출력한다.
+    *   `docker-compose.yml` (`retrieval-service.command`): `retrieval-service` 커맨드를 `["python", "-m", "app.knowledge.api.main"]`으로 변경해 부팅 첫 줄부터 JSON 로그를 출력한다.
 
 ##### 13. [app/ops/retrieval_client.py](../../app/ops/retrieval_client.py) (Modify)
 *   **Type / Scope**: Internal Retrieval HTTP Client
@@ -520,7 +520,7 @@ sequenceDiagram
 
 ##### 15. `alembic.ini` (Create) & [Dockerfile](../../Dockerfile) (Modify)
 *   **Type / Scope**: Alembic Configuration & Container Build
-*   **Proposed Changes**: 루트에 `alembic.ini`(`script_location = migrations`, `sqlalchemy.url =`)를 생성하고, [Dockerfile](../../Dockerfile#L16-L19)에 `COPY alembic.ini ./`를 추가한다.
+*   **Proposed Changes**: 루트에 `alembic.ini`(`script_location = migrations`, `sqlalchemy.url =`)를 생성하고, [Dockerfile](../../Dockerfile)에 `COPY alembic.ini ./`를 추가한다.
 
 ##### 16. `app/shared/sqlalchemy.py` (Create)
 *   **Type / Scope**: Shared SQLAlchemy 2.0 Async Engine & Session Factory (`app/shared/__init__.py` eager import 금지)
@@ -535,7 +535,7 @@ sequenceDiagram
 *   **Proposed Changes**:
     *   `OpsBase(DeclarativeBase)` 하위에 `ops` 스키마 5개 테이블(`Employee`, `BoardPost`, `PolicyDoc`, `DomainOutbox`, `ChatAuditLog`)을 선언한다(`BigInteger` PK, `DateTime(timezone=True)`, `PG_UUID(as_uuid=True)`, `__mapper_args__ = {"eager_defaults": True}`).
     *   `DomainOutbox.payload_json`은 `JSONB(none_as_null=True)`, `ChatAuditLog.sources_json`은 `JSONB(none_as_null=False)` + `server_default=text("'[]'::jsonb")`로 선언한다.
-    *   `alembic check` exit 0을 위해 [migrations/001_init.sql](../../migrations/001_init.sql#L8-L92)의 모든 제약·인덱스·기본값을 1:1 일치시킨다: PG 기본 `UNIQUE` 명명, `CheckConstraint` 5종(`category`, `source_type`, `op_type`, `status`, `role`), Partial Index 2종(`uq_policy_docs_active`, `idx_domain_outbox_pending`), 표준 인덱스 **`Index("idx_chat_audit_logs_thread_created", "thread_id", "created_at")`**, `server_default` 표현식(`'총무팀'`, `CURRENT_DATE`, `NOW()`, `0`, `1`, `5`, `FALSE`, `TRUE`, `'PENDING'`, `'[]'::jsonb`).
+    *   `alembic check` exit 0을 위해 `migrations/001_init.sql`의 모든 제약·인덱스·기본값을 1:1 일치시킨다: PG 기본 `UNIQUE` 명명, `CheckConstraint` 5종(`category`, `source_type`, `op_type`, `status`, `role`), Partial Index 2종(`uq_policy_docs_active`, `idx_domain_outbox_pending`), 표준 인덱스 **`Index("idx_chat_audit_logs_thread_created", "thread_id", "created_at")`**, `server_default` 표현식(`'총무팀'`, `CURRENT_DATE`, `NOW()`, `0`, `1`, `5`, `FALSE`, `TRUE`, `'PENDING'`, `'[]'::jsonb`).
 
 ##### 18. `app/knowledge/models.py` (Create)
 *   **Type / Scope**: `rag-worker` Isolated SQLAlchemy 2.0 ORM Models (`app/knowledge/__init__.py`에서 import 금지)
@@ -551,7 +551,7 @@ sequenceDiagram
     *   `target_metadata = OpsBase.metadata`, `version_table = "alembic_version"`, `version_table_schema = "ops"`, `include_schemas = True`, `compare_type = True`, `compare_server_default = True`, `transaction_per_migration = True`, `on_version_apply` 리비전 수집.
     *   `include_name` + `include_object` 2중 필터: `EXCLUDED_OPS_TABLES` 13종(`alembic_version`, `schema_migrations`, `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, `checkpoint_migrations`, `store`, `store_migrations`, `store_vectors`, `vector_migrations`, `v_active_board_posts`, `v_active_policies`, `v_employee_ops_profile`) 및 `EXCLUDED_OPS_PREFIXES = ("checkpoint_", "store_", "v_")`로 `ops` 외 스키마(`knowledge`)·LangGraph 8종·VIEW 3종·버전 테이블을 제외한다.
 
-##### 20. `migrations/versions/0001_v4_0_baseline.py` (Create) & [migrations/001_init.sql](../../migrations/001_init.sql) (Delete)
+##### 20. `migrations/versions/0001_v4_0_baseline.py` (Create) & `migrations/001_init.sql` (Delete)
 *   **Type / Scope**: Alembic Baseline Schema Revision
 *   **Proposed Changes**: `revision = "0001_v4_0_baseline"`, `down_revision = None`으로 생성한다. `upgrade()`에는 기존 `001_init.sql` L8–168의 전체 DDL(`ops` 5테이블·인덱스 3종·활성 VIEW 3종, `knowledge` 2테이블·인덱스 4종)만 이관하고 하단 중복 `GRANT`/`REVOKE` 블록(L173–178)은 제외한다(`runner.py`가 단일 권한 단계 수행). `downgrade()`는 `NotImplementedError`를 발생시키고 구 `001_init.sql`을 삭제한다.
 
@@ -559,7 +559,7 @@ sequenceDiagram
 *   **Type / Scope**: Unified Migration Bootstrapper (Sole Apply Entrypoint)
 *   **Proposed Changes**:
     *   기존 `async def apply_migrations(dsn: str, migrations_dir: Path = MIGRATIONS_DIR) -> list[str]` 시그니처와 CLI 진입점을 유지한다.
-    *   `from alembic import command` / `from alembic.config import Config`는 함수 내부 **지연 import**로 유지해 [tests/conftest.py](../../tests/conftest.py#L29)가 `api` 금지 모듈(`alembic`) 격리 테스트와 충돌하지 않게 한다.
+    *   `from alembic import command` / `from alembic.config import Config`는 함수 내부 **지연 import**로 유지해 [tests/conftest.py](../../tests/conftest.py)가 `api` 금지 모듈(`alembic`) 격리 테스트와 충돌하지 않게 한다.
     *   Advisory lock 하에서 3-way 분기(레거시 v4.0 DB `ops.schema_migrations('001_init.sql')` 존재 & `ops.alembic_version` 미존재/비어있음 → `command.stamp("0001_v4_0_baseline")` 후 `upgrade("head")` / 신규 빈 DB → `upgrade("head")` / head 멱등 → `[]`)를 `await asyncio.to_thread(...)`로 실행한다.
     *   별도 `autocommit=True` 커넥션으로 LangGraph `setup()`을 실행한 뒤, `POST_MIGRATION_GRANTS_SQL` 말미에 `REVOKE ALL ON TABLE ops.alembic_version FROM ops_api_rw, mcp_readonly, knowledge_rw, PUBLIC;` 및 존재 시 `ops.schema_migrations` 동일 회수를 실행한다.
     *   `finally`의 `pg_advisory_unlock`은 `INERROR` 롤백 + `suppress(Exception)`으로 보호한다. `app.core` stale docstring을 정리하고 CLI 진입점에서 `configure_logging(..., log_format=..., app_env=...)`를 호출하며(기존 L139–141 `print()`는 구조화 로그로 대체) 완료 로그를 남긴다.
@@ -584,7 +584,7 @@ sequenceDiagram
     *   공개 함수 **12개**(`list_posts`, `create_post`, `update_post`, `delete_post`, `list_active_policies`, `create_or_revise_policy`, `delete_policy`, `get_ops_outbox_summary`, `insert_chat_audit_log`, `get_chat_thread_owner`, `get_latest_pending_turn_id`, `list_chat_history`) 및 내부 헬퍼 `_insert_domain_outbox`를 `AsyncSession` 기반으로 전환한다(각 쓰기 함수가 `async with session.begin():` 소유).
     *   `update_post`는 `with_for_update()` + Core `update(BoardPost).returning(BoardPost)` + `execution_options={"populate_existing": True}`, `create_or_revise_policy`/`delete_policy`는 `pg_advisory_xact_lock` + `session.begin()` 바깥 `IntegrityError`(`sqlstate == "23505"`) → `OptimisticLockConflictError`, `insert_chat_audit_log`는 `pg_insert(ChatAuditLog).on_conflict_do_nothing(index_elements=["thread_id", "turn_id", "role"])`, JSONB는 Python `dict`/`list` 직접 바인딩을 적용한다.
     *   200KiB Outbox 상한은 `session.begin()` 직전 2줄 본문 UTF-8 바이트 길이 가드(`len(body.encode("utf-8")) > MAX_EVENT_PAYLOAD_BYTES` → `EventPayloadTooLargeError`)로 대용량 요청의 커넥션 점유를 차단하고, `_insert_domain_outbox`의 `serialize_event_checked(event)`를 단일 최종 검증으로 유지한다.
-    *   프로덕션 `assert` 2건([L157](../../app/ops/domain/repository.py#L157), [L370](../../app/ops/domain/repository.py#L370))을 `if row is None: raise RuntimeError("Expected RETURNING row from INSERT")`로 교체하고, `list_posts`를 정적 조건 분기로 정리한다.
+    *   프로덕션 `assert` 2건(`L157`, `L370`)을 `if row is None: raise RuntimeError("Expected RETURNING row from INSERT")`로 교체하고, `list_posts`를 정적 조건 분기로 정리한다.
 
 ##### 25. `app/ops/dependencies.py` (Create) & [app/ops/errors.py](../../app/ops/errors.py) (Modify)
 *   **Type / Scope**: FastAPI DI Providers & Error Mapping
@@ -638,9 +638,9 @@ sequenceDiagram
 
 ##### 32. [scripts/eval_benchmark.py](../../scripts/eval_benchmark.py) (Modify) & [scripts/seed_data.py](../../scripts/seed_data.py) (Modify)
 *   **Type / Scope**: Benchmark & Seed Scripts
-*   **Proposed Changes**: `eval_benchmark.py`에서 `ops_pool` 임포트·생성·오픈·감사 로그 쓰기·종료([L39](../../scripts/eval_benchmark.py#L39), [L1003](../../scripts/eval_benchmark.py#L1003), [L1011](../../scripts/eval_benchmark.py#L1011), [L1045](../../scripts/eval_benchmark.py#L1045), [L1057](../../scripts/eval_benchmark.py#L1057), [L1183](../../scripts/eval_benchmark.py#L1183))를 `create_async_pg_engine`/`create_session_factory` 단기 세션 및 `dispose()`로 전환한다(`lg_pool`은 `AsyncPostgresStore`/`AsyncPostgresSaver`용 `psycopg_pool`로 유지하며 `query_checkpoint_blob_bytes`는 기존 독립 커넥션 유지). `seed_data.py:47`의 stale `app.core` docstring을 정리한다.
+*   **Proposed Changes**: `eval_benchmark.py`에서 `ops_pool` 임포트·생성·오픈·감사 로그 쓰기·종료(과거 `L39`, `L1003`, `L1011`, `L1045`, `L1057`, `L1183`)를 `create_async_pg_engine`/`create_session_factory` 단기 세션 및 `dispose()`로 전환한다(`lg_pool`은 `AsyncPostgresStore`/`AsyncPostgresSaver`용 `psycopg_pool`로 유지하며 `query_checkpoint_blob_bytes`는 기존 독립 커넥션 유지). `seed_data.py:47`의 stale `app.core` docstring을 정리한다.
 
-##### 33. [tests/integration/test_crud_outbox_hybrid_rag.py](../../tests/integration/test_crud_outbox_hybrid_rag.py), [tests/integration/test_memory_and_compression.py](../../tests/integration/test_memory_and_compression.py), [tests/integration/test_mcp_and_hitl.py](../../tests/integration/test_mcp_and_hitl.py), [tests/unit/test_sse_and_locks.py](../../tests/unit/test_sse_and_locks.py), `tests/unit/test_logging_and_metrics.py` (Modify)
+##### 33. `tests/integration/test_crud_outbox_hybrid_rag.py` *(이후 분할)*, [tests/integration/test_memory_and_compression.py](../../tests/integration/test_memory_and_compression.py), [tests/integration/test_mcp_and_hitl.py](../../tests/integration/test_mcp_and_hitl.py), `tests/unit/test_sse_and_locks.py` *(이후 분할)*, `tests/unit/test_logging_and_metrics.py` (Modify)
 *   **Type / Scope**: Wave 3 Integration & Unit Tests
 *   **Proposed Changes**:
     *   `test_crud_outbox_hybrid_rag.py`: `ops_pool` 직접 참조(`L1435–1441`, `L1472–1494` — `tiny_pool`을 `create_async_pg_engine(..., pool_size=1, max_overflow=0, pool_timeout=0.2)` + `ops_session_factory` 스왑으로 교체)와 `OutboxRelay`(9건)/`KnowledgeIndexer`(9건) **총 18개** 생성자 호출을 `session_factory` 기반으로 갱신한다.
@@ -663,25 +663,25 @@ sequenceDiagram
 *   **Type / Scope**: Agent Prompts, Tools & Graph Builder
 *   **Proposed Changes**: `nodes.py:1061` 인라인 HITL 거절 폴백 프롬프트를 `prompts.py`의 `HITL_REJECTED_FALLBACK_SYSTEM_PROMPT` 상수로 이관하고, `tools.py:128`의 RAG 도구 호출을 `retrieval_client.search(..., observe_span=False)`로 교체하며, `graph.py:41`의 stale `Phase 3~4` docstring을 정리한다.
 
-##### 36. [app/ops/agent/nodes.py](../../app/ops/agent/nodes.py) (Delete) & `app/ops/agent/nodes/__init__.py`, `app/ops/agent/nodes/streaming.py`, `app/ops/agent/nodes/compression.py`, `app/ops/agent/nodes/tool_execution.py`, `app/ops/agent/nodes/reasoning.py` (Create)
+##### 36. `app/ops/agent/nodes.py` (Delete) & `app/ops/agent/nodes/__init__.py`, `app/ops/agent/nodes/streaming.py`, `app/ops/agent/nodes/compression.py`, `app/ops/agent/nodes/tool_execution.py`, `app/ops/agent/nodes/reasoning.py` (Create)
 *   **Type / Scope**: Agent Node Package Decomposition (Unidirectional DAG)
 *   **Symbol-to-Module Mapping (`streaming.py` ← `compression.py` / `tool_execution.py` / `reasoning.py` ← `__init__.py`)**:
     *   `app/ops/agent/nodes/streaming.py`: `extract_streamable_text`, `should_stream_chunk`, `_get_context`, `_get_last_ai_turn_message`, `_extract_clean_ai_text`, `_dedupe_sources`, `_has_rag_unavailable_signal`.
     *   `app/ops/agent/nodes/compression.py`: `PRUNE_TRIGGER_MESSAGES`, `PRUNE_KEEP_MESSAGES`, `MIN_PRUNE_MESSAGES`, `select_messages_to_prune`, 압축 노드 빌더(`trim_messages` 호출부).
-    *   `app/ops/agent/nodes/tool_execution.py`: `make_approval_id`, `_split_tool_calls`, `_sanitize_write_display_args`, Read/RAG 85줄 중복 실행 헬퍼 통합, HITL 승인·거절 도구 실행 노드(프로덕션 `assert tool_msg is not None` [L994](../../app/ops/agent/nodes.py#L994) → `if tool_msg is None: raise RuntimeError("Expected ToolMessage from tool execution")`).
+    *   `app/ops/agent/nodes/tool_execution.py`: `make_approval_id`, `_split_tool_calls`, `_sanitize_write_display_args`, Read/RAG 85줄 중복 실행 헬퍼 통합, HITL 승인·거절 도구 실행 노드(프로덕션 `assert tool_msg is not None` `L994` → `if tool_msg is None: raise RuntimeError("Expected ToolMessage from tool execution")`).
     *   `app/ops/agent/nodes/reasoning.py`: 추론·라우팅·응답 생성 노드(`HITL_REJECTED_FALLBACK_SYSTEM_PROMPT` 사용).
-    *   `app/ops/agent/nodes/__init__.py`: `build_agent_nodes()` 조립(stale `Phase 3~4` docstring [L265](../../app/ops/agent/nodes.py#L265) 제거) + 기존 공개 심볼 전체 facade re-export.
+    *   `app/ops/agent/nodes/__init__.py`: `build_agent_nodes()` 조립(stale `Phase 3~4` docstring `L265` 제거) + 기존 공개 심볼 전체 facade re-export.
 
-##### 37. [tests/unit/test_graph_guardrails.py](../../tests/unit/test_graph_guardrails.py) & [tests/unit/test_import_isolation_and_sdk_guards.py](../../tests/unit/test_import_isolation_and_sdk_guards.py) (Modify)
+##### 37. `tests/unit/test_graph_guardrails.py` & `tests/unit/test_import_isolation_and_sdk_guards.py` *(이후 목적별 분할)* (Modify)
 *   **Type / Scope**: Guardrail, 4-Service Import Isolation & SDK Contract Unit Tests
 *   **Proposed Changes**:
-    *   `test_graph_guardrails.py`: `_FakeRetrievalClient.search()`([L220](../../tests/unit/test_graph_guardrails.py#L220))에 `observe_span: bool = True` 파라미터를 추가(단위 3건 + `test_memory_and_compression.py` 통합 3건 호환)하고, `L1251`의 `patch.object(nodes_mod, "trim_messages", ...)` 대상을 `app.ops.agent.nodes.compression`으로 갱신한다.
+    *   `test_graph_guardrails.py`: `_FakeRetrievalClient.search()`(`L220`)에 `observe_span: bool = True` 파라미터를 추가(단위 3건 + `test_memory_and_compression.py` 통합 3건 호환)하고, `L1251`의 `patch.object(nodes_mod, "trim_messages", ...)` 대상을 `app.ops.agent.nodes.compression`으로 갱신한다.
     *   `test_import_isolation_and_sdk_guards.py`:
-        *   `api` 서브프로세스 프로브([L77](../../tests/unit/test_import_isolation_and_sdk_guards.py#L77))에서 `import migrations.runner`를 제거하고, 4개 서비스 전체 격리 프로브를 완성한다: `api`(6종 + `alembic` + `pgvector` 미로드), `outbox-relay`(`pgvector` + `kiwipiepy` + `alembic` + `fastapi` + **`langgraph`** 미로드), `retrieval-service`(`sqlalchemy` + `alembic` 미로드), **`mcp-server`**(`mcp_server/.venv/bin/python` 서브프로세스로 `app.shared` + `pgvector` + `langgraph` + `alembic` 미로드 검증).
+        *   `api` 서브프로세스 프로브(`L77`)에서 `import migrations.runner`를 제거하고, 4개 서비스 전체 격리 프로브를 완성한다: `api`(6종 + `alembic` + `pgvector` 미로드), `outbox-relay`(`pgvector` + `kiwipiepy` + `alembic` + `fastapi` + **`langgraph`** 미로드), `retrieval-service`(`sqlalchemy` + `alembic` 미로드), **`mcp-server`**(`mcp_server/.venv/bin/python` 서브프로세스로 `app.shared` + `pgvector` + `langgraph` + `alembic` 미로드 검증).
         *   private `langfuse._client.observe.get_client` 몽키패치를 공개 `obs._client.start_as_current_observation` 주입으로 대체하고, `TestLiteLLMAwareCallbackHandlerGuards`와 `TestChatOpenAISdkGuardsAndHttpxHooks`(L28, L170–246, L444–463)를 교차 `ContextVar` 삭제 및 `response.model_copy(deep=True)` 불변 복사본 계약에 맞게 갱신한다.
         *   4개 핵심 SDK 메서드(`ChatOpenAI._astream`, `ChatOpenAI._agenerate`, `Langfuse.start_as_current_observation`, `CallbackHandler.on_llm_end`)에 `inspect.signature` 계약 가드를 추가한다.
 
-##### 38. `README.md` (Create), [docs/architecture.md](../architecture.md) (Modify), [2026-12-21_DRIFT_REPORT.md](../../2026-12-21_DRIFT_REPORT.md) (Delete)
+##### 38. `README.md` (Create), [docs/architecture.md](../architecture.md) (Modify), `2026-12-21_DRIFT_REPORT.md` (Delete)
 *   **Type / Scope**: Portfolio Entry Documentation & Architecture Specification
 *   **Proposed Changes**:
     *   저장소 루트에 `README.md`(시스템 토폴로지 요약, 핵심 아키텍처 결정 요약, 3줄 빠른 실행, 설계 문서·ADR 링크)를 신설한다.

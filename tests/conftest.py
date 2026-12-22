@@ -6,6 +6,7 @@ import math
 import os
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlparse, urlunparse
 
@@ -47,6 +48,68 @@ RESTART IDENTITY CASCADE
 """
 
 
+_QUOTED_ENV_RE = re.compile(r"""^(['"])(.*?)\1(?:\s+#.*)?$""")
+
+_DOTENV_INFRA_KEYS: frozenset[str] = frozenset(
+    {
+        "POSTGRES_HOST_PORT",
+        "REDIS_HOST_PORT",
+        "RABBITMQ_HOST_PORT",
+        "RABBITMQ_MGMT_HOST_PORT",
+        "RABBITMQ_MGMT_PORT",
+        "LITELLM_HOST_PORT",
+        "POSTGRES_USER",
+        "POSTGRES_PASSWORD",
+        "POSTGRES_DB",
+        "OPS_API_RW_PASSWORD",
+        "KNOWLEDGE_RW_PASSWORD",
+        "MCP_RO_PASSWORD",
+        "RABBITMQ_DEFAULT_USER",
+        "RABBITMQ_DEFAULT_PASS",
+        "INTERNAL_API_TOKEN",
+        "MCP_API_TOKEN",
+        "LITELLM_MASTER_KEY",
+        "MIGRATION_TEST_DB_DSN",
+        "OPS_TEST_DB_DSN",
+        "KNOWLEDGE_TEST_DB_DSN",
+        "MCP_READONLY_TEST_DB_DSN",
+        "REDIS_TEST_URL",
+        "RABBITMQ_TEST_URL",
+    }
+)
+
+
+def _parse_dotenv_value(raw_val: str) -> str:
+    val = raw_val.strip()
+    if not val:
+        return ""
+    quoted = _QUOTED_ENV_RE.match(val)
+    if quoted:
+        return quoted.group(2)
+    return re.split(r"\s+#", val, maxsplit=1)[0].strip()
+
+
+def _load_dotenv_defaults() -> None:
+    """루트 `.env`에서 인프라/테스트 연결 키 기본값만 로드하고 이미 설정된 `os.environ` 키는 덮어쓰지 않는다."""
+    env_path = Path(__file__).resolve().parents[1] / ".env"
+    if not env_path.is_file():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, raw_val = line.partition("=")
+        key = key.strip()
+        if key.startswith("export "):
+            key = key[7:].strip()
+        if not key or key not in _DOTENV_INFRA_KEYS or key in os.environ:
+            continue
+        os.environ.setdefault(key, _parse_dotenv_value(raw_val))
+
+
+_load_dotenv_defaults()
+
+
 def _default_pg_port() -> int:
     raw = os.environ.get("POSTGRES_HOST_PORT", "5432").strip()
     return int(raw) if raw.isdigit() else 5432
@@ -57,10 +120,18 @@ def _default_redis_port() -> int:
     return int(raw) if raw.isdigit() else 6379
 
 
+def _default_rabbitmq_port() -> int:
+    raw = os.environ.get("RABBITMQ_HOST_PORT", "5672").strip()
+    return int(raw) if raw.isdigit() else 5672
+
+
+def _default_rabbitmq_mgmt_port() -> int:
+    raw = (os.environ.get("RABBITMQ_MGMT_HOST_PORT") or os.environ.get("RABBITMQ_MGMT_PORT") or "15672").strip()
+    return int(raw) if raw.isdigit() else 15672
+
+
 def _build_pg_dsn(user: str, password: str, *, db_name: str = "ops_flow_test") -> str:
-    return urlunparse(
-        ("postgresql", f"{user}:{password}@localhost:{_default_pg_port()}", f"/{db_name}", "", "", "")
-    )
+    return urlunparse(("postgresql", f"{user}:{password}@localhost:{_default_pg_port()}", f"/{db_name}", "", "", ""))
 
 
 def _derive_role_dsn(base_dsn: str, user: str, password: str) -> str:
@@ -117,7 +188,7 @@ def _resolve_rabbitmq_test_url() -> str:
         return explicit
     user = os.environ.get("RABBITMQ_DEFAULT_USER", "ops_flow")
     password = os.environ.get("RABBITMQ_DEFAULT_PASS", "ops_flow_pass")
-    return f"amqp://{user}:{password}@localhost:5672/ops_flow_test"
+    return f"amqp://{user}:{password}@localhost:{_default_rabbitmq_port()}/ops_flow_test"
 
 
 def _ensure_rabbitmq_test_vhost(amqp_url: str) -> None:
@@ -127,7 +198,7 @@ def _ensure_rabbitmq_test_vhost(amqp_url: str) -> None:
     user = parsed.username or os.environ.get("RABBITMQ_DEFAULT_USER", "ops_flow")
     password = parsed.password or os.environ.get("RABBITMQ_DEFAULT_PASS", "ops_flow_pass")
     vhost = parsed.path.lstrip("/") or "ops_flow_test"
-    mgmt_port = int(os.environ.get("RABBITMQ_MGMT_PORT", "15672"))
+    mgmt_port = _default_rabbitmq_mgmt_port()
     mgmt_base = f"http://{host}:{mgmt_port}/api"
     vhost_quoted = quote(vhost, safe="")
     user_quoted = quote(user, safe="")

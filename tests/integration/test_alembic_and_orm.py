@@ -159,9 +159,7 @@ async def test_legacy_v4_0_db_seamless_stamp_and_3role_revoke_on_both_version_ta
     target_dsn = await _create_ephemeral_db(migration_test_db_dsn, db_name)
     try:
         # Simulate pre-v4.1 database: v4.0 baseline DDL + ops.schema_migrations('001_init.sql'), NO ops.alembic_version
-        async with await psycopg.AsyncConnection.connect(
-            target_dsn, autocommit=False, prepare_threshold=None
-        ) as conn:
+        async with await psycopg.AsyncConnection.connect(target_dsn, autocommit=False, prepare_threshold=None) as conn:
             async with conn.transaction(), conn.cursor() as cur:
                 await cur.execute("SET search_path TO ops, knowledge, extensions")
                 await cur.execute(
@@ -288,12 +286,10 @@ async def test_knowledge_base_orm_matches_information_schema_columns(
             for col_name, col in orm_cols.items():
                 db_info = db_cols[col_name]
                 assert _expected_pg_udt(col.type) == db_info["udt_name"], (
-                    f"Type mismatch for {table.name}.{col_name}: "
-                    f"ORM={col.type!r} vs DB={db_info['udt_name']}"
+                    f"Type mismatch for {table.name}.{col_name}: ORM={col.type!r} vs DB={db_info['udt_name']}"
                 )
                 assert bool(col.nullable) == db_info["is_nullable"], (
-                    f"Nullable mismatch for {table.name}.{col_name}: "
-                    f"ORM={col.nullable} vs DB={db_info['is_nullable']}"
+                    f"Nullable mismatch for {table.name}.{col_name}: ORM={col.nullable} vs DB={db_info['is_nullable']}"
                 )
                 if isinstance(col.type, String) and col.type.length is not None:
                     assert col.type.length == db_info["char_len"]

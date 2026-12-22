@@ -55,6 +55,10 @@ class AgentContext:
     routing_enabled: bool = True
     compression_enabled: bool = True
     max_iterations: int = 3
+    prune_trigger_messages: int = 6
+    prune_keep_messages: int = 4
+    simple_prune_threshold: int = 12
+    max_summary_tokens: int = 500
 
 
 def get_context(runtime: Runtime[AgentContext]) -> AgentContext:

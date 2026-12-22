@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import time
 from typing import Any
 
 import pytest
@@ -106,7 +108,9 @@ class TestParallelReadWriteHitlAndSha256Approval:
         ctx = AgentContext(user_id="EMP-001", thread_id=thread_id, max_iterations=4)
 
         # Turn 1: Read runs first, then pauses on Write #1 ONLY
-        await graph.ainvoke({"messages": [HumanMessage(content="연차 확인하고 알림 2건 보내줘")]}, config=cfg, context=ctx)
+        await graph.ainvoke(
+            {"messages": [HumanMessage(content="연차 확인하고 알림 2건 보내줘")]}, config=cfg, context=ctx
+        )
         snap1 = await graph.aget_state({"configurable": {"thread_id": thread_id}})
 
         assert execution_order == ["read:get_employee_profile"]
@@ -126,7 +130,9 @@ class TestParallelReadWriteHitlAndSha256Approval:
         assert orig_ai.tool_calls[1]["id"] == long_w1_id
 
         # Resume #1 (approve Write #1) -> executes Write #1, then pauses on Write #2 in a separate checkpoint!
-        await graph.ainvoke(Command(resume={"decision": "approve", "approval_id": expected_aid_1}), config=cfg, context=ctx)
+        await graph.ainvoke(
+            Command(resume={"decision": "approve", "approval_id": expected_aid_1}), config=cfg, context=ctx
+        )
         snap2 = await graph.aget_state({"configurable": {"thread_id": thread_id}})
 
         assert len(webhooks_received) == 1
@@ -218,7 +224,9 @@ class TestParallelReadWriteHitlAndSha256Approval:
 
     def test_wrap_send_team_webhook_derives_dynamic_channel_enum_from_mcp_schema(self) -> None:
         async def _raw_webhook(channel_key: str, title: str, message: str, idempotency_key: str) -> str:
-            return json.dumps({"channel_key": channel_key, "title": title, "message": message, "idempotency_key": idempotency_key})
+            return json.dumps(
+                {"channel_key": channel_key, "title": title, "message": message, "idempotency_key": idempotency_key}
+            )
 
         raw_with_enum = StructuredTool(
             name="send_team_webhook",
@@ -248,3 +256,69 @@ class TestParallelReadWriteHitlAndSha256Approval:
             with pytest.raises(ValidationError):
                 schema_cls.model_validate({"channel_key": bad_channel, "title": "알림", "message": "내용"})
 
+    async def test_execute_read_tools_runs_concurrently_and_preserves_order(self) -> None:
+        class _DelayArgs(BaseModel):
+            tag: str
+
+        completion_order: list[str] = []
+
+        async def _slow_read_a(tag: str) -> str:
+            await asyncio.sleep(0.09)
+            completion_order.append("a")
+            return f"result-a:{tag}"
+
+        async def _slow_read_b(tag: str) -> str:
+            await asyncio.sleep(0.03)
+            completion_order.append("b")
+            return f"result-b:{tag}"
+
+        tool_a = StructuredTool(name="slow_read_a", description="a", args_schema=_DelayArgs, coroutine=_slow_read_a)
+        tool_b = StructuredTool(name="slow_read_b", description="b", args_schema=_DelayArgs, coroutine=_slow_read_b)
+
+        main = ScriptedChatModel(
+            scripted_responses=[
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {"id": "call_1", "name": "slow_read_a", "args": {"tag": "first"}},
+                        {"id": "call_2", "name": "slow_read_b", "args": {"tag": "second"}},
+                    ],
+                ),
+                AIMessage(content="두 읽기 도구를 병렬로 조회했습니다."),
+            ]
+        )
+        fast = ScriptedChatModel(route_result="ops_query")
+        settings = OpsSettings(mcp_enabled=False)
+        graph = build_ops_graph(
+            ModelRouter(settings, fast_model=fast, main_model=main),
+            extra_tools=[tool_a, tool_b],
+            checkpointer=MemorySaver(),
+        )
+        tid = "t-parallel-read-gather"
+        observed_tool_msgs: list[tuple[str, str]] = []
+        final_answer = ""
+        t0 = time.perf_counter()
+        async for part in graph.astream(
+            {"messages": [HumanMessage(content="병렬 조회")]},
+            config={"configurable": {"thread_id": tid}, "recursion_limit": 25},
+            context=AgentContext(user_id="EMP-001", thread_id=tid),
+            stream_mode=["updates"],
+            version="v2",
+        ):
+            data = part.get("data") or {}
+            if "execute_read_tools" in data:
+                for msg in data["execute_read_tools"].get("turn_messages", []):
+                    if getattr(msg, "type", "") == "tool":
+                        observed_tool_msgs.append((str(msg.tool_call_id), str(msg.content)))
+            if "finalize_turn" in data:
+                for msg in data["finalize_turn"].get("messages", []):
+                    final_answer = str(msg.content)
+        elapsed = time.perf_counter() - t0
+        # Even though tool_b finishes before tool_a, total time is bounded by max (~0.09s) and order stays [call_1, call_2]
+        assert elapsed < 0.15
+        assert completion_order == ["b", "a"]
+        assert final_answer == "두 읽기 도구를 병렬로 조회했습니다."
+        assert observed_tool_msgs == [
+            ("call_1", "result-a:first"),
+            ("call_2", "result-b:second"),
+        ]

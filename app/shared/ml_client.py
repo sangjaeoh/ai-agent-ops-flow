@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Awaitable
 from typing import Any, Protocol, cast, runtime_checkable
 
 import httpx
-from langchain_core.embeddings import Embeddings
 
 from app.shared.logging import inject_trace_id_header, trace_id_var
 
@@ -16,6 +16,19 @@ DEFAULT_RERANK_ALIAS = "ops-rerank"
 
 class MLServiceUnavailableError(RuntimeError):
     """LiteLLM·Infinity ML 추론이 실패하거나 응답 형식이 잘못된 경우 발생하는 Fail-Closed 예외."""
+
+
+@runtime_checkable
+class EmbeddingsProtocol(Protocol):
+    """임베딩 클라이언트 프로토콜. Knowledge 도메인을 LangChain 코어와 분리한다."""
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]: ...
+
+    def embed_query(self, text: str) -> list[float]: ...
+
+    def aembed_documents(self, texts: list[str]) -> Awaitable[list[list[float]]]: ...
+
+    def aembed_query(self, text: str) -> Awaitable[list[float]]: ...
 
 
 @runtime_checkable
@@ -93,9 +106,7 @@ def _extract_indexed_items(
     raw_items = payload.get(list_key)
     if not isinstance(raw_items, list) or len(raw_items) != expected_count:
         actual = len(raw_items) if isinstance(raw_items, list) else type(raw_items).__name__
-        raise MLServiceUnavailableError(
-            f"{label} response count mismatch: expected {expected_count}, got {actual}."
-        )
+        raise MLServiceUnavailableError(f"{label} response count mismatch: expected {expected_count}, got {actual}.")
 
     ordered: list[dict[str, Any] | None] = [None] * expected_count
     for pos, item in enumerate(raw_items):
@@ -105,9 +116,7 @@ def _extract_indexed_items(
         if isinstance(raw_index, bool) or not isinstance(raw_index, int):
             raise MLServiceUnavailableError(f"{label} item has invalid index: {raw_index!r}.")
         if raw_index < 0 or raw_index >= expected_count:
-            raise MLServiceUnavailableError(
-                f"{label} item index {raw_index} out of bounds for {expected_count} items."
-            )
+            raise MLServiceUnavailableError(f"{label} item index {raw_index} out of bounds for {expected_count} items.")
         if ordered[raw_index] is not None:
             raise MLServiceUnavailableError(f"{label} response contains duplicate index {raw_index}.")
         ordered[raw_index] = item
@@ -240,9 +249,7 @@ class _LiteLLMHttpTransport:
     def _decode_response(self, response: httpx.Response) -> Any:
         if response.status_code >= 400:
             snippet = _extract_error_snippet(response)
-            raise MLServiceUnavailableError(
-                f"{self._label} service returned HTTP {response.status_code}: {snippet}"
-            )
+            raise MLServiceUnavailableError(f"{self._label} service returned HTTP {response.status_code}: {snippet}")
         try:
             return response.json()
         except ValueError as exc:
@@ -264,9 +271,7 @@ class _LiteLLMHttpTransport:
                 timeout=self._make_timeout(read_timeout_sec),
             )
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
-            raise MLServiceUnavailableError(
-                f"{self._label} HTTP request failed: {_format_http_error(exc)}"
-            ) from exc
+            raise MLServiceUnavailableError(f"{self._label} HTTP request failed: {_format_http_error(exc)}") from exc
         return self._decode_response(response)
 
     async def apost_json(
@@ -285,9 +290,7 @@ class _LiteLLMHttpTransport:
                 timeout=self._make_timeout(read_timeout_sec),
             )
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
-            raise MLServiceUnavailableError(
-                f"{self._label} HTTP request failed: {_format_http_error(exc)}"
-            ) from exc
+            raise MLServiceUnavailableError(f"{self._label} HTTP request failed: {_format_http_error(exc)}") from exc
         return self._decode_response(response)
 
     def close(self) -> None:
@@ -302,8 +305,8 @@ class _LiteLLMHttpTransport:
         self.close()
 
 
-class LiteLLMEmbeddings(Embeddings):
-    """LiteLLM Proxy `/v1/embeddings`로 Infinity 임베딩을 호출하는 LangChain Embeddings 클라이언트."""
+class LiteLLMEmbeddings:
+    """LiteLLM Proxy `/v1/embeddings`로 Infinity 임베딩을 호출하는 클라이언트(`EmbeddingsProtocol` 구현)."""
 
     def __init__(
         self,

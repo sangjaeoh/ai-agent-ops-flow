@@ -171,9 +171,7 @@ async def test_delete_queue_bypasses_heavy_upsert_backlog_within_5s(
                 # Wait until the first backlog UPSERT is blocked inside embeddings
                 async def _upsert_stalled() -> bool:
                     async with relay_pool.connection() as conn, conn.cursor() as cur:
-                        await cur.execute(
-                            "SELECT COUNT(*) FROM ops.domain_outbox WHERE status = 'PUBLISHED'"
-                        )
+                        await cur.execute("SELECT COUNT(*) FROM ops.domain_outbox WHERE status = 'PUBLISHED'")
                         return (await cur.fetchone())[0] >= 14
 
                 await wait_until(_upsert_stalled, timeout_sec=5.0, description="backlog UPSERTs published")
@@ -308,9 +306,7 @@ async def test_monotonic_ordering_tombstone_failure_isolation_retry_dlq_and_micr
         assert embeddings.embed_documents_calls == calls_after_v2  # Blocked by tombstone (2, 1)!
 
         async with worker_pool.connection() as conn, conn.cursor() as cur:
-            await cur.execute(
-                "SELECT COUNT(*) FROM knowledge.rag_chunks WHERE source_key = '100' AND is_active = TRUE"
-            )
+            await cur.execute("SELECT COUNT(*) FROM knowledge.rag_chunks WHERE source_key = '100' AND is_active = TRUE")
             assert (await cur.fetchone())[0] == 0
 
         # 3. Out-of-order DELETE arriving first creates tombstone -> delayed UPSERT v1 does NOT resurrect
@@ -346,9 +342,7 @@ async def test_monotonic_ordering_tombstone_failure_isolation_retry_dlq_and_micr
         await indexer.handle_event(late_upsert, DeliveryContext(queue_name=QUEUE_UPSERT, retry_count=0))
         assert embeddings.embed_documents_calls == calls_before_late
         async with worker_pool.connection() as conn, conn.cursor() as cur:
-            await cur.execute(
-                "SELECT COUNT(*) FROM knowledge.rag_chunks WHERE source_key = 'POL-EARLY-DEL'"
-            )
+            await cur.execute("SELECT COUNT(*) FROM knowledge.rag_chunks WHERE source_key = 'POL-EARLY-DEL'")
             assert (await cur.fetchone())[0] == 0
             await cur.execute(
                 """

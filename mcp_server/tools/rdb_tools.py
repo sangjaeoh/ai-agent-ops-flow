@@ -90,9 +90,7 @@ async def get_board_stats_impl(
     if category is not None and category.strip():
         normalized_category = category.strip().upper()
         if normalized_category not in ALLOWED_BOARD_CATEGORIES:
-            raise ValueError(
-                f"Unsupported board category '{category}'. Allowed: {sorted(ALLOWED_BOARD_CATEGORIES)}"
-            )
+            raise ValueError(f"Unsupported board category '{category}'. Allowed: {sorted(ALLOWED_BOARD_CATEGORIES)}")
 
     cutoff_expr = func.now() - func.make_interval(0, 0, 0, days)
     filters = [v_active_board_posts.c.created_at >= cutoff_expr]

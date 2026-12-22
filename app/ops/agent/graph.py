@@ -87,7 +87,14 @@ def build_ops_graph(
             AgentNode.AGENT_REASONER.value: AgentNode.AGENT_REASONER.value,
         },
     )
-    builder.add_edge(AgentNode.SIMPLE_ANSWER.value, END)
+    builder.add_conditional_edges(
+        AgentNode.SIMPLE_ANSWER.value,
+        compression.route_after_simple,
+        {
+            AgentNode.SUMMARIZE_AND_PRUNE.value: AgentNode.SUMMARIZE_AND_PRUNE.value,
+            "end": END,
+        },
+    )
     builder.add_conditional_edges(
         AgentNode.AGENT_REASONER.value,
         reasoning.route_after_reasoner,

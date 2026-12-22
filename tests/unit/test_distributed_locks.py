@@ -79,9 +79,7 @@ class TestAsyncThreadLocksAndHeartbeat:
         assert await lock.is_locked("T-1") is False
 
         # Redis failure raises ThreadLockUnavailableError (distinct from conflict)
-        broken_lock = RedisThreadLock(
-            client=MockAsyncRedisForLua(fail_with=RedisConnectionError("redis down"))
-        )
+        broken_lock = RedisThreadLock(client=MockAsyncRedisForLua(fail_with=RedisConnectionError("redis down")))
         with pytest.raises(ThreadLockUnavailableError):
             await broken_lock.try_acquire("T-2")
 
@@ -238,9 +236,7 @@ class TestDistributedLockHttpEndpoints:
 
     async def test_lock_backend_unavailable_returns_503_and_increments_metric(self) -> None:
         settings = OpsSettings(app_env="local", langfuse_public_key="", langfuse_secret_key="")
-        broken_lock = RedisThreadLock(
-            client=MockAsyncRedisForLua(fail_with=RedisConnectionError("redis offline"))
-        )
+        broken_lock = RedisThreadLock(client=MockAsyncRedisForLua(fail_with=RedisConnectionError("redis offline")))
         app = create_app(
             settings=settings,
             thread_lock=broken_lock,
