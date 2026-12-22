@@ -18,9 +18,8 @@ from app.knowledge.api.retriever import (
     build_hybrid_rrf_sql,
     build_lexical_rrf_sql,
 )
-from app.knowledge.config import RetrievalSettings
-from app.shared.logging import trace_id_var
-from app.shared.ml_client import (
+from app.knowledge.common.config import RetrievalSettings
+from app.knowledge.common.ml_client import (
     EMBEDDING_DIMENSION,
     LiteLLMEmbeddings,
     LiteLLMReranker,
@@ -28,6 +27,7 @@ from app.shared.ml_client import (
     RerankerProtocol,
     _extract_indexed_items,
 )
+from app.shared.runtime.logging import trace_id_var
 
 
 def _make_chunk(chunk_id: int, doc_key: str, *, rrf_score: float = 0.01) -> RetrievedChunk:

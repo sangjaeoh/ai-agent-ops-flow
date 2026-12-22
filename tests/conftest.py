@@ -465,7 +465,7 @@ class FakeReranker:
 
     def _default_score(self, query: str, doc: str) -> float:
         # Lazy import avoids polluting sys.modules with kiwipiepy during non-NLP tests.
-        from app.knowledge.tokenizer import extract_tokens
+        from app.knowledge.common.tokenizer import extract_tokens
 
         q_tokens = {t.lower() for t in extract_tokens(query) if len(t) >= 2}
         if not q_tokens:

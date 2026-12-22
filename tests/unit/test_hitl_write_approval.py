@@ -13,11 +13,12 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 from pydantic import BaseModel, ValidationError
 
-from app.ops.agent.graph import build_ops_graph, make_approval_id
-from app.ops.agent.state import AgentContext
-from app.ops.agent.tools import wrap_employee_profile_tool, wrap_send_team_webhook_tool
-from app.ops.config import OpsSettings
-from app.ops.llm import ModelRouter
+from app.ops.chat.agent.graph import build_ops_graph
+from app.ops.chat.agent.nodes.tool_execution import make_approval_id
+from app.ops.chat.agent.state import AgentContext
+from app.ops.chat.agent.tools import wrap_employee_profile_tool, wrap_send_team_webhook_tool
+from app.ops.core.config import OpsSettings
+from app.ops.infra.llm import ModelRouter
 from tests.helpers import ScriptedChatModel
 
 

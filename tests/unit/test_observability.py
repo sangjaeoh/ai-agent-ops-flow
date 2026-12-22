@@ -11,10 +11,10 @@ from langchain_core.outputs import ChatGeneration, LLMResult
 from langfuse import Langfuse
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from app.ops import observability as obs_module
-from app.ops.config import OpsSettings
-from app.ops.llm import LITELLM_MODEL_METADATA_KEY
-from app.ops.observability import (
+from app.ops.core.config import OpsSettings
+from app.ops.infra import observability as obs_module
+from app.ops.infra.llm import LITELLM_MODEL_METADATA_KEY
+from app.ops.infra.observability import (
     LiteLLMAwareCallbackHandler,
     ObservabilityManager,
     normalize_model_name,

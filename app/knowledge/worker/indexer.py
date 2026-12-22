@@ -13,19 +13,19 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.knowledge.chunker import TextChunk, chunk_document
-from app.knowledge.models import RagChunk, SourceSyncState
-from app.knowledge.tokenizer import tokenize_for_index
+from app.knowledge.common.ml_client import EmbeddingsProtocol, MLServiceUnavailableError
+from app.knowledge.common.tokenizer import tokenize_for_index
+from app.knowledge.worker.chunker import TextChunk, chunk_document
+from app.knowledge.worker.models import RagChunk, SourceSyncState
 from app.shared.broker.protocol import (
     DeliveryContext,
     NonRetryableConsumerError,
     RequeueMessageError,
     RetryableConsumerError,
 )
-from app.shared.content import compute_content_hash, format_board_post_content
-from app.shared.enums import OpType, SourceType, SyncErrorCode, SyncStatus
-from app.shared.events import KnowledgeSyncEvent
-from app.shared.ml_client import EmbeddingsProtocol, MLServiceUnavailableError
+from app.shared.contracts.content import compute_content_hash, format_board_post_content
+from app.shared.contracts.enums import OpType, SourceType, SyncErrorCode, SyncStatus
+from app.shared.contracts.events import KnowledgeSyncEvent
 
 logger = logging.getLogger(__name__)
 

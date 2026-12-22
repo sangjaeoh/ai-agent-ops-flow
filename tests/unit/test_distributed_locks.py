@@ -9,9 +9,9 @@ from langchain_core.messages import AIMessageChunk
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import NoScriptError
 
-from app.ops.config import OpsSettings
-from app.ops.llm import ModelRouter
-from app.ops.locks import (
+from app.ops.core.config import OpsSettings
+from app.ops.infra.llm import ModelRouter
+from app.ops.infra.locks import (
     DEFAULT_LOCK_TTL_MS,
     InMemoryThreadLock,
     LockLease,

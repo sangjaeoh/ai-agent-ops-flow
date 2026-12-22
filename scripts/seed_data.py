@@ -22,9 +22,9 @@ from scripts._common import ROOT_DIR, ensure_root_on_sys_path, resolve_postgres_
 
 ensure_root_on_sys_path()
 
-from app.shared.content import compute_content_hash, format_board_post_content
-from app.shared.enums import OpType, SourceType
-from app.shared.events import (
+from app.shared.contracts.content import compute_content_hash, format_board_post_content
+from app.shared.contracts.enums import OpType, SourceType
+from app.shared.contracts.events import (
     EventMetadata,
     EventPayload,
     KnowledgeSyncEvent,

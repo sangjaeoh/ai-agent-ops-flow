@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from app.shared.config import BaseServiceSettings, validate_production_dsn
+from app.shared.runtime.config import BaseServiceSettings, validate_production_dsn
 
 _PG_SCHEMES = ("postgresql", "postgres", "postgresql+psycopg")
 _AMQP_SCHEMES = ("amqp", "amqps")

@@ -27,14 +27,14 @@ from app.shared.broker.protocol import (
     RequeueMessageError,
     RetryableConsumerError,
 )
-from app.shared.enums import SyncErrorCode
-from app.shared.events import (
+from app.shared.contracts.enums import SyncErrorCode
+from app.shared.contracts.events import (
     ROUTING_KEY_DELETE,
     ROUTING_KEY_UPSERT,
     KnowledgeSyncEvent,
     serialize_event_checked,
 )
-from app.shared.logging import trace_id_var
+from app.shared.runtime.logging import trace_id_var
 
 logger = logging.getLogger(__name__)
 

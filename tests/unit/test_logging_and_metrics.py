@@ -15,17 +15,23 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse, StreamingResponse
 from langchain_core.messages import AIMessageChunk
 
-from app.ops.config import OpsSettings
-from app.ops.llm import ModelRouter
-from app.ops.main import create_app
-from app.ops.metrics import (
+from app.ops.core.config import OpsSettings
+from app.ops.core.metrics import (
     HTTP_REQUEST_DURATION_BUCKETS,
     SSE_STREAM_DURATION_BUCKETS,
     SSE_TTFT_BUCKETS,
     MetricsRegistry,
 )
+from app.ops.infra.llm import ModelRouter
+from app.ops.main import create_app
 from app.ops.server import create_server
-from app.shared.logging import (
+from app.shared.http.middleware import (
+    DEFAULT_CSP_POLICY,
+    SecurityHeadersMiddleware,
+    TraceIdMiddleware,
+    resolve_trace_id,
+)
+from app.shared.runtime.logging import (
     REDACTED_VALUE,
     build_log_formatter,
     configure_logging,
@@ -33,7 +39,6 @@ from app.shared.logging import (
     thread_id_var,
     trace_id_var,
 )
-from app.shared.middleware import DEFAULT_CSP_POLICY, SecurityHeadersMiddleware, TraceIdMiddleware, resolve_trace_id
 from tests.conftest import FakeStreamingChatModel
 
 _HEX_32_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -199,10 +204,10 @@ class TestTraceIdMiddlewareSecurityHeadersAndEightMetrics:
 class TestMcpServerLoggingAndDbParity:
     @pytest.mark.skipif(not MCP_PYTHON.exists(), reason="mcp_server/.venv is not installed")
     def test_mcp_server_log_formatter_trace_id_and_db_parity(self) -> None:
-        from app.shared import logging as shared_logging
-        from app.shared import sqlalchemy as shared_sqlalchemy
-        from mcp_server import database as mcp_database
-        from mcp_server import log_config as mcp_log_config
+        from app.shared.db import sqlalchemy as shared_sqlalchemy
+        from app.shared.runtime import logging as shared_logging
+        from mcp_server.core import database as mcp_database
+        from mcp_server.core import logging as mcp_log_config
 
         assert mcp_log_config.REDACTED_VALUE == shared_logging.REDACTED_VALUE
         assert mcp_log_config._SENSITIVE_EXACT_KEYS == shared_logging._SENSITIVE_EXACT_KEYS
@@ -216,10 +221,10 @@ class TestMcpServerLoggingAndDbParity:
 
         probe = (
             "import json, logging\n"
-            "from mcp_server import server\n"
-            "from mcp_server.log_config import McpJsonFormatter, trace_id_var\n"
-            "server.get_http_headers = lambda: {'x-trace-id': 'ABCDEF0123456789ABCDEF0123456789'}\n"
-            "tid, tok = server._bind_request_trace_id()\n"
+            "from mcp_server.core import runtime as mcp_runtime\n"
+            "from mcp_server.core.logging import McpJsonFormatter, trace_id_var\n"
+            "mcp_runtime.get_http_headers = lambda: {'x-trace-id': 'ABCDEF0123456789ABCDEF0123456789'}\n"
+            "tid, tok = mcp_runtime.bind_request_trace_id()\n"
             "assert tid == 'abcdef0123456789abcdef0123456789'\n"
             "rec = logging.LogRecord('mcp_server.test', logging.INFO, 's.py', 1, 'ok', (), None)\n"
             "rec.event = 'mcp_ok'; rec.mcp_api_token = 'secret'\n"

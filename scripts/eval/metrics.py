@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from app.shared.retrieval_contracts import SearchItem, SearchResponse
+from app.shared.contracts.retrieval import SearchItem, SearchResponse
 
 
 def normalize_doc_key(item: SearchItem | dict[str, Any]) -> str:

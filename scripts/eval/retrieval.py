@@ -4,8 +4,8 @@ import time
 from collections.abc import Sequence
 from typing import Any
 
-from app.ops.retrieval_client import RetrievalClient
-from app.shared.retrieval_contracts import SearchResponse
+from app.ops.infra.retrieval_client import RetrievalClient
+from app.shared.contracts.retrieval import SearchResponse
 from scripts.eval.config import (
     NEGATIVE_ABSTENTION_MIN_RATE,
     REQUIRED_BUCKETS,

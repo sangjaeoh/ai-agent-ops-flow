@@ -6,22 +6,22 @@ import signal
 from contextlib import suppress
 from pathlib import Path
 
-from app.knowledge.config import (
+from app.knowledge.common.config import (
     KnowledgeWorkerSettings,
     get_knowledge_worker_settings,
     validate_worker_settings,
 )
+from app.knowledge.common.ml_client import LiteLLMEmbeddings
 from app.knowledge.worker.indexer import KnowledgeIndexer
 from app.shared.broker.protocol import QUEUE_DELETE, QUEUE_UPSERT
 from app.shared.broker.rabbitmq import RabbitMQEventConsumer
-from app.shared.heartbeat import touch_heartbeat_file
-from app.shared.logging import configure_logging
-from app.shared.ml_client import LiteLLMEmbeddings
-from app.shared.sqlalchemy import (
+from app.shared.db.sqlalchemy import (
     create_async_pg_engine,
     create_session_factory,
     probe_engine_startup,
 )
+from app.shared.runtime.heartbeat import touch_heartbeat_file
+from app.shared.runtime.logging import configure_logging
 
 logger = logging.getLogger(__name__)
 

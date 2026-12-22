@@ -4,17 +4,15 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from app.ops.auth import get_current_user, require_admin_key, validate_auth_settings
-from app.ops.config import OpsSettings
-from app.ops.errors import ApiError
+from app.ops.core.auth import get_current_user, require_admin_key, validate_auth_settings
+from app.ops.core.config import OpsSettings
 from app.ops.main import create_app
-from app.shared.content import (
+from app.shared.contracts.content import (
     compute_content_hash,
     format_board_post_content,
     normalize_content,
 )
-from app.shared.errors import register_common_error_handlers
-from app.shared.events import (
+from app.shared.contracts.events import (
     MAX_EVENT_PAYLOAD_BYTES,
     ROUTING_KEY_DELETE,
     ROUTING_KEY_UPSERT,
@@ -23,6 +21,7 @@ from app.shared.events import (
     KnowledgeSyncEvent,
     serialize_event_checked,
 )
+from app.shared.http.errors import ApiError, register_common_error_handlers
 
 
 class TestSharedEventsAndContent:

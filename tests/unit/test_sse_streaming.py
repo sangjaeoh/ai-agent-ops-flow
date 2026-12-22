@@ -21,24 +21,24 @@ from langchain_core.messages import (
 from psycopg_pool import PoolTimeout
 from starlette.requests import ClientDisconnect
 
-from app.ops.agent.graph import (
-    STREAMABLE_NODES,
-    extract_streamable_text,
-    make_approval_id,
-    should_stream_chunk,
-)
 from app.ops.chat import service as chat_service_module
 from app.ops.chat import sse as sse_module
+from app.ops.chat.agent.nodes.streaming import (
+    STREAMABLE_NODES,
+    extract_streamable_text,
+    should_stream_chunk,
+)
+from app.ops.chat.agent.nodes.tool_execution import make_approval_id
+from app.ops.chat.schemas import ChatResumeRequest
 from app.ops.chat.service import ChatService
 from app.ops.chat.sse import GraphStreamTranslator, create_sse_stream_response
 from app.ops.chat.sse_protocol import LockReleasingStreamingResponse
-from app.ops.config import OpsSettings
-from app.ops.domain.schemas import ChatResumeRequest
-from app.ops.llm import ModelRouter
-from app.ops.locks import InMemoryThreadLock, LockLease
+from app.ops.core.config import OpsSettings
+from app.ops.core.runtime import OpsRuntime
+from app.ops.infra.llm import ModelRouter
+from app.ops.infra.locks import InMemoryThreadLock, LockLease
 from app.ops.main import create_app
-from app.ops.runtime import OpsRuntime
-from app.shared.events import MAX_EVENT_PAYLOAD_BYTES, EventPayloadTooLargeError
+from app.shared.contracts.events import MAX_EVENT_PAYLOAD_BYTES, EventPayloadTooLargeError
 from tests.conftest import FakeStreamingChatModel
 from tests.helpers import parse_sse_events
 

@@ -11,8 +11,8 @@ import psycopg
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import dict_row
 
-from app.shared.config import BaseServiceSettings, validate_production_dsn
-from app.shared.logging import configure_logging
+from app.shared.runtime.config import BaseServiceSettings, validate_production_dsn
+from app.shared.runtime.logging import configure_logging
 
 logger = logging.getLogger(__name__)
 

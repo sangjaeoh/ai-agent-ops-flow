@@ -13,12 +13,12 @@ from langchain_core.exceptions import IncompleteStreamError
 from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError
 from starlette.types import Receive, Scope, Send
 
-from app.ops.config import OpsSettings
-from app.ops.domain.schemas import ErrorEventPayload
-from app.ops.errors import DB_POOL_TIMEOUT_ERRORS
-from app.ops.llm import LLMConfigurationError
-from app.ops.locks import LockLease, ThreadLock, release_lock_bounded
-from app.ops.metrics import MetricsRegistry
+from app.ops.chat.schemas import ErrorEventPayload
+from app.ops.core.config import OpsSettings
+from app.ops.core.errors import DB_POOL_TIMEOUT_ERRORS
+from app.ops.core.metrics import MetricsRegistry
+from app.ops.infra.llm import LLMConfigurationError
+from app.ops.infra.locks import LockLease, ThreadLock, release_lock_bounded
 
 logger = logging.getLogger(__name__)
 

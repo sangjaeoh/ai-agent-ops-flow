@@ -3,8 +3,8 @@ from __future__ import annotations
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
-from app.shared.enums import SyncErrorCode, SyncStatus
-from app.shared.retrieval_contracts import (
+from app.shared.contracts.enums import SyncErrorCode, SyncStatus
+from app.shared.contracts.retrieval import (
     KnowledgeSyncStatusResponse,
     SourceSyncStateSummary,
     WorkerSyncCounts,

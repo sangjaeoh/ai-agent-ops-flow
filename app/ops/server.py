@@ -8,9 +8,9 @@ from typing import Any
 import uvicorn
 from fastapi import FastAPI
 
-from app.ops.config import OpsSettings, get_ops_settings
+from app.ops.core.config import OpsSettings, get_ops_settings
 from app.ops.main import create_app
-from app.shared.logging import configure_logging
+from app.shared.runtime.logging import configure_logging
 
 logger = logging.getLogger(__name__)
 

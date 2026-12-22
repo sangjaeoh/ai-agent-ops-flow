@@ -6,8 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from app.knowledge.chunker import chunk_document
-from app.knowledge.tokenizer import (
+from app.knowledge.common.tokenizer import (
     build_tsquery,
     escape_like_pattern,
     extract_bigm_patterns,
@@ -16,12 +15,13 @@ from app.knowledge.tokenizer import (
     sanitize_tsquery_token,
     tokenize_for_index,
 )
-from app.shared.content import (
+from app.knowledge.worker.chunker import chunk_document
+from app.shared.contracts.content import (
     compute_content_hash,
     format_board_post_content,
     normalize_content,
 )
-from app.shared.events import (
+from app.shared.contracts.events import (
     MAX_EVENT_PAYLOAD_BYTES,
     EventMetadata,
     EventPayload,
@@ -143,7 +143,7 @@ class TestKoreanTokenizer:
         assert extract_bigm_patterns(raw) == []
 
     def test_get_kiwi_uses_cong_model_and_single_worker(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        import app.knowledge.tokenizer as tok_mod
+        import app.knowledge.common.tokenizer as tok_mod
 
         captured_kwargs: dict[str, object] = {}
 

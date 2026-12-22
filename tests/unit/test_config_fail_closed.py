@@ -13,21 +13,22 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from app.knowledge.config import (
+from app.knowledge.common.config import (
     KnowledgeWorkerSettings,
     RetrievalSettings,
     validate_retrieval_settings,
     validate_worker_settings,
 )
+from app.ops.chat.repository import list_chat_history
 from app.ops.chat.sse import compute_recursion_limit
-from app.ops.config import OpsSettings
-from app.ops.domain.repository import list_active_policies, list_chat_history
-from app.ops.llm import ModelRouter
-from app.ops.mcp_client import McpClient
-from app.ops.retrieval_client import RetrievalClient
+from app.ops.core.config import OpsSettings
+from app.ops.infra.llm import ModelRouter
+from app.ops.infra.mcp_client import McpClient
+from app.ops.infra.retrieval_client import RetrievalClient
+from app.ops.policies.repository import list_active_policies
 from app.relay.config import RelaySettings, validate_relay_settings
-from app.shared import config as shared_config
-from app.shared.config import (
+from app.shared.runtime import config as shared_config
+from app.shared.runtime.config import (
     BaseServiceSettings,
     validate_production_dsn,
     validate_production_redis_url,
@@ -171,7 +172,7 @@ class TestServiceFailClosedMatrix:
                 [
                     str(MCP_PYTHON),
                     "-c",
-                    "from mcp_server.server import McpServerSettings, validate_mcp_settings; validate_mcp_settings(McpServerSettings(_env_file=None))",
+                    "from mcp_server.core.config import McpServerSettings, validate_mcp_settings; validate_mcp_settings(McpServerSettings(_env_file=None))",
                 ],
                 cwd=str(ROOT_DIR),
                 env={**os.environ, "APP_ENV": "prod"},
@@ -270,9 +271,9 @@ class TestRuntimeContractsComposeAndStaticHygiene:
             assert len(await list_active_policies(_Sess([pol]), limit=1)) == 1  # type: ignore[arg-type]
 
     def test_compose_env_example_parity_and_static_xss_emp001_hygiene(self) -> None:
-        from app.ops.domain.schemas import PostCategory
-        from app.shared.events import EventPayloadTooLargeError
-        from app.shared.version import APP_VERSION
+        from app.ops.posts.schemas import PostCategory
+        from app.shared.contracts.events import EventPayloadTooLargeError
+        from app.shared.runtime.version import APP_VERSION
         from scripts import prepare_infinity_onnx, seed_data
 
         pyproject = tomllib.loads((ROOT_DIR / "pyproject.toml").read_text(encoding="utf-8"))
@@ -319,7 +320,7 @@ class TestRuntimeContractsComposeAndStaticHygiene:
                 [
                     str(MCP_PYTHON),
                     "-c",
-                    "import json; from mcp_server.tools.rdb_tools import ALLOWED_BOARD_CATEGORIES; print(json.dumps(sorted(ALLOWED_BOARD_CATEGORIES)))",
+                    "import json; from mcp_server.tools.rdb import ALLOWED_BOARD_CATEGORIES; print(json.dumps(sorted(ALLOWED_BOARD_CATEGORIES)))",
                 ],
                 cwd=str(ROOT_DIR),
                 capture_output=True,

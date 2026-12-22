@@ -16,10 +16,10 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel
 from redis import asyncio as redis_asyncio
 
-from app.ops.agent.tools import wrap_send_team_webhook_tool
-from app.ops.config import OpsSettings
-from app.ops.llm import ModelRouter
-from app.ops.locks import RedisThreadLock, lock_key_for_thread
+from app.ops.chat.agent.tools import wrap_send_team_webhook_tool
+from app.ops.core.config import OpsSettings
+from app.ops.infra.llm import ModelRouter
+from app.ops.infra.locks import RedisThreadLock, lock_key_for_thread
 from app.ops.main import create_app
 from tests.conftest import FakeStreamingChatModel
 from tests.helpers import ScriptedChatModel, parse_sse_events
@@ -190,8 +190,8 @@ async def test_local_sigterm_lame_duck_ready_503_and_active_sse_drain(
     child_code = """
 import os
 from langchain_core.messages import AIMessageChunk
-from app.ops.config import OpsSettings
-from app.ops.llm import ModelRouter
+from app.ops.core.config import OpsSettings
+from app.ops.infra.llm import ModelRouter
 from app.ops.main import create_app
 from app.ops.server import create_server
 from tests.conftest import FakeStreamingChatModel

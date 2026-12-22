@@ -13,10 +13,12 @@ from mcp.types import CallToolResult, TextContent
 from openai import APIError, APIStatusError
 from pydantic import BaseModel
 
-from app.ops.agent.graph import build_ops_graph, should_stream_chunk, trim_conversation_window
-from app.ops.agent.prompts import PROMPT_VERSIONS, build_ops_system_prompt
-from app.ops.agent.state import AgentContext, AgentNode
-from app.ops.agent.tools import (
+from app.ops.chat.agent.graph import build_ops_graph
+from app.ops.chat.agent.nodes.reasoning import trim_conversation_window
+from app.ops.chat.agent.nodes.streaming import should_stream_chunk
+from app.ops.chat.agent.prompts import PROMPT_VERSIONS, build_ops_system_prompt
+from app.ops.chat.agent.state import AgentContext, AgentNode
+from app.ops.chat.agent.tools import (
     NO_RELEVANT_DOCUMENTS_SIGNAL,
     RAG_SERVICE_UNAVAILABLE_SIGNAL,
     bind_tool_context,
@@ -25,13 +27,13 @@ from app.ops.agent.tools import (
     wrap_untrusted_retrieved_data,
 )
 from app.ops.chat.sse_protocol import is_stream_interruption_error
-from app.ops.config import OpsSettings
-from app.ops.llm import ModelRouter
-from app.ops.mcp_client import McpClient, mcp_transport_error_interceptor
-from app.ops.metrics import MetricsRegistry
-from app.ops.retrieval_client import RetrievalServiceUnavailableError
-from app.shared.enums import RetrievalSignal, SearchMode, SourceType
-from app.shared.retrieval_contracts import SearchItem, SearchResponse
+from app.ops.core.config import OpsSettings
+from app.ops.core.metrics import MetricsRegistry
+from app.ops.infra.llm import ModelRouter
+from app.ops.infra.mcp_client import McpClient, mcp_transport_error_interceptor
+from app.ops.infra.retrieval_client import RetrievalServiceUnavailableError
+from app.shared.contracts.enums import RetrievalSignal, SearchMode, SourceType
+from app.shared.contracts.retrieval import SearchItem, SearchResponse
 from tests.helpers import FakeRetrievalClient, ScriptedChatModel
 
 

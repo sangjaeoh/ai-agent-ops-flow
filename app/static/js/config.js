@@ -23,7 +23,7 @@ export function utf8ByteLength(text) {
 
 /**
  * Estimates the serialized UTF-8 JSON envelope size matching
- * `app.shared.events.KnowledgeSyncEvent` against `MAX_PAYLOAD_BYTES` (204,800 B).
+ * `app.shared.contracts.events.KnowledgeSyncEvent` against `MAX_PAYLOAD_BYTES` (204,800 B).
  */
 export function estimateEventEnvelopeBytes({
   sourceType = "BOARD_POST",

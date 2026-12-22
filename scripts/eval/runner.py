@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from app.shared.version import APP_VERSION_SHORT
+from app.shared.runtime.version import APP_VERSION_SHORT
 from scripts.eval.config import (
     DEFAULT_GOLDEN_SET_PATH,
     _BenchmarkEnvSettings,

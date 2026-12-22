@@ -19,12 +19,12 @@ import pytest
 from langchain_core.messages import AIMessage
 from psycopg import errors as pg_errors
 
-from app.ops.agent.graph import make_approval_id
-from app.ops.config import OpsSettings
-from app.ops.llm import ModelRouter
+from app.ops.chat.agent.nodes.tool_execution import make_approval_id
+from app.ops.core.config import OpsSettings
+from app.ops.infra.llm import ModelRouter
+from app.ops.infra.mcp_client import McpClient
 from app.ops.main import create_app
-from app.ops.mcp_client import McpClient
-from mcp_server.tools.external_tools import (
+from mcp_server.tools.external import (
     get_kr_holidays_and_workdays_impl,
     send_team_webhook_impl,
 )
@@ -248,7 +248,7 @@ async def test_mcp_server_bearer_auth_health_bypass_and_prod_token_guard(
             [
                 str(MCP_PYTHON),
                 "-c",
-                "from mcp_server.server import McpServerSettings, validate_mcp_settings; "
+                "from mcp_server.core.config import McpServerSettings, validate_mcp_settings; "
                 "validate_mcp_settings(McpServerSettings())",
             ],
             cwd=str(ROOT_DIR),
@@ -671,8 +671,9 @@ async def test_mcp_ready_503_zero_prepared_statements_and_views_information_sche
     # 1. Verify /ready returns 503 + Retry-After: 5 with sanitized reason (no DSN/host leak) inside mcp_server/.venv
     ready_503_script = (
         "import asyncio, httpx\n"
-        "from mcp_server.database import check_mcp_engine_health, create_mcp_engine\n"
-        "from mcp_server.server import McpServerSettings, create_mcp_server\n"
+        "from mcp_server.core.database import check_mcp_engine_health, create_mcp_engine\n"
+        "from mcp_server.core.config import McpServerSettings\n"
+        "from mcp_server.server import create_mcp_server\n"
         "async def run():\n"
         "    mcp = create_mcp_server(McpServerSettings(mcp_api_token='tok-ready-test'))\n"
         "    http_app = mcp.http_app(stateless_http=True)\n"
@@ -707,7 +708,7 @@ async def test_mcp_ready_503_zero_prepared_statements_and_views_information_sche
     prep_script = (
         "import asyncio, os\n"
         "from sqlalchemy import text\n"
-        "from mcp_server.database import check_mcp_engine_health, create_mcp_engine\n"
+        "from mcp_server.core.database import check_mcp_engine_health, create_mcp_engine\n"
         "async def run():\n"
         "    engine = create_mcp_engine(os.environ['MCP_READONLY_DB_DSN'], pool_size=2, max_overflow=2)\n"
         "    try:\n"
@@ -734,10 +735,10 @@ async def test_mcp_ready_503_zero_prepared_statements_and_views_information_sche
     )
     assert proc_prep.returncode == 0, f"mcp prepared_statements probe failed:\n{proc_prep.stdout}\n{proc_prep.stderr}"
 
-    # 3. Guard against schema drift for Alembic-excluded mcp_server/views.py VIEW 3종
+    # 3. Guard against schema drift for Alembic-excluded mcp_server/core/views.py VIEW 3종
     from sqlalchemy import BigInteger, Date, DateTime, Integer, Numeric, String
 
-    from mcp_server.views import ops_views_metadata
+    from mcp_server.core.views import ops_views_metadata
 
     def _udt_for_col(col_type: object) -> str:
         if isinstance(col_type, BigInteger):

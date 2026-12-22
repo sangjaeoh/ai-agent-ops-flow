@@ -4,13 +4,13 @@ import pytest
 from pgvector import Vector
 
 from app.knowledge.api.retriever import PostgresHybridRetriever, build_hybrid_rrf_sql
-from app.knowledge.tokenizer import build_tsquery, extract_bigm_patterns
+from app.knowledge.common.tokenizer import build_tsquery, extract_bigm_patterns
 from app.knowledge.worker.indexer import KnowledgeIndexer
 from app.relay.worker import OutboxRelay
 from app.shared.broker.protocol import QUEUE_UPSERT
 from app.shared.broker.rabbitmq import RabbitMQEventConsumer, RabbitMQEventPublisher
-from app.shared.database import create_knowledge_pool
-from app.shared.sqlalchemy import create_async_pg_engine, create_session_factory
+from app.shared.db.pool import create_knowledge_pool
+from app.shared.db.sqlalchemy import create_async_pg_engine, create_session_factory
 from scripts.eval_benchmark import compute_hit_at_k, compute_mrr
 from scripts.seed_data import seed_database
 from tests.conftest import FakeEmbeddings, FakeReranker

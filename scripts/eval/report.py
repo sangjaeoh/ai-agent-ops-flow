@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.shared.version import APP_VERSION_SHORT
+from app.shared.runtime.version import APP_VERSION_SHORT
 from scripts.eval.config import REQUIRED_BUCKETS, SEARCH_MODES
 
 

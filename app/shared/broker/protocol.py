@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
-from app.shared.events import KnowledgeSyncEvent
+from app.shared.contracts.events import KnowledgeSyncEvent
 
 EXCHANGE_KNOWLEDGE_EVENTS = "ops.knowledge.events"
 QUEUE_UPSERT = "rag.index.upsert"

@@ -9,12 +9,12 @@ from app.relay.config import RelaySettings, get_relay_settings, validate_relay_s
 from app.relay.worker import OutboxRelay
 from app.shared.broker.protocol import EventPublisher
 from app.shared.broker.rabbitmq import RabbitMQEventPublisher
-from app.shared.logging import configure_logging
-from app.shared.sqlalchemy import (
+from app.shared.db.sqlalchemy import (
     create_async_pg_engine,
     create_session_factory,
     probe_engine_startup,
 )
+from app.shared.runtime.logging import configure_logging
 
 logger = logging.getLogger(__name__)
 

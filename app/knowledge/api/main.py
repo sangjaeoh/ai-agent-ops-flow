@@ -17,30 +17,30 @@ from app.knowledge.api.retriever import (
     PostgresHybridRetriever,
 )
 from app.knowledge.api.sync_status import get_knowledge_sync_status
-from app.knowledge.config import (
+from app.knowledge.common.config import (
     RetrievalSettings,
     get_retrieval_settings,
     validate_retrieval_settings,
 )
-from app.shared.database import check_db_health, create_knowledge_pool
-from app.shared.enums import SearchMode
-from app.shared.errors import ApiError, register_common_error_handlers
-from app.shared.logging import configure_logging
-from app.shared.middleware import SecurityHeadersMiddleware, TraceIdMiddleware
-from app.shared.ml_client import (
+from app.knowledge.common.ml_client import (
     EmbeddingsProtocol,
     LiteLLMEmbeddings,
     LiteLLMReranker,
     MLServiceUnavailableError,
     RerankerProtocol,
 )
-from app.shared.retrieval_contracts import (
+from app.shared.contracts.enums import SearchMode
+from app.shared.contracts.retrieval import (
     KnowledgeSyncStatusResponse,
     SearchItem,
     SearchRequest,
     SearchResponse,
 )
-from app.shared.version import APP_VERSION
+from app.shared.db.pool import check_db_health, create_knowledge_pool
+from app.shared.http.errors import ApiError, register_common_error_handlers
+from app.shared.http.middleware import SecurityHeadersMiddleware, TraceIdMiddleware
+from app.shared.runtime.logging import configure_logging
+from app.shared.runtime.version import APP_VERSION
 
 logger = logging.getLogger(__name__)
 

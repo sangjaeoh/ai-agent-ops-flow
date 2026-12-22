@@ -23,8 +23,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 
-from app.knowledge.models import KnowledgeBase
-from app.shared.sqlalchemy import (
+from app.knowledge.worker.models import KnowledgeBase
+from app.shared.db.sqlalchemy import (
     check_engine_health,
     create_async_pg_engine,
     probe_engine_startup,

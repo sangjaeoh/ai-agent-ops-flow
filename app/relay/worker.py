@@ -15,16 +15,16 @@ from sqlalchemy import CursorResult, and_, case, func, or_, select, tuple_, upda
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.shared.broker.protocol import EventPublisher
-from app.shared.enums import OpType, OutboxStatus, SourceType
-from app.shared.events import (
+from app.shared.contracts.enums import OpType, OutboxStatus, SourceType
+from app.shared.contracts.events import (
     EventPayload,
     EventPayloadTooLargeError,
     KnowledgeSyncEvent,
     serialize_event_checked,
 )
-from app.shared.heartbeat import touch_heartbeat_file
-from app.shared.logging import trace_id_var
-from app.shared.outbox_model import DomainOutbox
+from app.shared.db.outbox import DomainOutbox
+from app.shared.runtime.heartbeat import touch_heartbeat_file
+from app.shared.runtime.logging import trace_id_var
 
 logger = logging.getLogger(__name__)
 

@@ -8,12 +8,12 @@ from typing import Any
 from fastapi import status
 from langchain_core.messages import AIMessage
 
-from app.ops.agent.graph import extract_streamable_text
-from app.ops.agent.state import AgentNode
-from app.ops.domain.schemas import ApprovalRequiredEventPayload
-from app.ops.errors import ApiError
-from app.ops.observability import ObservabilityManager
-from app.shared.logging import trace_id_var
+from app.ops.chat.agent.nodes.streaming import extract_streamable_text
+from app.ops.chat.agent.state import AgentNode
+from app.ops.chat.schemas import ApprovalRequiredEventPayload
+from app.ops.infra.observability import ObservabilityManager
+from app.shared.http.errors import ApiError
+from app.shared.runtime.logging import trace_id_var
 
 _W3C_TRACE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 

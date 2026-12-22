@@ -16,7 +16,7 @@ from scripts._common import (
 
 ensure_root_on_sys_path()
 
-from app.shared.enums import SearchMode  # noqa: E402
+from app.shared.contracts.enums import SearchMode  # noqa: E402
 
 DEFAULT_GOLDEN_SET_PATH = ROOT_DIR / "data" / "eval_golden_set.json"
 

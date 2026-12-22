@@ -10,9 +10,9 @@ from pgvector import Vector
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
-from app.knowledge.tokenizer import build_tsquery, extract_bigm_patterns
-from app.shared.enums import RetrievalSignal, SearchMode, SourceType
-from app.shared.ml_client import EmbeddingsProtocol, MLServiceUnavailableError, RerankerProtocol
+from app.knowledge.common.ml_client import EmbeddingsProtocol, MLServiceUnavailableError, RerankerProtocol
+from app.knowledge.common.tokenizer import build_tsquery, extract_bigm_patterns
+from app.shared.contracts.enums import RetrievalSignal, SearchMode, SourceType
 
 DEFAULT_SEARCH_TIMEOUT_SEC = 14.5
 DEFAULT_RERANK_MIN_REMAINING_SEC = 1.0

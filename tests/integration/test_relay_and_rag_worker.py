@@ -14,10 +14,11 @@ import httpx
 import pytest
 
 from app.knowledge.api.main import create_retrieval_app
-from app.knowledge.config import KnowledgeWorkerSettings, validate_worker_settings
+from app.knowledge.common.config import KnowledgeWorkerSettings, validate_worker_settings
+from app.knowledge.common.ml_client import MLServiceUnavailableError
 from app.knowledge.worker.indexer import KnowledgeIndexer
+from app.ops.infra.retrieval_client import RetrievalClient
 from app.ops.main import create_app
-from app.ops.retrieval_client import RetrievalClient
 from app.relay.config import RelaySettings
 from app.relay.main import run_relay
 from app.relay.worker import OutboxRelay
@@ -31,18 +32,17 @@ from app.shared.broker.protocol import (
     DeliveryContext,
 )
 from app.shared.broker.rabbitmq import RabbitMQEventConsumer, RabbitMQEventPublisher, declare_knowledge_topology
-from app.shared.content import compute_content_hash
-from app.shared.database import create_knowledge_pool, create_ops_pool
-from app.shared.events import (
+from app.shared.contracts.content import compute_content_hash
+from app.shared.contracts.events import (
     MAX_EVENT_PAYLOAD_BYTES,
     EventMetadata,
     EventPayload,
     KnowledgeSyncEvent,
     serialize_event_checked,
 )
-from app.shared.logging import trace_id_var
-from app.shared.ml_client import MLServiceUnavailableError
-from app.shared.sqlalchemy import create_async_pg_engine, create_session_factory
+from app.shared.db.pool import create_knowledge_pool, create_ops_pool
+from app.shared.db.sqlalchemy import create_async_pg_engine, create_session_factory
+from app.shared.runtime.logging import trace_id_var
 from tests.conftest import FakeEmbeddings, FakeReranker
 from tests.integration.helpers import (
     ADMIN_HEADERS,

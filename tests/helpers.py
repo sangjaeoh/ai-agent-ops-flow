@@ -10,8 +10,8 @@ from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from pydantic import Field
 
-from app.shared.enums import SearchMode
-from app.shared.retrieval_contracts import SearchResponse
+from app.shared.contracts.enums import SearchMode
+from app.shared.contracts.retrieval import SearchResponse
 
 
 def parse_sse_events(body: str) -> list[tuple[str, dict[str, Any]]]:

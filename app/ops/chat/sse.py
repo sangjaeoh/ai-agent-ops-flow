@@ -12,14 +12,21 @@ from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.ops.agent.graph import (
-    AgentContext,
-    should_stream_chunk,
-)
-from app.ops.agent.prompts import PROMPT_VERSIONS
+from app.ops.chat.agent.nodes.streaming import should_stream_chunk
+from app.ops.chat.agent.prompts import PROMPT_VERSIONS
+from app.ops.chat.agent.state import AgentContext
 from app.ops.chat.guards import (
     extract_final_ai_text,
     extract_interrupt_payload,
+)
+from app.ops.chat.repository import insert_chat_audit_log
+from app.ops.chat.schemas import (
+    DoneEventPayload,
+    ErrorEventPayload,
+    SourceItemPayload,
+    SourcesEventPayload,
+    StatusEventPayload,
+    TokenEventPayload,
 )
 from app.ops.chat.sse_protocol import (
     LockReleasingStreamingResponse,
@@ -28,21 +35,12 @@ from app.ops.chat.sse_protocol import (
     format_sse,
     is_stream_interruption_error,
 )
-from app.ops.domain.repository import insert_chat_audit_log
-from app.ops.domain.schemas import (
-    DoneEventPayload,
-    ErrorEventPayload,
-    SourceItemPayload,
-    SourcesEventPayload,
-    StatusEventPayload,
-    TokenEventPayload,
-)
-from app.ops.errors import DB_POOL_TIMEOUT_ERRORS
-from app.ops.locks import LockLease
-from app.ops.metrics import MetricsRegistry
-from app.ops.runtime import OpsRuntime
-from app.shared.logging import thread_id_var, trace_id_var
-from app.shared.version import APP_VERSION_SHORT
+from app.ops.core.errors import DB_POOL_TIMEOUT_ERRORS
+from app.ops.core.metrics import MetricsRegistry
+from app.ops.core.runtime import OpsRuntime
+from app.ops.infra.locks import LockLease
+from app.shared.runtime.logging import thread_id_var, trace_id_var
+from app.shared.runtime.version import APP_VERSION_SHORT
 
 logger = logging.getLogger(__name__)
 

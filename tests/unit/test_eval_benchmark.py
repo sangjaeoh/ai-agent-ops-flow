@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from app.shared.enums import RetrievalSignal, SearchMode, SourceType
-from app.shared.retrieval_contracts import SearchItem, SearchResponse
+from app.shared.contracts.enums import RetrievalSignal, SearchMode, SourceType
+from app.shared.contracts.retrieval import SearchItem, SearchResponse
 from scripts.eval_benchmark import (
     DEFAULT_GOLDEN_SET_PATH,
     NEGATIVE_ABSTENTION_MIN_RATE,

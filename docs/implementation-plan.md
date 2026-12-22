@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 | :--- | :--- |
-| **Package Release** | `v0.1.0` (`pyproject.toml`, `mcp_server/pyproject.toml`, `app/shared/version.py`) |
+| **Package Release** | `v0.1.0` (`pyproject.toml`, `mcp_server/pyproject.toml`, `app/shared/runtime/version.py`) |
 | **Architecture Generation** | `v4.1` (3단계 뺄셈 단순화 정렬 완료) |
 | **Status** | `Implemented` |
 | **Last Updated** | `2026-12-22` |
@@ -43,57 +43,66 @@ ai-agent-ops-flow/
 │   │   └── litellm_config.yaml                   # Config-Only + Redis DB1, 단일 ops-chat/ops-chat-fallback(drop_params: true), ML num_retries=0
 │   └── rabbitmq/rabbitmq.conf                    # vm_memory_high_watermark.absolute = 256MiB
 ├── migrations/
-│   ├── env.py                                    # 동기 NullPool Alembic 환경(SET LOCAL lock_timeout='5s', include_name/object 2중 필터)
+│   ├── env.py                                    # 동기 NullPool Alembic 환경(OpsBase 5모델 슬라이스 명시 등록, SET LOCAL lock_timeout='5s', include_name/object 2중 필터)
 │   ├── script.py.mako                            # Alembic 리비전 템플릿
 │   ├── versions/0001_v4_0_baseline.py            # ops.*(5테이블+VIEW 3종) & knowledge.*(2테이블+Partial Index 3종) 베이스라인 (무수정 보존)
 │   └── runner.py                                 # 단일 부트스트랩 진입점(지연 alembic import + 레거시 stamp + AsyncPostgresSaver setup + Role REVOKE/GRANT)
 ├── app/
-│   ├── shared/                                   # 4개 app/ 서비스 공통 (sqlalchemy/금지 모듈 6종 top-level import 금지)
-│   │   ├── version.py                            # 패키지 릴리스 버전 정본(APP_VERSION = "0.1.0", APP_VERSION_SHORT = "v0.1")
-│   │   ├── heartbeat.py                          # 워커·릴레이 파일 기반 헬스체크 하트비트 유틸리티
-│   │   ├── config.py                             # BaseServiceSettings (app_env, log_level, log_format, service_name)
-│   │   ├── enums.py                              # 서비스 간 공유 StrEnum 7종(SourceType, OpType, OutboxStatus, SyncStatus 등)
-│   │   ├── retrieval_contracts.py                # retrieval-service <-> api 정본 Pydantic DTO 6종(SearchRequest/Response 등)
-│   │   ├── outbox_model.py                       # 순수 SQLAlchemy OpsBase & DomainOutbox(outbox-relay의 app.ops 비의존 보장)
-│   │   ├── logging.py                            # structlog ProcessorFormatter(민감 키·DSN/비밀번호전용 Redis 마스킹, Uvicorn JSON 통합, X-Trace-Id 훅)
-│   │   ├── errors.py                             # 공통 ApiError, 상태코드 매핑, 구조화 422 포매터, 전역 500 JSON 안전망
-│   │   ├── middleware.py                         # 순수 ASGI TraceIdMiddleware(W3C 32-hex 정규화 + on_request_complete 훅) & SecurityHeadersMiddleware
-│   │   ├── database.py                           # 순수 psycopg_pool 예외(langgraph_pool, knowledge_pool, 테스트 전용 ops_pool)
-│   │   ├── sqlalchemy.py                         # 공유 SQLAlchemy 2.0 AsyncEngine 팩토리(prepare_threshold=None, query_cache_size=200)
-│   │   ├── content.py                            # normalize_content, compute_content_hash, format_board_post_content
-│   │   ├── events.py                             # KnowledgeSyncEvent, 200KiB UTF-8 단일 검증기(serialize_event_checked)
-│   │   ├── ml_client.py                          # EmbeddingsProtocol/RerankerProtocol(langchain_core 비의존), _LiteLLMHttpTransport 합성, LiteLLMEmbeddings/Reranker
+│   ├── shared/                                   # 다중 서비스 공용 (모든 __init__.py 빈 파일 유지 -> 교차 로드 차단)
+│   │   ├── contracts/                            # 순수 서비스 간 계약 (stdlib + pydantic 전용)
+│   │   │   ├── content.py                        # normalize_content, compute_content_hash, format_board_post_content
+│   │   │   ├── enums.py                          # 서비스 간 공유 StrEnum 7종(SourceType, OpType, OutboxStatus, SyncStatus 등)
+│   │   │   ├── events.py                         # KnowledgeSyncEvent, 200KiB UTF-8 단일 검증기(serialize_event_checked)
+│   │   │   └── retrieval.py                      # retrieval-service <-> api 정본 Pydantic DTO 6종(SearchRequest/Response 등)
+│   │   ├── runtime/                              # 전 서비스 공용 경량 런타임 기반 (fastapi/sqlalchemy/pgvector 비의존)
+│   │   │   ├── config.py                         # BaseServiceSettings, KST, Fail-Closed DSN/URL/시크릿 검증
+│   │   │   ├── heartbeat.py                      # 워커·릴레이 파일 기반 헬스체크 하트비트 유틸리티
+│   │   │   ├── logging.py                        # structlog ProcessorFormatter(민감 키·DSN/비밀번호전용 Redis 마스킹, Uvicorn JSON 통합, X-Trace-Id 훅)
+│   │   │   └── version.py                        # 패키지 릴리스 버전 정본(APP_VERSION = "0.1.0", APP_VERSION_SHORT = "v0.1")
+│   │   ├── http/                                 # HTTP/ASGI 서비스 전용 (api, retrieval-service 전용; relay/rag-worker 미임포트)
+│   │   │   ├── errors.py                         # 공통 ApiError, 상태코드 매핑, 구조화 422 포매터, 전역 500 JSON 안전망
+│   │   │   └── middleware.py                     # 순수 ASGI TraceIdMiddleware(W3C 32-hex 정규화 + on_request_complete 훅) & SecurityHeadersMiddleware
+│   │   ├── db/                                   # DB 접근 기반 (db/__init__.py 빈 파일 엄수: sqlalchemy <-> psycopg_pool 격리)
+│   │   │   ├── outbox.py                         # 순수 SQLAlchemy OpsBase & DomainOutbox(outbox-relay의 app.ops 비의존 보장)
+│   │   │   ├── pool.py                           # 순수 psycopg_pool 예외(langgraph_pool, knowledge_pool, 테스트 전용 ops_pool)
+│   │   │   └── sqlalchemy.py                     # 공유 SQLAlchemy 2.0 AsyncEngine 팩토리(prepare_threshold=None, query_cache_size=200)
 │   │   └── broker/{protocol,rabbitmq}.py         # EventPublisher/EventConsumer Protocol + aio-pika 지연 import 5-큐 어댑터(0.5s nack 백오프)
-│   ├── ops/                                      # api 주 패키지 (6종+alembic+pgvector 미로드)
-│   │   ├── config.py                             # OpsSettings(llm_chat_alias, chat_history_window_turns=8, lock_ttl_ms=120_000, shutdown 예산 73s<=85s)
-│   │   ├── runtime.py                            # 영속 OpsRuntime 컨테이너(app.state.runtime 단일 바인딩, 조기 SIGTERM, 73s<90s 종료)
-│   │   ├── dependencies.py                       # FastAPI Depends OpsRuntimeDep, ChatServiceDep, 3-Tier 세션 수명주기
-│   │   ├── errors.py                             # DB_POOL_TIMEOUT_ERRORS 이중 매핑(503 db_pool_exhausted), 404/409 전역 핸들러
+│   ├── ops/                                      # api 주 패키지 (Vertical Slice + core + infra, 슬라이스 간 교차 import 0건)
+│   │   ├── main.py                               # 순수 Composition Root(라우터 조합, SecurityHeaders/TraceId 미들웨어, /static, /)
 │   │   ├── server.py                             # PID 1 DrainingUvicornServer(선행 configure_logging, 지연 create_app, log_config=None, lame_duck=5, graceful=60)
-│   │   ├── main.py                               # 사이드이펙트 없는 FastAPI 앱 팩토리, SecurityHeaders/TraceId 미들웨어, /static 정적 마운트
-│   │   ├── auth.py                               # X-User-Id(길이<=64·제어문자 차단), X-Admin-Key(공백 정규화), APP_ENV=production fail-closed 검증
-│   │   ├── locks.py                              # ThreadLock Protocol, RedisThreadLock(EVALSHA Lua CAS, TTL 120s), release_lock_bounded
-│   │   ├── llm.py                                # LiteLLMChatOpenAI(max_retries=0, **kwargs, httpx.Limits) & ModelRouter(chat_model, get_chat_model)
-│   │   ├── observability.py                      # ~166줄 비침투 Langfuse v5 어댑터(ObservabilityManager.trace_span, LiteLLMAwareCallbackHandler, model_copy)
-│   │   ├── metrics.py                            # prometheus-client MetricsRegistry(8종 지표: Gauge 1 + Counter 4 + REST/SSE/TTFT Histogram 3)
-│   │   ├── retrieval_client.py                   # retrieval-service:8002 순수 HTTP 클라이언트(Bearer, X-Trace-Id)
-│   │   ├── mcp_client.py                         # MultiServerMCPClient(Streamable HTTP, transport 오류 인터셉터)
-│   │   ├── domain/
-│   │   │   ├── {models,schemas,repository}.py    # OpsBase 5테이블(outbox_model 재노출) + Pydantic 스키마(Status/Done 단순 계약) + 호환 파사드 repository.py
-│   │   │   └── repositories/{__init__,outbox,posts,policies,audit}.py # 도메인별 AsyncSession 저장소 분할(목록 상한 DEFAULT_LIST_LIMIT=500 문서화)
-│   │   ├── chat/{__init__,guards,service,sse_protocol,sse}.py # IDOR/draining 가드 + ChatService + compute_recursion_limit + LockReleasingStreamingResponse + sse.py trace_span 단일 진입점
-│   │   ├── agent/
-│   │   │   ├── {state,prompts,tools,graph}.py   # 5노드 AgentNode(StrEnum), PROMPT_VERSIONS={"ops":"v1"}, </untrusted_retrieved_data> 이스케이프, build_ops_graph
-│   │   │   └── nodes/{__init__,streaming,tool_execution,reasoning}.py # trim_conversation_window(8턴 경계 안전), tool_calls 중간발화 억제, asyncio.gather 병렬 Read, HITL Write 1건 pop
-│   │   └── api/v1/{chat,posts,policies,rag,metrics}.py # 얇은 HTTP 라우터 계층
-│   ├── relay/{config,worker,main}.py             # outbox-relay 데몬(shared/outbox_model DomainOutbox 사용, SQLAlchemy 1+1, SKIP LOCKED CTE, payload_json=NULL)
+│   │   ├── core/                                 # 앱 공통 플랫폼·DI·보안·예외·메트릭·아웃박스
+│   │   │   ├── auth.py                           # X-User-Id(길이<=64·제어문자 차단), X-Admin-Key(공백 정규화), APP_ENV=production fail-closed 검증
+│   │   │   ├── config.py                         # OpsSettings(llm_chat_alias, chat_history_window_turns=8, lock_ttl_ms=120_000, shutdown 예산 73s<=85s)
+│   │   │   ├── dependencies.py                   # FastAPI Depends OpsRuntimeDep, 3-Tier 세션 수명주기, require_not_draining
+│   │   │   ├── errors.py                         # RepositoryNotFoundError, OptimisticLockConflictError, DB_POOL_TIMEOUT_ERRORS(503), 전역 핸들러
+│   │   │   ├── metrics.py                        # prometheus-client MetricsRegistry(8종 지표: Gauge 1 + Counter 4 + REST/SSE/TTFT Histogram 3)
+│   │   │   ├── outbox.py                         # DomainOutbox 트랜잭션 적재(200KiB 사전 검사) 및 적체 집계 헬퍼
+│   │   │   └── runtime.py                        # 영속 OpsRuntime 컨테이너(app.state.runtime 단일 바인딩, 조기 SIGTERM, 73s<90s 종료)
+│   │   ├── infra/                                # 외부 시스템 / AI 인프라 어댑터
+│   │   │   ├── llm.py                            # LiteLLMChatOpenAI(max_retries=0, **kwargs, httpx.Limits) & ModelRouter(chat_model, get_chat_model)
+│   │   │   ├── locks.py                          # ThreadLock Protocol, RedisThreadLock(EVALSHA Lua CAS, TTL 120s), release_lock_bounded
+│   │   │   ├── mcp_client.py                     # MultiServerMCPClient(Streamable HTTP, transport 오류 인터셉터)
+│   │   │   ├── observability.py                  # ~166줄 비침투 Langfuse v5 어댑터(ObservabilityManager.trace_span, LiteLLMAwareCallbackHandler, model_copy)
+│   │   │   └── retrieval_client.py               # retrieval-service:8002 순수 HTTP 클라이언트(Bearer, X-Trace-Id)
+│   │   ├── system/{router,schemas}.py            # GET /health, GET /ready, GET /metrics 및 HealthResponse/ReadyResponse
+│   │   ├── posts/{models,schemas,repository,router}.py    # 사내 게시판 CRUD 슬라이스(BoardPost, /api/v1/posts)
+│   │   ├── policies/{models,schemas,repository,router}.py # 사내 규정 CRUD 슬라이스(PolicyDoc, /api/v1/policies)
+│   │   ├── employees/models.py                   # 임직원 ORM 모델(Employee(OpsBase), Alembic 메타데이터 소유)
+│   │   ├── rag/{router,schemas}.py               # RAG 동기화 상태 BFF 슬라이스(/api/v1/rag/sync-status)
+│   │   └── chat/                                 # AI 에이전트 채팅 슬라이스(/api/v1/chat/*)
+│   │       ├── {models,schemas,repository,dependencies,router}.py # ChatAuditLog, 채팅/SSE 스키마, 감사 로그 저장소, ChatServiceDep, 라우터
+│   │       ├── {guards,service,sse_protocol,sse}.py             # IDOR/draining 가드 + ChatService + LockReleasingStreamingResponse + trace_span 진입점
+│   │       └── agent/                            # 5노드 Bounded ReAct LangGraph 엔진
+│   │           ├── {state,prompts,tools,graph}.py               # 5노드 AgentNode(StrEnum), PROMPT_VERSIONS, build_ops_graph
+│   │           └── nodes/{streaming,tool_execution,reasoning}.py # trim_conversation_window(8턴), tool_calls 억제, 병렬 Read, HITL 1건 pop
+│   ├── relay/{config,worker,main}.py             # outbox-relay 데몬(shared/db/outbox DomainOutbox 사용, SQLAlchemy 1+1, SKIP LOCKED CTE, payload_json=NULL)
 │   ├── knowledge/
-│   │   ├── config.py                             # KnowledgeWorkerSettings, RetrievalSettings(타임아웃/임계값 외부화)
-│   │   ├── models.py                             # KnowledgeBase 2테이블(Vector(1024), Computed tsv_content, metadata_ JSONB)
-│   │   ├── chunker.py                            # 마크다운 헤딩/조항(`제N조의N` 포함) 우선 청커(500자/80자)
-│   │   ├── tokenizer.py                          # Kiwi(model_type="cong", num_workers=1), to_tsquery, escape_like_pattern, 제N조의N 정렬
-│   │   ├── worker/{indexer,main}.py              # rag-worker(SQLAlchemy 2+2, 32행 배치 UPSERT, upsert/delete 독립 채널)
-│   │   └── api/{retriever,sync_status,main}.py   # retrieval-service:8002(RetrievalRuntime, EmbeddingsProtocol, psycopg_pool 예외, 14.5s/3s 타임아웃)
+│   │   ├── common/                               # worker & api 공용 (sqlalchemy 비의존)
+│   │   │   ├── config.py                         # KnowledgeWorkerSettings, RetrievalSettings(타임아웃/임계값 외부화)
+│   │   │   ├── ml_client.py                      # EmbeddingsProtocol/RerankerProtocol(langchain_core 비의존), _LiteLLMHttpTransport 합성, LiteLLMEmbeddings/Reranker
+│   │   │   └── tokenizer.py                      # Kiwi(model_type="cong", num_workers=1), to_tsquery, escape_like_pattern, 제N조의N 정렬
+│   │   ├── worker/{chunker,indexer,main,models}.py # rag-worker 전용(KnowledgeBase 2테이블+Vector(1024), 마크다운/조항 청커, SQLAlchemy 2+2 32행 배치 UPSERT)
+│   │   └── api/{retriever,sync_status,main}.py   # retrieval-service:8002(RetrievalRuntime, psycopg_pool 예외, 14.5s/3s 타임아웃)
 │   └── static/                                   # 번들러 없는 정적 콘솔 (innerHTML 0건, 시스템 폰트 + 인라인 SVG 파비콘)
 │       ├── index.html                            # 순수 마크업 + SVG 스프라이트 + <dialog> 상세/확인 모달 (채팅/게시글/규정/동기화 4개 뷰)
 │       ├── css/{tokens,layout,chat,crud,sync}.css # 모노크롬 토큰, WCAG AA 대비(#52525b), 100dvh 모바일 컴포저 상시 노출
@@ -103,13 +112,15 @@ ai-agent-ops-flow/
 │           └── components/{confirm-dialog,detail-dialog}.js # 삭제 확인 & 상세 Markdown 뷰어
 ├── mcp_server/                                   # 완전 독립 Docker 이미지 (app/shared/ 비의존)
 │   ├── Dockerfile / pyproject.toml / uv.lock     # python:3.12.10-slim-bookworm, appuser(10001), mcp_server v0.1.0(uv.lock 71 packages)
-│   ├── database.py                               # 독립 SQLAlchemy 2.0 AsyncEngine(2+2, prepare_threshold=None)
-│   ├── log_config.py                             # 독립 JSON 구조화 로깅(McpJsonFormatter, 민감 키·비밀번호전용 Redis DSN 마스킹)
-│   ├── views.py                                  # 읽기 전용 VIEW 3종 Core Table(MetaData(schema="ops"))
-│   ├── tool_registry.py                          # FastMCP 도구·/health·/ready 라우트 등록 헬퍼
-│   ├── server.py                                 # FastMCP(McpRuntime, 32-hex X-Trace-Id 검증, timeout_graceful_shutdown=10, show_banner=False, log_config=None)
+│   ├── server.py                                 # FastMCP 진입점(create_mcp_server, main, timeout_graceful_shutdown=10, show_banner=False, log_config=None)
+│   ├── core/                                     # 독립 MCP 공통 기반
+│   │   ├── config.py                             # McpServerSettings, validate_mcp_settings
+│   │   ├── database.py                           # 독립 SQLAlchemy 2.0 AsyncEngine(2+2, prepare_threshold=None)
+│   │   ├── logging.py                            # 독립 JSON 구조화 로깅(McpJsonFormatter, 민감 키·비밀번호전용 Redis DSN 마스킹)
+│   │   ├── runtime.py                            # McpRuntime, build_mcp_lifespan, 32-hex X-Trace-Id 검증
+│   │   └── views.py                              # 읽기 전용 VIEW 3종 Core Table(MetaData(schema="ops"))
 │   ├── data/kr_holidays_2025_2027.json           # Nager.Date 장애 폴백 공휴일 데이터
-│   └── tools/{rdb_tools,external_tools}.py       # VIEW 3종 Core select(DEFAULT_LIST_LIMIT=500 문서화) + 공휴일 + allowlist Webhook(follow_redirects=False)
+│   └── tools/{external,rdb,registry}.py          # VIEW 3종 Core select + 공휴일 + allowlist Webhook + FastMCP 도구·/health·/ready 등록
 ├── data/
 │   ├── seed/{employees,posts,policies}.json, policy_{expense,leave,security}.md
 │   └── eval_golden_set.json                      # 5-버킷 20문항(버킷당 4문항) 평가 골든셋
@@ -126,8 +137,8 @@ ai-agent-ops-flow/
     │   ├── config.test.mjs                       # estimateEventEnvelopeBytes 200KiB JSON 봉투 크기 검증
     │   ├── markdown.test.mjs                     # 순수 DOM Markdown 파서·XSS(javascript:/data: 차단, zero innerHTML) 검증
     │   └── sse.test.mjs                          # SSE 프레임·줄 분할 버퍼링·단순화 status/done 페이로드 검증
-    ├── unit/                                     # Python 단위 테스트 (14개 모듈, 142건, 0 warnings)
-    │   ├── test_import_isolation.py              # 5서비스(api, outbox-relay, retrieval-service, rag-worker, mcp-server) 런타임 격리 + tests.conftest
+    ├── unit/                                     # Python 단위 테스트 (14개 모듈, 144건, 0 warnings)
+    │   ├── test_import_isolation.py              # 5서비스(api, outbox-relay, retrieval-service, rag-worker, mcp-server) 런타임 격리 + 슬라이스 교차 import 0건 + Alembic 등록 검증 + tests.conftest
     │   ├── test_config_fail_closed.py            # 운영 fail-closed(DSN/시크릿/무인증 Redis/서비스 URL/Compose .env 정합) + 정적 자산 XSS/8종 메트릭 스캔
     │   ├── test_litellm_sdk_guards.py            # LiteLLMAwareCallbackHandler, ChatOpenAI SDK signature 가드, ops-chat yaml 예산, httpx 훅
     │   ├── test_observability.py                 # 비침투 ObservabilityManager(키 미설정 no-op, trace_span 속성 전파/모델명 귀속, fail-open 예외 격리, shutdown)
@@ -191,7 +202,7 @@ ai-agent-ops-flow/
 
 - 양 DB(`ops_flow`, `ops_flow_test`)에 `ops`, `knowledge`, `extensions` 3개 스키마를 생성하고 `vector`/`pg_bigm` 확장을 `extensions`에 설치하며 `public` 권한을 회수합니다.
 - 모든 풀/엔진은 스타트업 `options`를 제거하고 `prepare_threshold=None`으로 고정하며, 세션 설정은 Role 카탈로그 `ALTER ROLE`에 고정합니다(`ops_api_rw`: `search_path=ops`, `15s/30s`; `knowledge_rw`: `search_path=knowledge, extensions`, `15s/30s`; `mcp_readonly`: `search_path=ops`, `10s/30s`).
-- `migrations/runner.py`가 유일한 부트스트랩 진입점으로, `pg_advisory_lock` 하에 레거시 v4.0 DB 자동 `stamp` → 동기 `NullPool` Alembic `upgrade("head")` (`@event("begin")` `SET LOCAL lock_timeout='5s'`) → `AsyncPostgresSaver.setup()` → 3-Role `GRANT` 및 `ops.alembic_version`(존재 시 `ops.schema_migrations`) `REVOKE ALL`(`SQLSTATE 42501`)을 조율합니다(`0001_v4_0_baseline.py` 및 `migrations/env.py` 무수정 보존).
+- `migrations/runner.py`가 유일한 부트스트랩 진입점으로, `pg_advisory_lock` 하에 레거시 v4.0 DB 자동 `stamp` → 동기 `NullPool` Alembic `upgrade("head")` (`@event("begin")` `SET LOCAL lock_timeout='5s'`) → `AsyncPostgresSaver.setup()` → 3-Role `GRANT` 및 `ops.alembic_version`(존재 시 `ops.schema_migrations`) `REVOKE ALL`(`SQLSTATE 42501`)을 조율합니다(`0001_v4_0_baseline.py` 무수정 보존, `migrations/env.py`는 `OpsBase` 5개 슬라이스 모델 명시 등록).
 - **`ops.*` 테이블 (5종) 및 활성 VIEW (3종)**:
   - `ops.employees`, `ops.board_posts`(`seed_key UNIQUE`, `version`, `is_deleted`), `ops.policy_docs`(`uq_policy_docs_active`), `ops.domain_outbox`(`event_id UNIQUE`, `source_key`, `source_record_id`, `source_version`, `op_type`, `routing_key`, `trace_id`, `payload_json`, `content_hash`, `status IN ('PENDING','PUBLISHING','PUBLISHED','DEAD_LETTER')`, `lock_token`, `locked_at`, `next_retry_at`, `published_at`), `ops.chat_audit_logs`(`UNIQUE (thread_id, turn_id, role)` — `route`는 nullable `None` 기록).
   - `ops.v_active_board_posts`, `ops.v_active_policies`, `ops.v_employee_ops_profile` (`mcp_readonly` `SELECT` 전용).
@@ -234,7 +245,7 @@ ai-agent-ops-flow/
 ### 4.2 비침투 Langfuse v5 어댑터 & 실제 모델명 귀속 계약
 
 - **단일 `trace_id` 트리**: `TraceIdMiddleware`와 `ChatService` (`app/ops/chat/service.py`)가 W3C 32-hex `trace_id`를 생성·전파해 `X-Trace-Id` 응답 헤더(비-32-hex 요청 헤더도 채팅 경로에서 W3C 32-hex로 일관 정규화), `done.trace_id`, `ops.chat_audit_logs.trace_id`, `ObservabilityManager.trace_span(trace_id=...)` 루트 Span을 1:1 연결합니다.
-- **비침투 진입점 1곳 어댑터 (`app/ops/observability.py`, ~166줄)**:
+- **비침투 진입점 1곳 어댑터 (`app/ops/infra/observability.py`, ~166줄)**:
   - 비즈니스 노드(`reasoning.py`, `tool_execution.py`)와 외부 클라이언트(`retrieval_client.py`, `mcp_client.py`) 내 수동 `observed_span`은 `0건`입니다.
   - 오직 `app/ops/chat/sse.py`의 `_produce_graph_stream()` 진입점 1곳에서만 `with self._obs.trace_span(...) as cb:`로 루트 Span(`chat_stream`/`chat_resume`)을 열고 `propagate_attributes(user_id, session_id, metadata, trace_name)`를 적용한 뒤, `LiteLLMAwareCallbackHandler`를 LangGraph 실행 `callbacks`에 전달합니다.
   - **Fail-Open 불변식**: Langfuse 키 미설정 시 클라이언트를 생성하지 않으며(`enabled=False`), `ExitStack` 진입·핸들러 생성·종료 모두 개별 `try/except` fail-open 처리하고 `TracerProvider(shutdown_on_exit=False)` + 종료 시 `3s` `daemon=True` 스레드 격리(`run_bounded_obs_shutdown`)로 블랙홀 장애 시에도 정상 종료합니다.
@@ -281,10 +292,10 @@ ai-agent-ops-flow/
 | **Ruff Lint** | `uv run ruff check .` | 오류 **0건** (`C901 <= 15` & 보안 린트 포함) | **PASS** |
 | **Ruff Format** | `uv run ruff format --check .` | 오류 **0건** | **PASS** |
 | **Mypy Type Check** | `uv run mypy app mcp_server migrations scripts` | 오류 **0건** | **PASS** |
-| **Python Unit Tests** | `uv run pytest tests/unit` | **`142 passed`** (`0 warnings`, 14개 모듈, 5개 서비스 import 격리 프로브 포함) | **PASS** |
+| **Python Unit Tests** | `uv run pytest tests/unit` | **`144 passed`** (`0 warnings`, 14개 모듈, 5개 서비스 import 격리 + 슬라이스 격리 AST + Alembic 등록 검증 포함) | **PASS** |
 | **Frontend Static Tests** | `node --test tests/frontend/*.test.mjs` | **`15 passed`** (3개 모듈, `innerHTML` 0건 검증 포함) | **PASS** |
 | **Integration Tests** | `POSTGRES_HOST_PORT=5433 LITELLM_HOST_PORT=4001 uv run pytest tests/integration -m "not live_llm and not infra_chaos"` | **`30 passed`** (`infra_chaos 1` + `live_llm 1` 포함 총 32건) | **PASS** |
-| **정적 무결성 가드** | `app/static/` XSS 스캔, `0001_v4_0_baseline.py` / `migrations/env.py` / `.env` diff | `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write` **0건**, 보호 파일 무수정 | **PASS** |
+| **정적 무결성 가드** | `app/static/` XSS 스캔, `0001_v4_0_baseline.py` / `.env` diff | `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write` **0건**, 보호 파일 무수정 | **PASS** |
 
 ### 7.2 Hybrid RAG 3모드 기준선 & 컨테이너 자원 실측 (v4.1 기준 기록)
 

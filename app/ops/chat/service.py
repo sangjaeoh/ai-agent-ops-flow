@@ -16,21 +16,21 @@ from app.ops.chat.guards import (
     resolve_chat_trace_id,
     snapshot_exists,
 )
-from app.ops.chat.sse import create_sse_stream_response
-from app.ops.domain.repository import (
+from app.ops.chat.repository import (
     get_chat_thread_owner,
     get_latest_pending_turn_id,
     insert_chat_audit_log,
     list_chat_history,
 )
-from app.ops.domain.schemas import (
+from app.ops.chat.schemas import (
     ChatHistoryResponse,
     ChatResumeRequest,
     ChatStreamRequest,
 )
-from app.ops.errors import ApiError
-from app.ops.locks import release_lock_bounded
-from app.ops.runtime import OpsRuntime
+from app.ops.chat.sse import create_sse_stream_response
+from app.ops.core.runtime import OpsRuntime
+from app.ops.infra.locks import release_lock_bounded
+from app.shared.http.errors import ApiError
 
 
 class ChatService:

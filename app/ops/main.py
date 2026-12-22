@@ -5,33 +5,30 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, status
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.types import Scope
 
-from app.ops.api.v1.chat import router as chat_router
-from app.ops.api.v1.metrics import router as metrics_router
-from app.ops.api.v1.policies import router as policies_router
-from app.ops.api.v1.posts import router as posts_router
-from app.ops.api.v1.rag import router as rag_router
-from app.ops.config import OpsSettings, get_ops_settings
-from app.ops.dependencies import OpsRuntimeDep
-from app.ops.domain.schemas import HealthResponse, ReadyResponse
-from app.ops.errors import register_error_handlers
-from app.ops.llm import ModelRouter
-from app.ops.locks import ThreadLock
-from app.ops.mcp_client import McpClient
-from app.ops.metrics import (
+from app.ops.chat.router import router as chat_router
+from app.ops.core.config import OpsSettings, get_ops_settings
+from app.ops.core.errors import register_error_handlers
+from app.ops.core.metrics import (
     SSE_STREAM_ROUTE_PATHS,
     MetricsRegistry,
     normalize_route_path,
 )
-from app.ops.retrieval_client import RetrievalClient
-from app.ops.runtime import OpsRuntime
-from app.shared.middleware import SecurityHeadersMiddleware, TraceIdMiddleware
-from app.shared.sqlalchemy import check_engine_health
-from app.shared.version import APP_VERSION
+from app.ops.core.runtime import OpsRuntime
+from app.ops.infra.llm import ModelRouter
+from app.ops.infra.locks import ThreadLock
+from app.ops.infra.mcp_client import McpClient
+from app.ops.infra.retrieval_client import RetrievalClient
+from app.ops.policies.router import router as policies_router
+from app.ops.posts.router import router as posts_router
+from app.ops.rag.router import router as rag_router
+from app.ops.system.router import router as system_router
+from app.shared.http.middleware import SecurityHeadersMiddleware, TraceIdMiddleware
+from app.shared.runtime.version import APP_VERSION
 
 STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
 STATIC_INDEX_PATH = STATIC_DIR / "index.html"
@@ -110,40 +107,14 @@ def create_app(
     application.add_middleware(TraceIdMiddleware, on_request_complete=_on_request_complete)
     application.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
+    application.include_router(system_router)
     application.include_router(chat_router)
     application.include_router(posts_router)
     application.include_router(policies_router)
     application.include_router(rag_router)
-    application.include_router(metrics_router)
 
     @application.get("/", include_in_schema=False)
     async def index() -> FileResponse:
         return FileResponse(STATIC_INDEX_PATH, media_type="text/html; charset=utf-8")
-
-    @application.get("/health", response_model=HealthResponse, tags=["system"])
-    async def health() -> HealthResponse:
-        return HealthResponse(status="ok", service=runtime.settings.service_name)
-
-    @application.get("/ready", response_model=ReadyResponse, tags=["system"])
-    async def ready(ops_runtime: OpsRuntimeDep) -> ReadyResponse | JSONResponse:
-        draining = ops_runtime.is_draining
-        ops_db_ok, _ = await check_engine_health(ops_runtime.ops_engine, timeout_sec=3.0)
-
-        if draining or not ops_db_ok:
-            payload = ReadyResponse(
-                status="not_ready",
-                ops_db="ok" if ops_db_ok else "error",
-                draining=draining,
-            )
-            return JSONResponse(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                content=payload.model_dump(),
-                headers={"Retry-After": "5"},
-            )
-        return ReadyResponse(
-            status="ready",
-            ops_db="ok",
-            draining=False,
-        )
 
     return application

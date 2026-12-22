@@ -4,8 +4,8 @@ import asyncio
 import time
 from typing import Any
 
-from app.knowledge.config import RetrievalSettings
-from app.ops.config import OpsSettings
+from app.knowledge.common.config import RetrievalSettings
+from app.ops.core.config import OpsSettings
 from app.shared.broker.rabbitmq import declare_knowledge_topology
 
 ADMIN_HEADERS = {"X-Admin-Key": "dev-admin-key"}
