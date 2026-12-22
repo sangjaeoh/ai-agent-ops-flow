@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Sync root virtual environment
+        run: uv sync --frozen
+
+      - name: Sync isolated mcp_server virtual environment
+        run: uv sync --directory mcp_server --frozen --no-install-project --no-dev
+
+      - name: Lint with Ruff
+        run: uv run ruff check .
+
+      - name: Static type check with mypy
+        run: uv run mypy app mcp_server migrations
+
+      - name: Run unit tests and import isolation probes
+        run: uv run pytest tests/unit

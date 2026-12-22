@@ -1,0 +1,371 @@
+x-api-common: &api-common
+  build:
+    context: .
+  stop_grace_period: 90s
+  mem_limit: 512m
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    migration:
+      condition: service_completed_successfully
+    mcp-server:
+      condition: service_healthy
+  environment:
+    APP_ENV: ${APP_ENV:-local}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    LOG_FORMAT: ${LOG_FORMAT:-json}
+    OPS_DB_DSN: ${DOCKER_OPS_DB_DSN:-postgresql://ops_api_rw:${OPS_API_RW_PASSWORD:-ops_rw_pass}@postgres:5432/${POSTGRES_DB:-ops_flow}}
+    OPS_DB_POOL_SIZE: ${OPS_DB_POOL_SIZE:-4}
+    OPS_DB_MAX_OVERFLOW: ${OPS_DB_MAX_OVERFLOW:-2}
+    LANGGRAPH_POOL_MAX_SIZE: ${LANGGRAPH_POOL_MAX_SIZE:-8}
+    REDIS_LOCK_URL: ${DOCKER_REDIS_LOCK_URL:-redis://redis:6379/0}
+    LITELLM_LLM_BASE_URL: ${DOCKER_LITELLM_LLM_BASE_URL:-http://litellm:4000/v1}
+    LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-dev-litellm-master-key}
+    LLM_FAST_ALIAS: ${LLM_FAST_ALIAS:-ops-fast}
+    LLM_MAIN_ALIAS: ${LLM_MAIN_ALIAS:-ops-main}
+    LLM_READ_TIMEOUT_SEC: ${LLM_READ_TIMEOUT_SEC:-45.0}
+    RETRIEVAL_SERVICE_URL: ${DOCKER_RETRIEVAL_SERVICE_URL:-http://retrieval-service:8002}
+    INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev-internal-token}
+    MAX_ITERATIONS: ${MAX_ITERATIONS:-3}
+    COMPRESSION_ENABLED: ${COMPRESSION_ENABLED:-true}
+    LOCK_TTL_MS: ${LOCK_TTL_MS:-30000}
+    LOCK_HEARTBEAT_INTERVAL_SEC: ${LOCK_HEARTBEAT_INTERVAL_SEC:-10.0}
+    LOCK_SAFETY_MARGIN_SEC: ${LOCK_SAFETY_MARGIN_SEC:-5.0}
+    SSE_KEEPALIVE_INTERVAL_SEC: ${SSE_KEEPALIVE_INTERVAL_SEC:-15.0}
+    LAME_DUCK_TIMEOUT_SEC: ${LAME_DUCK_TIMEOUT_SEC:-5}
+    SSE_DRAIN_TIMEOUT_SEC: ${SSE_DRAIN_TIMEOUT_SEC:-55}
+    BG_DRAIN_TIMEOUT_SEC: ${BG_DRAIN_TIMEOUT_SEC:-10}
+    MCP_ENABLED: ${MCP_ENABLED:-true}
+    MCP_SERVER_URL: ${DOCKER_MCP_SERVER_URL:-http://mcp-server:8001/mcp}
+    MCP_API_TOKEN: ${MCP_API_TOKEN:-dev-mcp-secret}
+    ADMIN_API_KEY: ${ADMIN_API_KEY:-dev-admin-key}
+    DEFAULT_USER_ID: ${DEFAULT_USER_ID-EMP-001}
+    LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+    LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+    LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+    start_period: 10s
+
+services:
+  postgres:
+    build:
+      context: ./docker/postgres
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
+    mem_limit: 512m
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-ops_flow}
+      OPS_API_RW_PASSWORD: ${OPS_API_RW_PASSWORD:-ops_rw_pass}
+      KNOWLEDGE_RW_PASSWORD: ${KNOWLEDGE_RW_PASSWORD:-knowledge_rw_pass}
+      MCP_RO_PASSWORD: ${MCP_RO_PASSWORD:-mcp_ro_pass}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./docker/postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./docker/postgres/01-init-roles.sh:/docker-entrypoint-initdb.d/01-init-roles.sh:ro
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-ops_flow}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7.4-alpine
+    ports:
+      - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
+    mem_limit: 128m
+    command:
+      - "redis-server"
+      - "--appendonly"
+      - "no"
+      - "--save"
+      - ""
+      - "--maxmemory"
+      - "64mb"
+      - "--maxmemory-policy"
+      - "noeviction"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    ports:
+      - "127.0.0.1:${RABBITMQ_HOST_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MGMT_HOST_PORT:-15672}:15672"
+    mem_limit: 512m
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-ops_flow}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-ops_flow_pass}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_DEFAULT_VHOST:-ops_flow}
+    volumes:
+      - ./docker/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 15s
+
+  litellm:
+    image: ghcr.io/berriai/litellm:v1.113.5
+    ports:
+      - "127.0.0.1:${LITELLM_HOST_PORT:-4000}:4000"
+    mem_limit: 1g
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./docker/litellm/litellm_config.yaml:/app/config.yaml:ro
+    environment:
+      MALLOC_ARENA_MAX: "2"
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-dev-litellm-master-key}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    command: ["--config", "/app/config.yaml", "--port", "4000", "--num_workers", "1"]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=3); urllib.request.urlopen('http://127.0.0.1:4000/health/readiness', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  infinity:
+    image: michaelf34/infinity:0.0.80
+    expose:
+      - "7997"
+    mem_limit: 4g
+    volumes:
+      - ./.cache/infinity_onnx:/models:ro
+    environment:
+      HF_HUB_OFFLINE: "1"
+      HF_HOME: /tmp/hf
+      TMPDIR: /tmp
+      OMP_NUM_THREADS: ${OMP_NUM_THREADS:-4}
+      MALLOC_ARENA_MAX: "2"
+      DO_NOT_TRACK: "1"
+      INFINITY_ONNX_DISABLE_OPTIMIZE: "true"
+      INFINITY_MODEL_WARMUP: "false"
+      INFINITY_BATCH_SIZE: "${EMBED_BATCH_SIZE:-16};${RERANK_TOP_K:-12}"
+    command:
+      [
+        "v2",
+        "--engine",
+        "optimum",
+        "--device",
+        "cpu",
+        "--model-id",
+        "/models/bge-m3",
+        "--served-model-name",
+        "BAAI/bge-m3",
+        "--model-id",
+        "/models/bge-reranker-v2-m3",
+        "--served-model-name",
+        "BAAI/bge-reranker-v2-m3",
+        "--url-prefix",
+        "",
+        "--port",
+        "7997",
+      ]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7997/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 60s
+
+  migration:
+    build:
+      context: .
+    command: ["python", "-m", "migrations.runner"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      MIGRATION_DB_DSN: ${DOCKER_MIGRATION_DB_DSN:-postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ops_flow}}
+
+  api:
+    <<: *api-common
+    ports:
+      - "${API_BIND_ADDR:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"
+
+  api-2:
+    <<: *api-common
+    profiles: ["multi-replica"]
+    ports:
+      - "127.0.0.1:${API_2_HOST_PORT:-8003}:8000"
+
+  mcp-server:
+    build:
+      context: ./mcp_server
+    ports:
+      - "127.0.0.1:${MCP_HOST_PORT:-8001}:8001"
+    mem_limit: 256m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migration:
+        condition: service_completed_successfully
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      MCP_READONLY_DB_DSN: ${DOCKER_MCP_READONLY_DB_DSN:-postgresql://mcp_readonly:${MCP_RO_PASSWORD:-mcp_ro_pass}@postgres:5432/${POSTGRES_DB:-ops_flow}}
+      MCP_DB_POOL_SIZE: ${MCP_DB_POOL_SIZE:-2}
+      MCP_DB_MAX_OVERFLOW: ${MCP_DB_MAX_OVERFLOW:-2}
+      MCP_API_TOKEN: ${MCP_API_TOKEN:-dev-mcp-secret}
+      WEBHOOK_CHANNELS_JSON: ${WEBHOOK_CHANNELS_JSON:-}
+      NAGER_API_BASE_URL: ${NAGER_API_BASE_URL:-https://date.nager.at/api/v3}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  outbox-relay:
+    build:
+      context: .
+    command: ["python", "-m", "app.relay.main"]
+    stop_grace_period: 15s
+    mem_limit: 256m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migration:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      OPS_DB_DSN: ${DOCKER_OPS_DB_DSN:-postgresql://ops_api_rw:${OPS_API_RW_PASSWORD:-ops_rw_pass}@postgres:5432/${POSTGRES_DB:-ops_flow}}
+      RELAY_DB_POOL_SIZE: ${RELAY_DB_POOL_SIZE:-1}
+      RELAY_DB_MAX_OVERFLOW: ${RELAY_DB_MAX_OVERFLOW:-1}
+      RABBITMQ_URL: ${DOCKER_RABBITMQ_URL:-amqp://${RABBITMQ_DEFAULT_USER:-ops_flow}:${RABBITMQ_DEFAULT_PASS:-ops_flow_pass}@rabbitmq:5672/${RABBITMQ_DEFAULT_VHOST:-ops_flow}}
+      POLL_INTERVAL_SEC: ${POLL_INTERVAL_SEC:-0.5}
+      BATCH_SIZE: ${BATCH_SIZE:-20}
+      LEASE_TIMEOUT_SEC: ${LEASE_TIMEOUT_SEC:-60}
+      BACKOFF_MIN_SEC: ${BACKOFF_MIN_SEC:-1.0}
+      BACKOFF_MAX_SEC: ${BACKOFF_MAX_SEC:-15.0}
+      HEARTBEAT_PATH: ${RELAY_HEARTBEAT_PATH:-/tmp/relay.heartbeat}
+      HEARTBEAT_MAX_AGE_SEC: ${HEARTBEAT_MAX_AGE_SEC:-30}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os, sys, time; p=os.environ.get('HEARTBEAT_PATH', '/tmp/relay.heartbeat'); m=float(os.environ.get('HEARTBEAT_MAX_AGE_SEC', '30')); sys.exit(0 if os.path.exists(p) and (time.time() - os.path.getmtime(p)) <= m else 1)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  rag-worker:
+    build:
+      context: .
+    command: ["python", "-m", "app.knowledge.worker.main"]
+    stop_grace_period: 40s
+    # kiwipiepy==0.26.0 `cong` 모델은 첫 tokenize() 시 ~556MiB VmRSS(~575MiB 컨테이너 RSS)까지 올라가 512m에서는 OOMKill(137)된다.
+    mem_limit: 768m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migration:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      litellm:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      KNOWLEDGE_DB_DSN: ${DOCKER_KNOWLEDGE_DB_DSN:-postgresql://knowledge_rw:${KNOWLEDGE_RW_PASSWORD:-knowledge_rw_pass}@postgres:5432/${POSTGRES_DB:-ops_flow}}
+      KNOWLEDGE_DB_POOL_SIZE: ${KNOWLEDGE_DB_POOL_SIZE:-2}
+      KNOWLEDGE_DB_MAX_OVERFLOW: ${KNOWLEDGE_DB_MAX_OVERFLOW:-2}
+      RABBITMQ_URL: ${DOCKER_RABBITMQ_URL:-amqp://${RABBITMQ_DEFAULT_USER:-ops_flow}:${RABBITMQ_DEFAULT_PASS:-ops_flow_pass}@rabbitmq:5672/${RABBITMQ_DEFAULT_VHOST:-ops_flow}}
+      LITELLM_ML_BASE_URL: ${DOCKER_LITELLM_ML_BASE_URL:-http://litellm:4000}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-dev-litellm-master-key}
+      EMBED_ALIAS: ${EMBED_ALIAS:-ops-embed}
+      EMBED_MAX_CONCURRENCY: ${EMBED_MAX_CONCURRENCY:-1}
+      EMBED_BATCH_SIZE: ${EMBED_BATCH_SIZE:-16}
+      MAX_CHUNK_CHARS: ${MAX_CHUNK_CHARS:-500}
+      CHUNK_OVERLAP: ${CHUNK_OVERLAP:-80}
+      HEARTBEAT_PATH: ${WORKER_HEARTBEAT_PATH:-/tmp/worker.heartbeat}
+      HEARTBEAT_MAX_AGE_SEC: ${HEARTBEAT_MAX_AGE_SEC:-30}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os, sys, time; p=os.environ.get('HEARTBEAT_PATH', '/tmp/worker.heartbeat'); m=float(os.environ.get('HEARTBEAT_MAX_AGE_SEC', '30')); sys.exit(0 if os.path.exists(p) and (time.time() - os.path.getmtime(p)) <= m else 1)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  retrieval-service:
+    build:
+      context: .
+    command: ["python", "-m", "app.knowledge.api.main"]
+    ports:
+      - "127.0.0.1:${RETRIEVAL_HOST_PORT:-8002}:8002"
+    stop_grace_period: 20s
+    # kiwipiepy==0.26.0 `cong` 모델은 첫 tokenize() 시 ~556MiB VmRSS(~575MiB 컨테이너 RSS)까지 올라가 512m에서는 OOMKill(137)된다.
+    mem_limit: 768m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migration:
+        condition: service_completed_successfully
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      KNOWLEDGE_DB_DSN: ${DOCKER_KNOWLEDGE_DB_DSN:-postgresql://knowledge_rw:${KNOWLEDGE_RW_PASSWORD:-knowledge_rw_pass}@postgres:5432/${POSTGRES_DB:-ops_flow}}
+      KNOWLEDGE_POOL_MAX_SIZE: ${KNOWLEDGE_POOL_MAX_SIZE:-6}
+      LITELLM_ML_BASE_URL: ${DOCKER_LITELLM_ML_BASE_URL:-http://litellm:4000}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-dev-litellm-master-key}
+      EMBED_ALIAS: ${EMBED_ALIAS:-ops-embed}
+      RERANK_ALIAS: ${RERANK_ALIAS:-ops-rerank}
+      VECTOR_SCORE_THRESHOLD: ${VECTOR_SCORE_THRESHOLD:-0.35}
+      RRF_K: ${RRF_K:-60}
+      CHANNEL_LIMIT: ${CHANNEL_LIMIT:-20}
+      RERANK_TOP_K: ${RERANK_TOP_K:-12}
+      RERANK_SCORE_THRESHOLD: ${RERANK_SCORE_THRESHOLD:-0.35}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev-internal-token}
+      ALLOW_EVAL_SEARCH_MODE: ${ALLOW_EVAL_SEARCH_MODE:-false}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  pg_data:

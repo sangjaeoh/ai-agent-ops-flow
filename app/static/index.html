@@ -1,0 +1,5775 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ai-agent-ops-flow · Ops Console</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+  <style>
+    :root {
+      color-scheme: light;
+      --font-sans: "IBM Plex Sans KR", "IBM Plex Sans", "Pretendard Variable", "Apple SD Gothic Neo", "Noto Sans KR", -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+      --bg-rail: #fafafa;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f4f4f5;
+      --bg-hover: #ececef;
+
+      --border: #e4e4e7;
+      --border-strong: #d4d4d8;
+      --border-focus: #09090b;
+
+      --ink: #09090b;
+      --ink-hover: #27272a;
+      --ink-secondary: #3f3f46;
+      --ink-muted: #52525b;
+      --ink-faint: #71717a;
+      --on-ink: #ffffff;
+
+      --ok-dot: #16a34a;
+      --ok-text: #15803d;
+      --ok-bg: #f0fdf4;
+      --ok-border: #bbf7d0;
+
+      --warn-dot: #d97706;
+      --warn-text: #92400e;
+      --warn-bg: #fffbeb;
+      --warn-border: #fde68a;
+
+      --danger-dot: #dc2626;
+      --danger-text: #b91c1c;
+      --danger-bg: #fef2f2;
+      --danger-border: #fecaca;
+      --danger-solid: #b91c1c;
+      --danger-solid-hover: #991b1b;
+
+      --focus-ring: #2563eb;
+      --backdrop-scrim: rgba(9, 9, 11, 0.36);
+      --shadow-dialog: 0 18px 42px rgba(9, 9, 11, 0.14);
+
+      --radius-sm: 6px;
+      --radius-md: 8px;
+      --rail-width: 236px;
+      --topbar-height: 48px;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --dur: 140ms;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    .svg-sprite {
+      position: absolute;
+      inline-size: 0;
+      block-size: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+    html {
+      scroll-padding-top: calc(var(--topbar-height) + 12px);
+      accent-color: var(--ink);
+      scrollbar-color: var(--border-strong) transparent;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 0.875rem;
+      line-height: 1.55;
+      background: var(--bg-surface);
+      color: var(--ink);
+      min-block-size: 100dvh;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    ::selection {
+      background: #e4e4e7;
+      color: var(--ink);
+    }
+
+    .skip-link {
+      position: absolute;
+      inset-block-start: -100px;
+      inset-inline-start: 12px;
+      z-index: 100;
+      background: var(--ink);
+      color: var(--on-ink);
+      padding: 0.5rem 0.875rem;
+      border-radius: var(--radius-sm);
+      font-weight: 600;
+      text-decoration: none;
+    }
+
+    .skip-link:focus {
+      inset-block-start: 10px;
+    }
+
+    .visually-hidden {
+      position: absolute;
+      clip-path: inset(50%);
+      overflow: hidden;
+      inline-size: 1px;
+      block-size: 1px;
+      margin: -1px;
+      padding: 0;
+      border: 0;
+      white-space: nowrap;
+    }
+
+    .icon {
+      inline-size: 0.9375rem;
+      block-size: 0.9375rem;
+      flex: none;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.75;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .icon-xs {
+      inline-size: 0.8125rem;
+      block-size: 0.8125rem;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .dot {
+      display: inline-block;
+      inline-size: 6px;
+      block-size: 6px;
+      border-radius: 50%;
+      background: var(--ink-faint);
+      flex: none;
+    }
+
+    .dot-ok {
+      background: var(--ok-dot);
+    }
+
+    .dot-warn {
+      background: var(--warn-dot);
+    }
+
+    .dot-danger {
+      background: var(--danger-dot);
+    }
+
+    :where(a, button, input, textarea, select, summary, [tabindex="0"]):focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    /* ======================================================
+       APP SHELL (236px Sidebar + 48px Slim Topbar)
+       ====================================================== */
+    .app-shell {
+      display: grid;
+      grid-template-columns: var(--rail-width) minmax(0, 1fr);
+      min-block-size: 100dvh;
+    }
+
+    .sidebar {
+      background: var(--bg-rail);
+      border-inline-end: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      position: sticky;
+      inset-block-start: 0;
+      block-size: 100dvh;
+      overflow: hidden;
+      z-index: 20;
+    }
+
+    .brand-bar {
+      block-size: var(--topbar-height);
+      padding: 0 0.875rem;
+      border-block-end: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      flex: none;
+    }
+
+    .brand-id {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      min-inline-size: 0;
+    }
+
+    .brand-mark {
+      inline-size: 20px;
+      block-size: 20px;
+      border-radius: 4px;
+      background: var(--ink);
+      color: var(--on-ink);
+      font-family: var(--font-mono);
+      font-size: 0.6875rem;
+      font-weight: 600;
+      display: grid;
+      place-items: center;
+      flex: none;
+      letter-spacing: -0.04em;
+    }
+
+    .brand-name {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .brand-ver {
+      font-family: var(--font-mono);
+      font-size: 0.6875rem;
+      color: var(--ink-faint);
+      flex: none;
+    }
+
+    /* Strictly 4 Main Nav Items */
+    .primary-nav {
+      padding: 0.625rem 0.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      flex: none;
+    }
+
+    .nav-btn {
+      appearance: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      inline-size: 100%;
+      min-block-size: 2.125rem;
+      padding: 0.375rem 0.625rem;
+      border: 0;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--ink-muted);
+      font: inherit;
+      font-size: 0.8125rem;
+      font-weight: 500;
+      text-align: start;
+      cursor: pointer;
+      transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+    }
+
+    .nav-btn:hover {
+      background: var(--bg-hover);
+      color: var(--ink);
+    }
+
+    .nav-btn[aria-current="page"] {
+      background: var(--bg-subtle);
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .nav-btn-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      min-inline-size: 0;
+      white-space: nowrap;
+    }
+
+    .nav-sync-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--ink-muted);
+      white-space: nowrap;
+    }
+
+    /* Future-Ready Chat History Section inside Sidebar */
+    .history-section {
+      flex: 1;
+      min-block-size: 0;
+      border-block-start: 1px solid var(--border);
+      padding: 0.75rem 0.75rem 0.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+
+    .history-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.375rem;
+    }
+
+    .history-title {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--ink-faint);
+    }
+
+    .text-action-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--ink-secondary);
+      font: inherit;
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 0.2rem 0.35rem;
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      cursor: pointer;
+    }
+
+    .text-action-btn:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--ink);
+    }
+
+    .text-action-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .thread-load-form {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+    }
+
+    .thread-load-form input {
+      min-inline-size: 0;
+      flex: 1;
+      block-size: 1.875rem;
+      padding: 0.2rem 0.5rem;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      color: var(--ink);
+    }
+
+    .thread-load-form input:focus {
+      border-color: var(--border-focus);
+    }
+
+    .thread-load-submit {
+      flex: none;
+      inline-size: 1.875rem;
+      block-size: 1.875rem;
+      padding: 0;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      color: var(--ink-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .thread-load-submit:hover:not(:disabled) {
+      background: var(--bg-subtle);
+      color: var(--ink);
+    }
+
+    .thread-load-submit:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .thread-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      overflow-y: auto;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .thread-item-btn {
+      appearance: none;
+      inline-size: 100%;
+      border: 0;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      padding: 0.45rem 0.5rem;
+      text-align: start;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 0.15rem;
+      transition: background var(--dur) var(--ease);
+    }
+
+    .thread-item-btn:hover {
+      background: var(--bg-hover);
+    }
+
+    .thread-item-btn[aria-current="true"] {
+      background: var(--bg-subtle);
+    }
+
+    .thread-item-title {
+      font-size: 0.8125rem;
+      font-weight: 500;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .thread-item-btn[aria-current="true"] .thread-item-title {
+      font-weight: 600;
+    }
+
+    .thread-item-meta {
+      font-family: var(--font-mono);
+      font-size: 0.6875rem;
+      color: var(--ink-faint);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .thread-empty-note {
+      margin: 0.25rem;
+      font-size: 0.75rem;
+      color: var(--ink-faint);
+      line-height: 1.45;
+    }
+
+    /* Sidebar Footer (Admin Key + API Docs) */
+    .sidebar-footer {
+      border-block-start: 1px solid var(--border);
+      padding: 0.625rem 0.75rem 0.75rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+      flex: none;
+    }
+
+    .admin-key-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+
+    .admin-key-head label {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--ink-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+    }
+
+    .key-status-text {
+      font-family: var(--font-mono);
+      font-size: 0.6875rem;
+      color: var(--ink-faint);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+    }
+
+    .key-status-text[data-set="true"] {
+      color: var(--ok-text);
+    }
+
+    .key-input-row {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+      margin-block-start: 0.3rem;
+    }
+
+    .key-input-row input {
+      min-inline-size: 0;
+      flex: 1;
+      block-size: 1.95rem;
+      padding: 0.2rem 0.5rem;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+    }
+
+    .key-icon-btn {
+      flex: none;
+      inline-size: 1.95rem;
+      block-size: 1.95rem;
+      padding: 0;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      color: var(--ink-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .key-icon-btn:hover {
+      background: var(--bg-subtle);
+      color: var(--ink);
+    }
+
+    .docs-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--ink-muted);
+      text-decoration: none;
+      padding: 0.3rem 0.25rem;
+      border-radius: 4px;
+    }
+
+    .docs-link:hover {
+      color: var(--ink);
+      background: var(--bg-hover);
+    }
+
+    .docs-link-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+    }
+
+    /* ======================================================
+       WORKSPACE COLUMN & 48px SLIM TOPBAR
+       ====================================================== */
+    .workspace-col {
+      display: flex;
+      flex-direction: column;
+      min-inline-size: 0;
+      min-block-size: 100dvh;
+      background: var(--bg-surface);
+    }
+
+    .topbar {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 15;
+      block-size: var(--topbar-height);
+      background: var(--bg-surface);
+      border-block-end: 1px solid var(--border);
+      padding: 0 1.25rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 0.625rem;
+      min-inline-size: 0;
+    }
+
+    .view-heading {
+      margin: 0;
+      font-size: 0.9375rem;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .topbar-thread-crumb {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      min-inline-size: 0;
+    }
+
+    .crumb-sep {
+      color: var(--border-strong);
+      font-size: 0.875rem;
+    }
+
+    .thread-chip {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--ink-secondary);
+      background: var(--bg-subtle);
+      border-radius: 4px;
+      padding: 0.15rem 0.45rem;
+      max-inline-size: 15rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      flex: none;
+    }
+
+    .user-id-box {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      block-size: 1.95rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-rail);
+      padding: 0 0.2rem 0 0.5rem;
+    }
+
+    .user-id-box label {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--ink-faint);
+      white-space: nowrap;
+    }
+
+    .user-id-box input {
+      inline-size: 6.5rem;
+      block-size: 1.625rem;
+      padding: 0 0.375rem;
+      border: 1px solid transparent;
+      border-radius: 4px;
+      background: var(--bg-surface);
+      color: var(--ink);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 500;
+    }
+
+    .user-id-box input:focus {
+      border-color: var(--border-focus);
+    }
+
+    /* Form Controls & Buttons (Strict Monochrome) */
+    input[type="text"],
+    input[type="password"],
+    input[type="date"],
+    textarea,
+    select {
+      font: inherit;
+      font-size: 0.875rem;
+      color: var(--ink);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 0.45rem 0.65rem;
+      caret-color: var(--ink);
+      transition: border-color var(--dur) var(--ease);
+    }
+
+    input::placeholder,
+    textarea::placeholder {
+      color: var(--ink-faint);
+    }
+
+    input:focus,
+    textarea:focus,
+    select:focus {
+      border-color: var(--border-focus);
+    }
+
+    input[aria-invalid="true"],
+    textarea[aria-invalid="true"] {
+      border-color: var(--danger-dot);
+    }
+
+    .btn {
+      appearance: none;
+      font: inherit;
+      font-size: 0.8125rem;
+      font-weight: 500;
+      min-block-size: 2rem;
+      padding: 0.35rem 0.75rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.375rem;
+      cursor: pointer;
+      white-space: nowrap;
+      text-decoration: none;
+      transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease);
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--ink);
+      color: var(--on-ink);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--ink-hover);
+    }
+
+    .btn-secondary {
+      background: var(--bg-surface);
+      color: var(--ink);
+      border-color: var(--border);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: var(--bg-subtle);
+      border-color: var(--border-strong);
+    }
+
+    .btn-ghost {
+      background: transparent;
+      color: var(--ink-muted);
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--bg-subtle);
+      color: var(--ink);
+    }
+
+    .btn-danger-text {
+      background: var(--bg-surface);
+      color: var(--danger-text);
+      border-color: var(--border);
+    }
+
+    .btn-danger-text:hover:not(:disabled) {
+      background: var(--danger-bg);
+      border-color: var(--danger-border);
+    }
+
+    .btn-danger-solid {
+      background: var(--danger-solid);
+      color: var(--on-ink);
+    }
+
+    .btn-danger-solid:hover:not(:disabled) {
+      background: var(--danger-solid-hover);
+    }
+
+    .btn-xs {
+      min-block-size: 1.75rem;
+      padding: 0.2rem 0.5rem;
+      font-size: 0.75rem;
+    }
+
+    .btn-icon-sm {
+      min-inline-size: 1.75rem;
+      min-block-size: 1.75rem;
+      padding: 0;
+    }
+
+    .btn.mobile-only-btn {
+      display: none;
+    }
+
+    .select-compact {
+      min-block-size: 1.95rem;
+      padding: 0.2rem 0.5rem;
+      font-size: 0.75rem;
+      border-color: var(--border);
+    }
+
+    /* Inline Alerts & Quiet Strips */
+    .strip-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.55rem 0.75rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-rail);
+      color: var(--ink-secondary);
+      font-size: 0.8125rem;
+      flex-wrap: wrap;
+    }
+
+    .strip-banner-main {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      min-inline-size: 0;
+    }
+
+    .strip-banner-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      flex-wrap: wrap;
+      flex: none;
+    }
+
+    .strip-banner.tone-error {
+      background: var(--danger-bg);
+      border-color: var(--danger-border);
+      color: var(--danger-text);
+    }
+
+    .strip-banner.tone-warn {
+      background: var(--warn-bg);
+      border-color: var(--warn-border);
+      color: var(--warn-text);
+    }
+
+    .strip-banner.tone-ok {
+      background: var(--ok-bg);
+      border-color: var(--ok-border);
+      color: var(--ok-text);
+    }
+
+    /* Main Stage */
+    .main-stage {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-block-size: 0;
+    }
+
+    .view-panel {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-block-size: 0;
+    }
+
+    /* ======================================================
+       VIEW 1: CHAT (Open Pure White Canvas — No Outer Box)
+       ====================================================== */
+    .chat-layout {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      block-size: calc(100dvh - var(--topbar-height));
+      min-block-size: 28rem;
+    }
+
+    .chat-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 1.5rem 1.5rem 2rem;
+    }
+
+    .chat-column {
+      max-inline-size: 760px;
+      margin-inline: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 1.25rem;
+    }
+
+    .chat-empty-intro {
+      padding-block: 1.5rem 0.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1.125rem;
+    }
+
+    .chat-empty-intro h2 {
+      margin: 0;
+      font-size: 1.125rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .chat-empty-intro p {
+      margin: 0;
+      font-size: 0.875rem;
+      color: var(--ink-muted);
+      max-inline-size: 62ch;
+    }
+
+    .scenario-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.625rem;
+    }
+
+    .scenario-tile {
+      appearance: none;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      padding: 0.75rem 0.875rem;
+      text-align: start;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+      transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+    }
+
+    .scenario-tile:hover {
+      background: var(--bg-rail);
+      border-color: var(--border-strong);
+    }
+
+    .scenario-title {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .scenario-desc {
+      font-size: 0.75rem;
+      color: var(--ink-faint);
+      line-height: 1.4;
+    }
+
+    /* Message Turns (Direct on Canvas, No Card Walls) */
+    .messages-list {
+      display: flex;
+      flex-direction: column;
+      gap: 1.5rem;
+    }
+
+    .msg-turn {
+      display: flex;
+      flex-direction: column;
+      gap: 0.625rem;
+    }
+
+    .msg-turn.user {
+      align-items: flex-end;
+    }
+
+    .msg-user-bubble {
+      background: var(--bg-subtle);
+      color: var(--ink);
+      border-radius: var(--radius-md);
+      padding: 0.7rem 0.95rem;
+      max-inline-size: min(82%, 56ch);
+      white-space: pre-wrap;
+      word-break: break-word;
+      line-height: 1.6;
+    }
+
+    .msg-assistant-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+
+    .msg-live-status {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--ink-faint);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+    }
+
+    .msg-assistant-body {
+      margin: 0;
+      color: var(--ink);
+      white-space: pre-wrap;
+      word-break: break-word;
+      line-height: 1.72;
+      font-size: 0.9rem;
+    }
+
+    .msg-extras {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+
+    .msg-extras:empty {
+      display: none;
+    }
+
+    /* Tabular RAG Citations Block (Flat 1px Hairline) */
+    .citations-box {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      overflow: hidden;
+    }
+
+    .citations-head {
+      padding: 0.45rem 0.75rem;
+      background: var(--bg-rail);
+      border-block-end: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+    }
+
+    .citations-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .citation-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.5rem 0.75rem;
+      border-block-start: 1px solid var(--border);
+      font-size: 0.8125rem;
+    }
+
+    .citation-row:first-child {
+      border-block-start: 0;
+    }
+
+    .citation-left {
+      display: flex;
+      align-items: baseline;
+      gap: 0.55rem;
+      min-inline-size: 0;
+      flex-wrap: wrap;
+    }
+
+    .mono-tag {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      background: var(--bg-subtle);
+      border-radius: 4px;
+      padding: 0.1rem 0.4rem;
+      white-space: nowrap;
+    }
+
+    .citation-title {
+      color: var(--ink);
+      font-weight: 500;
+      word-break: break-word;
+    }
+
+    .citation-type {
+      font-family: var(--font-mono);
+      font-size: 0.6875rem;
+      color: var(--ink-faint);
+    }
+
+    .citation-score {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--ink-muted);
+      white-space: nowrap;
+    }
+
+    /* Collapsible Execution Details */
+    .exec-details summary {
+      cursor: pointer;
+      list-style: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--ink-faint);
+      padding: 0.15rem 0.3rem;
+      margin-inline-start: -0.3rem;
+      border-radius: 4px;
+    }
+
+    .exec-details summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .exec-details summary:hover {
+      color: var(--ink);
+      background: var(--bg-subtle);
+    }
+
+    .exec-details .chevron {
+      transition: transform var(--dur) var(--ease);
+    }
+
+    .exec-details[open] .chevron {
+      transform: rotate(90deg);
+    }
+
+    .exec-dl {
+      margin: 0.45rem 0 0;
+      padding: 0.65rem 0.75rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-rail);
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 0.5rem 0.875rem;
+      font-size: 0.75rem;
+    }
+
+    .exec-dl dt {
+      color: var(--ink-faint);
+      margin-block-end: 0.1rem;
+    }
+
+    .exec-dl dd {
+      margin: 0;
+      font-family: var(--font-mono);
+      color: var(--ink);
+      word-break: break-all;
+    }
+
+    /* HITL Approval Block (Restrained Monochrome + Amber Signal Icon) */
+    .hitl-box {
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      padding: 0.875rem 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+
+    .hitl-box[data-resolved="true"] {
+      border-color: var(--border);
+      background: var(--bg-rail);
+    }
+
+    .hitl-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    .hitl-title {
+      margin: 0;
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--ink);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+    }
+
+    .hitl-warn-icon {
+      color: var(--warn-dot);
+    }
+
+    .hitl-id {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--ink-faint);
+      word-break: break-all;
+    }
+
+    .hitl-args {
+      margin: 0;
+      padding: 0.7rem 0.85rem;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      line-height: 1.55;
+      color: var(--ink);
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow-x: auto;
+    }
+
+    .hitl-action-row {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    .hitl-action-row input {
+      flex: 1;
+      min-inline-size: 12rem;
+      min-block-size: 2rem;
+      padding: 0.3rem 0.6rem;
+      font-size: 0.8125rem;
+      border-color: var(--border);
+    }
+
+    .hitl-note {
+      font-size: 0.75rem;
+      color: var(--ink-muted);
+      width: 100%;
+    }
+
+    .hitl-note:empty {
+      display: none;
+    }
+
+    /* Chat Composer Dock */
+    .composer-dock {
+      border-block-start: 1px solid var(--border);
+      background: var(--bg-surface);
+      padding: 0.875rem 1.5rem 1.125rem;
+      flex: none;
+    }
+
+    .composer-box {
+      max-inline-size: 760px;
+      margin-inline: auto;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      padding: 0.65rem 0.75rem 0.55rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+      transition: border-color var(--dur) var(--ease);
+    }
+
+    .composer-box:focus-within {
+      border-color: var(--border-focus);
+    }
+
+    .composer-box textarea {
+      inline-size: 100%;
+      border: 0;
+      padding: 0.1rem 0;
+      min-block-size: 3.5rem;
+      max-block-size: 13rem;
+      resize: vertical;
+      background: transparent;
+      font-size: 0.875rem;
+      line-height: 1.55;
+    }
+
+    .composer-box textarea:focus {
+      outline: none;
+    }
+
+    .composer-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .composer-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.75rem;
+      font-size: 0.75rem;
+      color: var(--ink-faint);
+    }
+
+    .char-count[data-warn="true"] {
+      color: var(--warn-text);
+      font-weight: 600;
+    }
+
+    /* ======================================================
+       VIEWS 2 & 3: FULL-BLEED HAIRLINE MASTER-DETAIL SPLIT
+       ====================================================== */
+    .split-workspace {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(0, 1.38fr) minmax(360px, 1fr);
+      min-block-size: calc(100dvh - var(--topbar-height));
+    }
+
+    .split-workspace.policies-split {
+      grid-template-columns: minmax(0, 1.25fr) minmax(380px, 1fr);
+    }
+
+    .pane-list {
+      border-inline-end: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-inline-size: 0;
+    }
+
+    .pane-editor {
+      display: flex;
+      flex-direction: column;
+      min-inline-size: 0;
+      background: var(--bg-surface);
+    }
+
+    .pane-toolbar {
+      min-block-size: 46px;
+      padding: 0.5rem 1.25rem;
+      border-block-end: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.625rem;
+      flex-wrap: wrap;
+    }
+
+    .pane-title {
+      margin: 0;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--ink);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+    }
+
+    .pane-count {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--ink-faint);
+    }
+
+    .toolbar-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      flex-wrap: wrap;
+    }
+
+    .seg-filter {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+    }
+
+    .seg-btn {
+      appearance: none;
+      border: 0;
+      border-inline-end: 1px solid var(--border);
+      background: var(--bg-surface);
+      color: var(--ink-muted);
+      font: inherit;
+      font-size: 0.75rem;
+      font-weight: 500;
+      padding: 0.3rem 0.65rem;
+      min-block-size: 1.95rem;
+      cursor: pointer;
+    }
+
+    .seg-btn:last-child {
+      border-inline-end: 0;
+    }
+
+    .seg-btn:hover {
+      background: var(--bg-rail);
+      color: var(--ink);
+    }
+
+    .seg-btn[aria-pressed="true"] {
+      background: var(--bg-subtle);
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .pane-banner-slot {
+      padding: 0.75rem 1.25rem 0;
+    }
+
+    .pane-banner-slot:has(> [hidden]) {
+      display: none;
+    }
+
+    /* Hairline Data Tables */
+    .table-scroll {
+      flex: 1;
+      overflow: auto;
+      container-type: inline-size;
+    }
+
+    table.hairline-table {
+      inline-size: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 0.8125rem;
+    }
+
+    table.hairline-table thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 2;
+    }
+
+    table.hairline-table th {
+      text-align: start;
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--ink-faint);
+      background: var(--bg-rail);
+      padding: 0.5rem 0.875rem;
+      border-block-end: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    table.hairline-table td {
+      padding: 0.7rem 0.875rem;
+      border-block-end: 1px solid var(--border);
+      vertical-align: top;
+      color: var(--ink);
+    }
+
+    table.hairline-table tbody tr {
+      transition: background var(--dur) var(--ease);
+    }
+
+    table.hairline-table tbody tr:hover {
+      background: var(--bg-rail);
+    }
+
+    table.hairline-table tbody tr[data-selected="true"] {
+      background: var(--bg-subtle);
+    }
+
+    table.hairline-table tbody tr[data-selected="true"] .mono-tag {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+    }
+
+    .cell-code-strong {
+      font-weight: 600;
+    }
+
+    .sync-time-note {
+      font-size: 0.75rem;
+      color: var(--ink-faint);
+    }
+
+    .cell-id {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--ink-faint);
+      margin-inline-end: 0.35rem;
+    }
+
+    .cell-title {
+      font-weight: 600;
+      color: var(--ink);
+      word-break: break-word;
+    }
+
+    .cell-excerpt {
+      font-size: 0.75rem;
+      color: var(--ink-faint);
+      margin-block-start: 0.2rem;
+      display: -webkit-box;
+      -webkit-line-clamp: 1;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      word-break: break-word;
+    }
+
+    .cell-nowrap {
+      white-space: nowrap;
+    }
+
+    .cell-muted {
+      color: var(--ink-muted);
+    }
+
+    .cell-faint {
+      color: var(--ink-faint);
+    }
+
+    .cell-err {
+      color: var(--danger-text);
+      font-weight: 500;
+    }
+
+    .row-ops {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      white-space: nowrap;
+    }
+
+    .empty-cell {
+      padding: 2.5rem 1rem;
+      text-align: center;
+      color: var(--ink-faint);
+      font-size: 0.8125rem;
+    }
+
+    /* Right Editor Pane */
+    .editor-scroll {
+      padding: 1rem 1.25rem 1.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.875rem;
+      position: sticky;
+      inset-block-start: var(--topbar-height);
+    }
+
+    .editor-form {
+      display: flex;
+      flex-direction: column;
+      gap: 0.875rem;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+    }
+
+    .field label,
+    .field-group legend {
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--ink-muted);
+      padding: 0;
+    }
+
+    .field-group {
+      border: 0;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+    }
+
+    .field-row-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.625rem;
+    }
+
+    .cat-radio-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.35rem;
+    }
+
+    .cat-radio {
+      position: relative;
+    }
+
+    .cat-radio input {
+      position: absolute;
+      opacity: 0;
+      inline-size: 1px;
+      block-size: 1px;
+    }
+
+    .cat-radio label {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-block-size: 2.125rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      color: var(--ink-muted);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .cat-radio input:checked + label {
+      border-color: var(--ink);
+      color: var(--ink);
+      font-weight: 600;
+      background: var(--bg-rail);
+    }
+
+    .cat-radio input:focus-visible + label {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    .editor-textarea {
+      min-block-size: 12rem;
+      resize: vertical;
+      line-height: 1.65;
+    }
+
+    .editor-textarea.md-area {
+      font-family: var(--font-mono);
+      font-size: 0.8125rem;
+      min-block-size: 14rem;
+    }
+
+    .field-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      font-size: 0.75rem;
+      color: var(--ink-faint);
+    }
+
+    .bytes-over {
+      color: var(--danger-text);
+      font-weight: 600;
+    }
+
+    .editor-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 0.5rem;
+      padding-block-start: 0.35rem;
+      border-block-start: 1px solid var(--border);
+    }
+
+    .mode-indicator {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--ink-secondary);
+    }
+
+    /* ======================================================
+       VIEW 4: SYNC & STATUS TELEMETRY (Flat Ledger Grid)
+       ====================================================== */
+    .sync-stage {
+      padding: 1.25rem 1.5rem 2rem;
+      max-inline-size: 1180px;
+      inline-size: 100%;
+      margin-inline: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+
+    .ledger-box {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      overflow: hidden;
+    }
+
+    .ready-strip {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      padding: 0.75rem 1rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .ready-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.65rem;
+      flex-wrap: wrap;
+      font-family: var(--font-mono);
+      font-size: 0.8125rem;
+    }
+
+    .ready-tag {
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .ready-divider {
+      inline-size: 1px;
+      block-size: 14px;
+      background: var(--border);
+    }
+
+    .ready-line {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      color: var(--ink-secondary);
+    }
+
+    .poll-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      cursor: pointer;
+    }
+
+    .poll-label input {
+      inline-size: 0.9rem;
+      block-size: 0.9rem;
+      cursor: pointer;
+    }
+
+    /* 2-Column Unified Pipeline Ledger */
+    .pipeline-ledger {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .pipeline-half {
+      padding: 0.875rem 1rem 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+
+    .pipeline-half:first-child {
+      border-inline-end: 1px solid var(--border);
+    }
+
+    .ledger-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+
+    .ledger-head h2 {
+      margin: 0;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .ledger-meta {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--ink-faint);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+    }
+
+    .ledger-counters {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-rail);
+    }
+
+    .counter-cell {
+      padding: 0.55rem 0.7rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.15rem;
+      border-inline-end: 1px solid var(--border);
+    }
+
+    .counter-cell:last-child {
+      border-inline-end: 0;
+    }
+
+    .counter-label {
+      font-family: var(--font-mono);
+      font-size: 0.6875rem;
+      color: var(--ink-faint);
+    }
+
+    .counter-val {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 1.125rem;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .counter-val[data-tone="warn"] {
+      color: var(--warn-text);
+    }
+
+    .counter-val[data-tone="danger"] {
+      color: var(--danger-text);
+    }
+
+    /* Unified /metrics 3-Column Monochrome Ledger */
+    .ledger-box-bar {
+      padding: 0.65rem 1rem;
+      border-block-end: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    .ledger-box-bar h2 {
+      margin: 0;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .metrics-ledger {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+    }
+
+    .metrics-col {
+      display: flex;
+      flex-direction: column;
+      border-inline-end: 1px solid var(--border);
+    }
+
+    .metrics-col:last-child {
+      border-inline-end: 0;
+    }
+
+    .metric-block {
+      padding: 0.85rem 1rem;
+      border-block-end: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+      flex: 1;
+    }
+
+    .metric-block:last-child {
+      border-block-end: 0;
+    }
+
+    .metric-block-label {
+      font-size: 0.75rem;
+      color: var(--ink-faint);
+    }
+
+    .metric-block-val {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 0.9375rem;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .metric-block-val .sub-note {
+      font-weight: 400;
+      font-size: 0.75rem;
+      color: var(--ink-faint);
+      margin-inline-start: 0.35rem;
+    }
+
+    .guard-table {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+
+    .guard-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding: 0.58rem 1rem;
+      border-block-end: 1px solid var(--border);
+      font-size: 0.8125rem;
+      color: var(--ink-secondary);
+      flex: 1;
+    }
+
+    .guard-item:last-child {
+      border-block-end: 0;
+    }
+
+    .guard-num {
+      font-family: var(--font-mono);
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .guard-num[data-nonzero="true"] {
+      color: var(--danger-text);
+    }
+
+    .status-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    /* ======================================================
+       NATIVE DIALOGS (Memory Drawer & Destructive Confirm)
+       ====================================================== */
+    dialog {
+      padding: 0;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--ink);
+      box-shadow: var(--shadow-dialog);
+    }
+
+    dialog:modal {
+      overscroll-behavior: contain;
+    }
+
+    dialog::backdrop {
+      background: var(--backdrop-scrim);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+
+    dialog.drawer-dialog {
+      margin: 0;
+      margin-inline-start: auto;
+      block-size: 100dvh;
+      max-block-size: 100dvh;
+      inline-size: min(100vw, 27rem);
+      max-inline-size: 100vw;
+      border: 0;
+      border-inline-start: 1px solid var(--border);
+      border-radius: 0;
+    }
+
+    dialog.drawer-dialog[open] {
+      display: flex;
+      flex-direction: column;
+    }
+
+    dialog.confirm-dialog {
+      border-radius: var(--radius-md);
+      inline-size: min(calc(100vw - 2rem), 26rem);
+    }
+
+    .dialog-head {
+      block-size: var(--topbar-height);
+      padding: 0 1rem;
+      border-block-end: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      flex: none;
+    }
+
+    .dialog-head h1 {
+      margin: 0;
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--ink);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+    }
+
+    .dialog-body {
+      padding: 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.625rem;
+      font-size: 0.875rem;
+      color: var(--ink-secondary);
+    }
+
+    .dialog-body p {
+      margin: 0;
+    }
+
+    .dialog-sub {
+      font-size: 0.8125rem;
+      color: var(--ink-faint);
+    }
+
+    .dialog-foot {
+      padding: 0.75rem 1rem;
+      border-block-start: 1px solid var(--border);
+      background: var(--bg-rail);
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 0.5rem;
+    }
+
+    .drawer-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 0.875rem 1rem 1.25rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+
+    .drawer-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    .memory-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+    }
+
+    .memory-row {
+      padding: 0.75rem 0.875rem;
+      border-block-end: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+      background: var(--bg-surface);
+    }
+
+    .memory-row:last-child {
+      border-block-end: 0;
+    }
+
+    .memory-row-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+
+    .memory-key {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--ink);
+      word-break: break-all;
+    }
+
+    .memory-time {
+      font-family: var(--font-mono);
+      font-size: 0.6875rem;
+      color: var(--ink-faint);
+      white-space: nowrap;
+    }
+
+    .memory-text {
+      margin: 0;
+      font-size: 0.8125rem;
+      color: var(--ink-secondary);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    /* Container-Query Responsive Table Stacking */
+    @container (width < 560px) {
+      table.hairline-table,
+      table.hairline-table tbody,
+      table.hairline-table tr,
+      table.hairline-table td {
+        display: block;
+      }
+
+      table.hairline-table thead {
+        display: none;
+      }
+
+      table.hairline-table tr {
+        padding: 0.75rem 1rem;
+        border-block-end: 1px solid var(--border);
+      }
+
+      table.hairline-table td {
+        padding: 0.18rem 0;
+        border: 0;
+      }
+
+      table.hairline-table td[data-label]::before {
+        content: attr(data-label) ": ";
+        font-size: 0.75rem;
+        color: var(--ink-faint);
+      }
+    }
+
+    /* ======================================================
+       RESPONSIVE BREAKPOINTS
+       ====================================================== */
+    @media (max-width: 1120px) {
+      .split-workspace,
+      .split-workspace.policies-split {
+        grid-template-columns: minmax(0, 1fr);
+        min-block-size: auto;
+      }
+
+      .pane-list {
+        border-inline-end: 0;
+        border-block-end: 1px solid var(--border);
+      }
+
+      .editor-scroll {
+        position: static;
+      }
+
+      .pipeline-ledger,
+      .metrics-ledger {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .pipeline-half:first-child,
+      .metrics-col {
+        border-inline-end: 0;
+        border-block-end: 1px solid var(--border);
+      }
+
+      .metrics-col:last-child {
+        border-block-end: 0;
+      }
+    }
+
+    @media (max-width: 960px) {
+      .app-shell {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .sidebar {
+        position: sticky;
+        inset-block-start: 0;
+        block-size: auto;
+        border-inline-end: 0;
+        border-block-end: 1px solid var(--border);
+        overflow: visible;
+      }
+
+      .brand-bar {
+        block-size: 44px;
+      }
+
+      .primary-nav {
+        flex-direction: row;
+        overflow-x: auto;
+        padding: 0.35rem 0.5rem;
+        gap: 0.2rem;
+        border-block-start: 1px solid var(--border);
+      }
+
+      .nav-btn {
+        inline-size: auto;
+        flex: none;
+        padding: 0.3rem 0.55rem;
+      }
+
+      .history-section,
+      .sidebar-footer {
+        display: none;
+      }
+
+      .sidebar[data-mobile-drawer="history"] .history-section {
+        display: flex;
+        max-block-size: 16rem;
+      }
+
+      .sidebar[data-mobile-drawer="key"] .sidebar-footer {
+        display: flex;
+      }
+
+      .btn.mobile-only-btn {
+        display: inline-flex;
+      }
+
+      .topbar {
+        position: static;
+        block-size: auto;
+        min-block-size: 46px;
+        padding: 0.45rem 0.875rem;
+        flex-wrap: wrap;
+      }
+
+      .chat-layout {
+        block-size: auto;
+        min-block-size: calc(100dvh - 10rem);
+      }
+
+      .chat-scroll {
+        padding: 1rem 0.875rem 1.25rem;
+      }
+
+      .composer-dock {
+        padding: 0.75rem 0.875rem 1rem;
+      }
+
+      .sync-stage {
+        padding: 0.875rem;
+      }
+
+      .pane-toolbar,
+      .editor-scroll {
+        padding-inline: 0.875rem;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .scenario-grid,
+      .field-row-2 {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .nav-btn {
+        padding: 0.3rem 0.45rem;
+        font-size: 0.8125rem;
+      }
+
+      .nav-btn-left {
+        gap: 0.3rem;
+      }
+
+      #nav-sync-count {
+        display: none;
+      }
+
+      .topbar-right {
+        inline-size: 100%;
+        gap: 0.3rem;
+        flex-wrap: wrap;
+      }
+
+      .topbar-right .btn-xs {
+        padding: 0.2rem 0.42rem;
+      }
+
+      .user-id-box {
+        padding: 0 0.15rem 0 0.35rem;
+        gap: 0.25rem;
+      }
+
+      .user-id-box label {
+        font-size: 0.6875rem;
+      }
+
+      .user-id-box input {
+        inline-size: 5.9rem;
+        font-size: 0.875rem;
+      }
+
+      .thread-load-form input,
+      .key-input-row input,
+      .select-compact,
+      input[type="text"],
+      input[type="password"],
+      input[type="date"],
+      textarea {
+        font-size: 1rem;
+      }
+    }
+
+    @media (pointer: coarse) {
+      input[type="text"],
+      input[type="password"],
+      input[type="date"],
+      textarea,
+      select {
+        font-size: 1rem;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a href="#main-stage" class="skip-link">본문으로 건너뛰기</a>
+
+  <!-- Single-weight 1.75px monochrome SVG sprite -->
+  <svg class="svg-sprite" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="ico-chat" viewBox="0 0 24 24">
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+      </symbol>
+      <symbol id="ico-posts" viewBox="0 0 24 24">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+        <polyline points="14 2 14 8 20 8"></polyline>
+        <line x1="8" y1="13" x2="16" y2="13"></line>
+        <line x1="8" y1="17" x2="13" y2="17"></line>
+      </symbol>
+      <symbol id="ico-policy" viewBox="0 0 24 24">
+        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+        <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+      </symbol>
+      <symbol id="ico-sync" viewBox="0 0 24 24">
+        <polyline points="23 4 23 10 17 10"></polyline>
+        <polyline points="1 20 1 14 7 14"></polyline>
+        <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10"></path>
+        <path d="M20.49 15a9 9 0 0 1-14.85 3.36L1 14"></path>
+      </symbol>
+      <symbol id="ico-memory" viewBox="0 0 24 24">
+        <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+        <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
+        <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+      </symbol>
+      <symbol id="ico-key" viewBox="0 0 24 24">
+        <circle cx="7.5" cy="15.5" r="5.5"></circle>
+        <path d="M21 2l-9.6 9.6"></path>
+        <path d="M15.5 7.5l3 3L22 7l-3-3"></path>
+      </symbol>
+      <symbol id="ico-eye" viewBox="0 0 24 24">
+        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+        <circle cx="12" cy="12" r="3"></circle>
+      </symbol>
+      <symbol id="ico-eye-off" viewBox="0 0 24 24">
+        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path>
+        <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>
+        <line x1="1" y1="1" x2="23" y2="23"></line>
+      </symbol>
+      <symbol id="ico-x" viewBox="0 0 24 24">
+        <line x1="18" y1="6" x2="6" y2="18"></line>
+        <line x1="6" y1="6" x2="18" y2="18"></line>
+      </symbol>
+      <symbol id="ico-plus" viewBox="0 0 24 24">
+        <line x1="12" y1="5" x2="12" y2="19"></line>
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+      </symbol>
+      <symbol id="ico-arrow-right" viewBox="0 0 24 24">
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+        <polyline points="12 5 19 12 12 19"></polyline>
+      </symbol>
+      <symbol id="ico-alert" viewBox="0 0 24 24">
+        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+        <line x1="12" y1="9" x2="12" y2="13"></line>
+        <line x1="12" y1="17" x2="12.01" y2="17"></line>
+      </symbol>
+      <symbol id="ico-chevron" viewBox="0 0 24 24">
+        <polyline points="9 18 15 12 9 6"></polyline>
+      </symbol>
+      <symbol id="ico-copy" viewBox="0 0 24 24">
+        <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+      </symbol>
+      <symbol id="ico-external" viewBox="0 0 24 24">
+        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+        <polyline points="15 3 21 3 21 9"></polyline>
+        <line x1="10" y1="14" x2="21" y2="3"></line>
+      </symbol>
+      <symbol id="ico-history" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9"></circle>
+        <polyline points="12 7 12 12 15 14"></polyline>
+      </symbol>
+    </defs>
+  </svg>
+
+  <div class="app-shell">
+    <!-- Left Navigation Rail (236px, #FAFAFA) -->
+    <aside id="sidebar" class="sidebar" data-mobile-drawer="" aria-label="기본 내비게이션">
+      <div class="brand-bar">
+        <div class="brand-id">
+          <span class="brand-mark" aria-hidden="true">ai</span>
+          <span class="brand-name">ai-agent-ops-flow</span>
+        </div>
+        <span class="brand-ver">v0.1.0</span>
+      </div>
+
+      <!-- Strictly 4 Main Navigation Views -->
+      <nav class="primary-nav" aria-label="주요 화면">
+        <button type="button" class="nav-btn" data-view="chat" aria-current="page">
+          <span class="nav-btn-left">
+            <svg class="icon" aria-hidden="true"><use href="#ico-chat"></use></svg>
+            <span>채팅</span>
+          </span>
+        </button>
+
+        <button type="button" class="nav-btn" data-view="posts">
+          <span class="nav-btn-left">
+            <svg class="icon" aria-hidden="true"><use href="#ico-posts"></use></svg>
+            <span>게시글</span>
+          </span>
+        </button>
+
+        <button type="button" class="nav-btn" data-view="policies">
+          <span class="nav-btn-left">
+            <svg class="icon" aria-hidden="true"><use href="#ico-policy"></use></svg>
+            <span>사내 규정</span>
+          </span>
+        </button>
+
+        <button type="button" class="nav-btn" data-view="sync">
+          <span class="nav-btn-left">
+            <svg class="icon" aria-hidden="true"><use href="#ico-sync"></use></svg>
+            <span>동기화 · 상태</span>
+          </span>
+          <span class="nav-sync-meta" data-testid="outbox-sync-badge" aria-label="RAG 동기화 요약">
+            <span id="nav-sync-dot" class="dot" aria-hidden="true"></span>
+            <span id="nav-sync-count">-</span>
+          </span>
+        </button>
+      </nav>
+
+      <!-- Dedicated Chat History / Thread Loader Slot -->
+      <section class="history-section" aria-label="최근 대화">
+        <div class="history-head">
+          <span class="history-title">최근 대화</span>
+          <button id="reset-thread-btn" type="button" class="text-action-btn">
+            <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-plus"></use></svg>
+            <span>새 대화</span>
+          </button>
+        </div>
+
+        <form id="load-thread-form" class="thread-load-form" novalidate>
+          <label for="thread-load-input" class="visually-hidden">thread_id 불러오기</label>
+          <input
+            id="thread-load-input"
+            name="thread_id"
+            type="text"
+            placeholder="thread_id 불러오기"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+          >
+          <button id="load-thread-btn" type="submit" class="thread-load-submit" aria-label="스레드 불러오기" title="스레드 불러오기">
+            <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-arrow-right"></use></svg>
+          </button>
+        </form>
+
+        <ul id="thread-history-list" class="thread-list" aria-label="세션 대화 스레드 목록"></ul>
+      </section>
+
+      <!-- Session Admin Key & API Docs Footer -->
+      <div class="sidebar-footer">
+        <div>
+          <div class="admin-key-head">
+            <label for="admin-key-input">
+              <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-key"></use></svg>
+              <span>X-Admin-Key</span>
+            </label>
+            <span id="admin-key-status" class="key-status-text" data-set="false">미설정</span>
+          </div>
+          <div class="key-input-row">
+            <input
+              id="admin-key-input"
+              name="admin_key"
+              type="password"
+              value=""
+              placeholder="세션 전용 키 입력"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+            >
+            <button
+              id="toggle-admin-key-btn"
+              type="button"
+              class="key-icon-btn"
+              aria-pressed="false"
+              aria-label="관리자 키 표시"
+              title="키 표시/숨김"
+            >
+              <svg id="toggle-admin-key-icon" class="icon icon-xs" aria-hidden="true"><use href="#ico-eye"></use></svg>
+            </button>
+            <button
+              id="clear-admin-key-btn"
+              type="button"
+              class="key-icon-btn"
+              aria-label="관리자 키 지우기"
+              title="키 지우기"
+              hidden
+            >
+              <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-x"></use></svg>
+            </button>
+          </div>
+        </div>
+
+        <a class="docs-link" href="/docs" target="_blank" rel="noopener noreferrer">
+          <span class="docs-link-left">
+            <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-policy"></use></svg>
+            <span>API Docs</span>
+          </span>
+          <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-external"></use></svg>
+        </a>
+      </div>
+    </aside>
+
+    <!-- Main Workspace Column -->
+    <div class="workspace-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="active-view-heading" class="view-heading">채팅</h1>
+          <div id="topbar-thread-crumb" class="topbar-thread-crumb">
+            <span class="crumb-sep" aria-hidden="true">/</span>
+            <code id="thread-id-display" class="thread-chip">새 대화</code>
+            <button id="copy-thread-btn" type="button" class="btn btn-ghost btn-icon-sm" hidden aria-label="스레드 ID 복사" title="스레드 ID 복사">
+              <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-copy"></use></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="user-id-box">
+            <label for="user-id-input">X-User-Id</label>
+            <input
+              id="user-id-input"
+              name="user_id"
+              type="text"
+              value=""
+              placeholder="로컬 기본값 (미입력 시 서버 적용)"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              autocomplete="username"
+            >
+          </div>
+
+          <button id="open-memory-btn" type="button" class="btn btn-secondary btn-xs">
+            <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-memory"></use></svg>
+            <span>내 메모리</span>
+          </button>
+
+          <button id="mobile-history-btn" type="button" class="btn btn-secondary btn-xs mobile-only-btn" aria-expanded="false">
+            <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-history"></use></svg>
+            <span>대화</span>
+          </button>
+
+          <button id="mobile-key-btn" type="button" class="btn btn-secondary btn-xs mobile-only-btn" aria-expanded="false">
+            <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-key"></use></svg>
+            <span id="mobile-key-label">키</span>
+          </button>
+        </div>
+      </header>
+
+      <main id="main-stage" class="main-stage">
+        <!-- ================================================
+             VIEW 1: CHAT
+             ================================================ -->
+        <section id="view-chat" class="view-panel" aria-labelledby="active-view-heading">
+          <div class="chat-layout">
+            <div id="chat-scroll" class="chat-scroll">
+              <div class="chat-column">
+                <div id="chat-banner" class="strip-banner tone-error" role="alert" hidden>
+                  <div class="strip-banner-main">
+                    <span class="dot dot-danger" aria-hidden="true"></span>
+                    <span id="chat-banner-text"></span>
+                  </div>
+                  <div class="strip-banner-actions">
+                    <button id="chat-banner-close" type="button" class="btn btn-ghost btn-xs">닫기</button>
+                  </div>
+                </div>
+
+                <div id="empty-state" class="chat-empty-intro">
+                  <div>
+                    <h2>사내 운영 에이전트</h2>
+                    <p>사내 규정·게시글 Hybrid RAG 검색과 승인 절차(HITL)가 포함된 MCP 도구를 실시간 스트리밍으로 실행합니다.</p>
+                  </div>
+                  <div class="scenario-grid">
+                    <button type="button" class="scenario-tile" data-example="안녕하세요, 무엇을 도와줄 수 있나요?">
+                      <span class="scenario-title">Fast 질의</span>
+                      <span class="scenario-desc">단순 안내 및 빠른 일반 응답 확인</span>
+                    </button>
+                    <button type="button" class="scenario-tile" data-example="사내 규정 제4조 2항 경비 한도 알려줘.">
+                      <span class="scenario-title">Hybrid RAG 경비 규정</span>
+                      <span class="scenario-desc">사내 규정 · 게시글 통합 출처 검색</span>
+                    </button>
+                    <button type="button" class="scenario-tile" data-example="내 잔여 연차 확인하고 총무팀에 휴가 사전 안내 알림 보내줘.">
+                      <span class="scenario-title">MCP + HITL 연차 알림</span>
+                      <span class="scenario-desc">승인 후 외부 쓰기 도구 실행 흐름</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div id="messages" class="messages-list" aria-label="대화 기록"></div>
+              </div>
+            </div>
+
+            <div class="composer-dock">
+              <form id="chat-form" class="composer-box" action="/api/v1/chat/stream" method="post" novalidate>
+                <label for="message-input" class="visually-hidden">메시지 입력</label>
+                <textarea
+                  id="message-input"
+                  name="message"
+                  rows="2"
+                  maxlength="4000"
+                  required
+                  aria-describedby="stream-status"
+                  placeholder="사내 규정, 게시글 검색 또는 업무 도구 실행을 요청하세요... (Enter 전송, Shift+Enter 줄바꿈)"
+                ></textarea>
+                <div class="composer-foot">
+                  <div class="composer-meta">
+                    <span id="stream-status" role="status" aria-live="polite">대기 중</span>
+                    <span id="char-counter" class="mono char-count">0 / 4,000</span>
+                  </div>
+                  <button id="send-btn" type="submit" class="btn btn-primary btn-xs">전송</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================
+             VIEW 2: POSTS (58:42 Hairline Split)
+             ================================================ -->
+        <section id="view-posts" class="view-panel" aria-labelledby="active-view-heading" hidden>
+          <div class="split-workspace">
+            <div class="pane-list">
+              <div class="pane-toolbar">
+                <h2 class="pane-title">게시글 목록 <span id="posts-count-badge" class="pane-count">0건</span></h2>
+                <div class="toolbar-actions">
+                  <div class="seg-filter" role="group" aria-label="카테고리 필터">
+                    <button type="button" class="seg-btn" data-post-cat="" aria-pressed="true">전체</button>
+                    <button type="button" class="seg-btn" data-post-cat="NOTICE" aria-pressed="false">NOTICE</button>
+                    <button type="button" class="seg-btn" data-post-cat="QNA" aria-pressed="false">QNA</button>
+                    <button type="button" class="seg-btn" data-post-cat="OPS" aria-pressed="false">OPS</button>
+                  </div>
+                  <label for="posts-limit-select" class="visually-hidden">조회 건수</label>
+                  <select id="posts-limit-select" name="posts_limit" class="select-compact" aria-label="조회 건수">
+                    <option value="20" selected>20건</option>
+                    <option value="50">50건</option>
+                    <option value="100">100건</option>
+                  </select>
+                  <button id="posts-refresh-btn" type="button" class="btn btn-secondary btn-xs">새로고침</button>
+                </div>
+              </div>
+
+              <div class="pane-banner-slot">
+                <div id="posts-banner" class="strip-banner" role="status" aria-live="polite" hidden>
+                  <div class="strip-banner-main">
+                    <span id="posts-banner-dot" class="dot" aria-hidden="true"></span>
+                    <span id="posts-banner-text"></span>
+                  </div>
+                  <div id="posts-banner-actions" class="strip-banner-actions"></div>
+                </div>
+              </div>
+
+              <div class="table-scroll" tabindex="0" role="region" aria-label="게시글 목록 테이블">
+                <table class="hairline-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">제목 · 요약</th>
+                      <th scope="col">분류</th>
+                      <th scope="col">부서</th>
+                      <th scope="col">버전</th>
+                      <th scope="col">수정 시각</th>
+                      <th scope="col">작업</th>
+                    </tr>
+                  </thead>
+                  <tbody id="posts-tbody">
+                    <tr><td colspan="6" class="empty-cell">목록을 불러오는 중...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="pane-editor">
+              <div class="pane-toolbar">
+                <h2 id="post-form-heading" class="pane-title">새 게시글 등록</h2>
+                <button id="post-reset-btn" type="button" class="text-action-btn" hidden>신규 작성으로 전환</button>
+              </div>
+
+              <div class="editor-scroll">
+                <div id="posts-key-notice" class="strip-banner" hidden>
+                  <div class="strip-banner-main">
+                    <span class="dot dot-warn" aria-hidden="true"></span>
+                    <span>쓰기 작업에는 X-Admin-Key가 필요합니다</span>
+                  </div>
+                  <div class="strip-banner-actions">
+                    <button type="button" class="btn btn-secondary btn-xs js-focus-admin-key">키 입력</button>
+                  </div>
+                </div>
+
+                <form id="post-form" class="editor-form" aria-labelledby="post-form-heading" novalidate>
+                  <input type="hidden" id="post-edit-id" value="">
+                  <input type="hidden" id="post-edit-version" value="">
+
+                  <div class="field">
+                    <label for="post-title-input">제목</label>
+                    <input id="post-title-input" name="title" type="text" maxlength="200" required placeholder="게시글 제목 (최대 200자)">
+                  </div>
+
+                  <div class="field-row-2">
+                    <fieldset class="field-group">
+                      <legend>카테고리</legend>
+                      <div class="cat-radio-grid">
+                        <div class="cat-radio">
+                          <input type="radio" id="post-cat-notice" name="post_category" value="NOTICE" checked>
+                          <label for="post-cat-notice">NOTICE</label>
+                        </div>
+                        <div class="cat-radio">
+                          <input type="radio" id="post-cat-qna" name="post_category" value="QNA">
+                          <label for="post-cat-qna">QNA</label>
+                        </div>
+                        <div class="cat-radio">
+                          <input type="radio" id="post-cat-ops" name="post_category" value="OPS">
+                          <label for="post-cat-ops">OPS</label>
+                        </div>
+                      </div>
+                    </fieldset>
+
+                    <div class="field">
+                      <label for="post-dept-input">작성 부서</label>
+                      <input id="post-dept-input" name="department" type="text" value="총무팀" maxlength="64" required placeholder="총무팀">
+                    </div>
+                  </div>
+
+                  <div class="field">
+                    <label for="post-content-input">본문</label>
+                    <textarea id="post-content-input" name="content" class="editor-textarea" required aria-describedby="post-bytes-hint" placeholder="RAG 검색에 반영될 게시글 본문을 입력하세요..."></textarea>
+                    <div id="post-bytes-hint" class="field-foot">
+                      <span>저장 시 Outbox UPSERT 이벤트 적재</span>
+                      <span id="post-bytes-count" class="mono">0 B / 200 KiB</span>
+                    </div>
+                  </div>
+
+                  <div class="editor-actions">
+                    <button id="post-cancel-edit-btn" type="button" class="btn btn-secondary" hidden>취소</button>
+                    <button id="post-submit-btn" type="submit" class="btn btn-primary">게시글 등록</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================
+             VIEW 3: POLICIES (55:45 Hairline Split)
+             ================================================ -->
+        <section id="view-policies" class="view-panel" aria-labelledby="active-view-heading" hidden>
+          <div class="split-workspace policies-split">
+            <div class="pane-list">
+              <div class="pane-toolbar">
+                <h2 class="pane-title">활성 사내 규정 <span id="policies-count-badge" class="pane-count">0건</span></h2>
+                <div class="toolbar-actions">
+                  <button id="policies-refresh-btn" type="button" class="btn btn-secondary btn-xs">새로고침</button>
+                </div>
+              </div>
+
+              <div class="pane-banner-slot">
+                <div id="policies-banner" class="strip-banner" role="status" aria-live="polite" hidden>
+                  <div class="strip-banner-main">
+                    <span id="policies-banner-dot" class="dot" aria-hidden="true"></span>
+                    <span id="policies-banner-text"></span>
+                  </div>
+                  <div id="policies-banner-actions" class="strip-banner-actions"></div>
+                </div>
+              </div>
+
+              <div class="table-scroll" tabindex="0" role="region" aria-label="활성 사내 규정 테이블">
+                <table class="hairline-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">문서 코드</th>
+                      <th scope="col">규정명 · 요약</th>
+                      <th scope="col">버전</th>
+                      <th scope="col">시행일</th>
+                      <th scope="col">작업</th>
+                    </tr>
+                  </thead>
+                  <tbody id="policies-tbody">
+                    <tr><td colspan="5" class="empty-cell">목록을 불러오는 중...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="pane-editor">
+              <div class="pane-toolbar">
+                <h2 id="policy-form-heading" class="pane-title">사내 규정 등록 · 개정</h2>
+                <span id="policy-mode-indicator" class="mode-indicator">
+                  <span id="policy-mode-dot" class="dot" aria-hidden="true"></span>
+                  <span id="policy-mode-text">신규 · v1</span>
+                </span>
+              </div>
+
+              <div class="editor-scroll">
+                <div id="policies-key-notice" class="strip-banner" hidden>
+                  <div class="strip-banner-main">
+                    <span class="dot dot-warn" aria-hidden="true"></span>
+                    <span>쓰기 작업에는 X-Admin-Key가 필요합니다</span>
+                  </div>
+                  <div class="strip-banner-actions">
+                    <button type="button" class="btn btn-secondary btn-xs js-focus-admin-key">키 입력</button>
+                  </div>
+                </div>
+
+                <form id="policy-form" class="editor-form" aria-labelledby="policy-form-heading" novalidate>
+                  <div class="field-row-2">
+                    <div class="field">
+                      <label for="policy-code-input">문서 코드 (doc_code)</label>
+                      <input
+                        id="policy-code-input"
+                        name="doc_code"
+                        type="text"
+                        maxlength="32"
+                        required
+                        autocorrect="off"
+                        autocapitalize="none"
+                        spellcheck="false"
+                        placeholder="예: EXP-001"
+                      >
+                    </div>
+                    <div class="field">
+                      <label for="policy-date-input">시행일 (선택)</label>
+                      <input id="policy-date-input" name="effective_date" type="date">
+                    </div>
+                  </div>
+
+                  <div class="field">
+                    <label for="policy-title-input">규정 제목</label>
+                    <input id="policy-title-input" name="title" type="text" maxlength="200" required placeholder="예: 출장 및 경비 집행 규정">
+                  </div>
+
+                  <div class="field">
+                    <label for="policy-content-input">규정 본문 (Markdown)</label>
+                    <textarea
+                      id="policy-content-input"
+                      name="content_md"
+                      class="editor-textarea md-area"
+                      required
+                      aria-describedby="policy-bytes-hint"
+                      placeholder="## 제1조 (목적)&#10;사내 경비 집행 기준을 규정한다."
+                    ></textarea>
+                    <div id="policy-bytes-hint" class="field-foot">
+                      <span>동일 doc_code 전송 시 버전 +1 자동 개정</span>
+                      <span id="policy-bytes-count" class="mono">0 B / 200 KiB</span>
+                    </div>
+                  </div>
+
+                  <div class="editor-actions">
+                    <button id="policy-clear-btn" type="button" class="btn btn-secondary">입력 초기화</button>
+                    <button id="policy-submit-btn" type="submit" class="btn btn-primary">규정 등록 (v1)</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================
+             VIEW 4: SYNC & STATUS TELEMETRY
+             ================================================ -->
+        <section id="view-sync" class="view-panel" aria-labelledby="active-view-heading" hidden>
+          <div class="sync-stage">
+            <!-- Control & /ready Strip -->
+            <div class="ready-strip">
+              <div class="ready-left">
+                <span class="ready-tag">/ready</span>
+                <span class="ready-divider" aria-hidden="true"></span>
+                <span class="ready-line">
+                  <span id="ready-dot" class="dot" aria-hidden="true"></span>
+                  <span id="ready-summary">확인 중</span>
+                </span>
+                <span id="sync-last-updated" class="sync-time-note"></span>
+              </div>
+
+              <div class="toolbar-actions">
+                <label class="poll-label">
+                  <input id="auto-poll-checkbox" type="checkbox" checked>
+                  <span id="auto-poll-label">자동 폴링</span>
+                </label>
+                <label for="sync-limit-select" class="visually-hidden">동기화 이력 건수</label>
+                <select id="sync-limit-select" name="sync_limit" class="select-compact" aria-label="동기화 이력 건수">
+                  <option value="20" selected>최근 20건</option>
+                  <option value="50">최근 50건</option>
+                  <option value="100">최근 100건</option>
+                </select>
+                <button id="sync-refresh-btn" type="button" class="btn btn-secondary btn-xs">새로고침</button>
+                <button id="sync-go-chat-btn" type="button" class="btn btn-primary btn-xs">
+                  <span>채팅에서 질의</span>
+                  <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-arrow-right"></use></svg>
+                </button>
+              </div>
+            </div>
+
+            <div id="sync-banner" class="strip-banner tone-warn" role="alert" hidden>
+              <div class="strip-banner-main">
+                <span class="dot dot-warn" aria-hidden="true"></span>
+                <span id="sync-banner-text"></span>
+              </div>
+            </div>
+
+            <!-- 2-Column Unified Pipeline Ledger -->
+            <div class="ledger-box pipeline-ledger">
+              <div class="pipeline-half">
+                <div class="ledger-head">
+                  <h2>Ops Outbox 대기열</h2>
+                  <span class="ledger-meta">ops.domain_outbox</span>
+                </div>
+                <div class="ledger-counters">
+                  <div class="counter-cell">
+                    <span class="counter-label">PENDING</span>
+                    <span id="stat-outbox-pending" class="counter-val">-</span>
+                  </div>
+                  <div class="counter-cell">
+                    <span class="counter-label">PUBLISHING</span>
+                    <span id="stat-outbox-publishing" class="counter-val">-</span>
+                  </div>
+                  <div class="counter-cell">
+                    <span class="counter-label">DEAD_LETTER</span>
+                    <span id="stat-outbox-dlq" class="counter-val">-</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="pipeline-half">
+                <div class="ledger-head">
+                  <h2>RAG Worker 동기화 집계</h2>
+                  <span class="ledger-meta">
+                    <span id="knowledge-dot" class="dot" aria-hidden="true"></span>
+                    <span id="knowledge-status-text">knowledge: -</span>
+                  </span>
+                </div>
+                <div class="ledger-counters">
+                  <div class="counter-cell">
+                    <span class="counter-label">SYNCED</span>
+                    <span id="stat-worker-synced" class="counter-val">-</span>
+                  </div>
+                  <div class="counter-cell">
+                    <span class="counter-label">FAILED</span>
+                    <span id="stat-worker-failed" class="counter-val">-</span>
+                  </div>
+                  <div class="counter-cell">
+                    <span class="counter-label">DEAD_LETTER</span>
+                    <span id="stat-worker-dlq" class="counter-val">-</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Unified /metrics Summary Ledger -->
+            <div class="ledger-box">
+              <div class="ledger-box-bar">
+                <h2>/metrics 핵심 지표</h2>
+                <span id="metrics-fetch-state" class="ledger-meta">GET /metrics · 대기 중</span>
+              </div>
+              <div class="metrics-ledger">
+                <div class="metrics-col">
+                  <div class="metric-block">
+                    <span class="metric-block-label">활성 SSE 연결</span>
+                    <span id="metric-active-sse" class="metric-block-val">-</span>
+                  </div>
+                  <div class="metric-block">
+                    <span class="metric-block-label">SSE 첫 토큰 지연 (TTFT 평균 · p95)</span>
+                    <span id="metric-sse-ttft" class="metric-block-val">-</span>
+                  </div>
+                </div>
+
+                <div class="metrics-col">
+                  <div class="metric-block">
+                    <span class="metric-block-label">누적 HTTP 요청</span>
+                    <span id="metric-http-total" class="metric-block-val">-</span>
+                  </div>
+                  <div class="metric-block">
+                    <span class="metric-block-label">평균 소요 (SSE · REST)</span>
+                    <span id="metric-latencies" class="metric-block-val">-</span>
+                  </div>
+                </div>
+
+                <div class="metrics-col">
+                  <ul class="guard-table" aria-label="장애 및 보호 계층 카운터">
+                    <li class="guard-item">
+                      <span>RAG 장애 차단</span>
+                      <span id="metric-guard-rag" class="guard-num">0</span>
+                    </li>
+                    <li class="guard-item">
+                      <span>DB 풀 고갈</span>
+                      <span id="metric-guard-db" class="guard-num">0</span>
+                    </li>
+                    <li class="guard-item">
+                      <span>락 유실</span>
+                      <span id="metric-guard-lock-lost" class="guard-num">0</span>
+                    </li>
+                    <li class="guard-item">
+                      <span>Redis 불가</span>
+                      <span id="metric-guard-lock-down" class="guard-num">0</span>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+
+            <!-- Recent Sync States Table -->
+            <div class="ledger-box">
+              <div class="ledger-box-bar">
+                <h2>최근 지식 동기화 내역</h2>
+                <span id="recent-states-count" class="ledger-meta">0건</span>
+              </div>
+              <div class="table-scroll" tabindex="0" role="region" aria-label="최근 지식 동기화 테이블">
+                <table class="hairline-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">유형</th>
+                      <th scope="col">소스 키</th>
+                      <th scope="col">버전 · Op</th>
+                      <th scope="col">상태</th>
+                      <th scope="col">재시도</th>
+                      <th scope="col">오류 코드</th>
+                      <th scope="col">갱신 시각</th>
+                    </tr>
+                  </thead>
+                  <tbody id="sync-states-tbody">
+                    <tr><td colspan="7" class="empty-cell">동기화 상태를 불러오는 중...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Native Right Slide-Over Drawer: My Memory -->
+  <dialog id="memory-drawer" class="drawer-dialog" closedby="any" aria-labelledby="memory-drawer-title">
+    <div class="dialog-head">
+      <h1 id="memory-drawer-title">
+        <svg class="icon" aria-hidden="true"><use href="#ico-memory"></use></svg>
+        <span>내 메모리</span>
+      </h1>
+      <button id="memory-close-btn" type="button" class="btn btn-ghost btn-icon-sm" aria-label="내 메모리 닫기">
+        <svg class="icon" aria-hidden="true"><use href="#ico-x"></use></svg>
+      </button>
+    </div>
+
+    <div class="drawer-body">
+      <div class="drawer-bar">
+        <span id="memory-user-badge" class="mono-tag">-</span>
+        <div class="toolbar-actions">
+          <button id="memory-refresh-btn" type="button" class="btn btn-secondary btn-xs">새로고침</button>
+          <button id="memory-delete-trigger" type="button" class="btn btn-danger-text btn-xs" disabled>전체 삭제</button>
+        </div>
+      </div>
+
+      <div id="memory-delete-confirm" class="strip-banner tone-error" hidden>
+        <div class="strip-banner-main">
+          <span>장기 메모리를 모두 삭제할까요?</span>
+        </div>
+        <div class="strip-banner-actions">
+          <button id="memory-delete-cancel" type="button" class="btn btn-secondary btn-xs">취소</button>
+          <button id="memory-delete-confirm-btn" type="button" class="btn btn-danger-solid btn-xs">삭제 실행</button>
+        </div>
+      </div>
+
+      <div id="memory-banner" class="strip-banner" role="alert" hidden>
+        <div class="strip-banner-main">
+          <span id="memory-banner-text"></span>
+        </div>
+      </div>
+
+      <div id="memory-list-container">
+        <p class="empty-cell">메모리를 불러오는 중...</p>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Confirmation Modal (Destructive Actions Only) -->
+  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-dialog-title">
+    <div class="dialog-head">
+      <h1 id="confirm-dialog-title">작업 확인</h1>
+    </div>
+    <div class="dialog-body">
+      <p id="confirm-dialog-message"></p>
+      <p id="confirm-dialog-sub" class="dialog-sub"></p>
+    </div>
+    <form method="dialog" class="dialog-foot">
+      <button type="submit" value="cancel" class="btn btn-secondary" autofocus>취소</button>
+      <button id="confirm-dialog-ok" type="submit" value="confirm" class="btn btn-danger-solid">확인</button>
+    </form>
+  </dialog>
+
+  <script>
+    (() => {
+      "use strict";
+
+      /* ======================================================
+         CONSTANTS & STATE
+         ====================================================== */
+      const MAX_CHAT_CHARS = 4000;
+      const MAX_PAYLOAD_BYTES = 200 * 1024;
+      const ADMIN_KEY_SESSION = "ops_hub_admin_key";
+      const THREADS_SESSION_PREFIX = "ops_hub_threads_v1:";
+      const POLL_INTERVAL_MS = 5000;
+      const POLL_TIMEOUT_MS = 6000;
+      const DEFAULT_DEPARTMENT = "총무팀";
+      const OP_RANK_DELETE = 1;
+      const SSE_FRAME_SEPARATOR = /\r?\n\r?\n/;
+
+      const VIEW_TITLES = {
+        chat: "채팅",
+        posts: "게시글",
+        policies: "사내 규정",
+        sync: "동기화 · 상태",
+      };
+
+      const state = {
+        activeView: "chat",
+        currentThreadId: null,
+        pendingThreadTitle: "",
+        threads: [],
+        isStreaming: false,
+        hitlCounter: 0,
+
+        adminKeyMemory: "",
+
+        posts: [],
+        postsCategory: "",
+        postsLimit: 20,
+        editingPostId: null,
+        editingPostVersion: null,
+        postsLoadedOnce: false,
+
+        policies: [],
+        policiesLoadedOnce: false,
+
+        autoPoll: true,
+        syncLimit: 20,
+        pollTimer: null,
+        healthInFlight: false,
+        syncInFlight: false,
+        metricsInFlight: false,
+      };
+
+      const textEncoder = new TextEncoder();
+
+      /* ======================================================
+         DOM REFERENCES
+         ====================================================== */
+      const sidebarEl = document.getElementById("sidebar");
+      const navButtons = Array.from(document.querySelectorAll(".nav-btn[data-view]"));
+      const viewPanels = {
+        chat: document.getElementById("view-chat"),
+        posts: document.getElementById("view-posts"),
+        policies: document.getElementById("view-policies"),
+        sync: document.getElementById("view-sync"),
+      };
+      const activeViewHeading = document.getElementById("active-view-heading");
+      const topbarThreadCrumb = document.getElementById("topbar-thread-crumb");
+      const threadIdDisplay = document.getElementById("thread-id-display");
+      const copyThreadBtn = document.getElementById("copy-thread-btn");
+      const navSyncDot = document.getElementById("nav-sync-dot");
+      const navSyncCount = document.getElementById("nav-sync-count");
+
+      // Auth & Topbar Controls
+      const userIdInput = document.getElementById("user-id-input");
+      const openMemoryBtn = document.getElementById("open-memory-btn");
+      const mobileHistoryBtn = document.getElementById("mobile-history-btn");
+      const mobileKeyBtn = document.getElementById("mobile-key-btn");
+      const mobileKeyLabel = document.getElementById("mobile-key-label");
+      const adminKeyInput = document.getElementById("admin-key-input");
+      const adminKeyStatus = document.getElementById("admin-key-status");
+      const toggleAdminKeyBtn = document.getElementById("toggle-admin-key-btn");
+      const toggleAdminKeyIcon = document.getElementById("toggle-admin-key-icon");
+      const clearAdminKeyBtn = document.getElementById("clear-admin-key-btn");
+
+      // Thread History & Chat
+      const resetThreadBtn = document.getElementById("reset-thread-btn");
+      const loadThreadForm = document.getElementById("load-thread-form");
+      const threadLoadInput = document.getElementById("thread-load-input");
+      const loadThreadBtn = document.getElementById("load-thread-btn");
+      const threadHistoryList = document.getElementById("thread-history-list");
+      const chatScrollEl = document.getElementById("chat-scroll");
+      const chatBanner = document.getElementById("chat-banner");
+      const chatBannerText = document.getElementById("chat-banner-text");
+      const chatBannerClose = document.getElementById("chat-banner-close");
+      const emptyStateEl = document.getElementById("empty-state");
+      const messagesEl = document.getElementById("messages");
+      const chatForm = document.getElementById("chat-form");
+      const messageInput = document.getElementById("message-input");
+      const sendBtn = document.getElementById("send-btn");
+      const streamStatusEl = document.getElementById("stream-status");
+      const charCounterEl = document.getElementById("char-counter");
+
+      // Posts
+      const postsBanner = document.getElementById("posts-banner");
+      const postsBannerDot = document.getElementById("posts-banner-dot");
+      const postsBannerText = document.getElementById("posts-banner-text");
+      const postsBannerActions = document.getElementById("posts-banner-actions");
+      const postsCountBadge = document.getElementById("posts-count-badge");
+      const postCatButtons = Array.from(document.querySelectorAll(".seg-btn[data-post-cat]"));
+      const postsLimitSelect = document.getElementById("posts-limit-select");
+      const postsRefreshBtn = document.getElementById("posts-refresh-btn");
+      const postsTbody = document.getElementById("posts-tbody");
+      const postsKeyNotice = document.getElementById("posts-key-notice");
+      const postFormHeading = document.getElementById("post-form-heading");
+      const postResetBtn = document.getElementById("post-reset-btn");
+      const postForm = document.getElementById("post-form");
+      const postEditIdInput = document.getElementById("post-edit-id");
+      const postEditVersionInput = document.getElementById("post-edit-version");
+      const postTitleInput = document.getElementById("post-title-input");
+      const postDeptInput = document.getElementById("post-dept-input");
+      const postContentInput = document.getElementById("post-content-input");
+      const postBytesCount = document.getElementById("post-bytes-count");
+      const postCancelEditBtn = document.getElementById("post-cancel-edit-btn");
+      const postSubmitBtn = document.getElementById("post-submit-btn");
+
+      // Policies
+      const policiesBanner = document.getElementById("policies-banner");
+      const policiesBannerDot = document.getElementById("policies-banner-dot");
+      const policiesBannerText = document.getElementById("policies-banner-text");
+      const policiesBannerActions = document.getElementById("policies-banner-actions");
+      const policiesCountBadge = document.getElementById("policies-count-badge");
+      const policiesRefreshBtn = document.getElementById("policies-refresh-btn");
+      const policiesTbody = document.getElementById("policies-tbody");
+      const policiesKeyNotice = document.getElementById("policies-key-notice");
+      const policyModeDot = document.getElementById("policy-mode-dot");
+      const policyModeText = document.getElementById("policy-mode-text");
+      const policyForm = document.getElementById("policy-form");
+      const policyCodeInput = document.getElementById("policy-code-input");
+      const policyDateInput = document.getElementById("policy-date-input");
+      const policyTitleInput = document.getElementById("policy-title-input");
+      const policyContentInput = document.getElementById("policy-content-input");
+      const policyBytesCount = document.getElementById("policy-bytes-count");
+      const policyClearBtn = document.getElementById("policy-clear-btn");
+      const policySubmitBtn = document.getElementById("policy-submit-btn");
+
+      // Sync & Status
+      const readyDot = document.getElementById("ready-dot");
+      const readySummary = document.getElementById("ready-summary");
+      const syncLastUpdated = document.getElementById("sync-last-updated");
+      const autoPollCheckbox = document.getElementById("auto-poll-checkbox");
+      const syncLimitSelect = document.getElementById("sync-limit-select");
+      const syncRefreshBtn = document.getElementById("sync-refresh-btn");
+      const syncGoChatBtn = document.getElementById("sync-go-chat-btn");
+      const syncBanner = document.getElementById("sync-banner");
+      const syncBannerText = document.getElementById("sync-banner-text");
+      const statOutboxPending = document.getElementById("stat-outbox-pending");
+      const statOutboxPublishing = document.getElementById("stat-outbox-publishing");
+      const statOutboxDlq = document.getElementById("stat-outbox-dlq");
+      const knowledgeDot = document.getElementById("knowledge-dot");
+      const knowledgeStatusText = document.getElementById("knowledge-status-text");
+      const statWorkerSynced = document.getElementById("stat-worker-synced");
+      const statWorkerFailed = document.getElementById("stat-worker-failed");
+      const statWorkerDlq = document.getElementById("stat-worker-dlq");
+      const metricsFetchState = document.getElementById("metrics-fetch-state");
+      const metricActiveSse = document.getElementById("metric-active-sse");
+      const metricHttpTotal = document.getElementById("metric-http-total");
+      const metricSseTtft = document.getElementById("metric-sse-ttft");
+      const metricLatencies = document.getElementById("metric-latencies");
+      const metricGuardRag = document.getElementById("metric-guard-rag");
+      const metricGuardDb = document.getElementById("metric-guard-db");
+      const metricGuardLockLost = document.getElementById("metric-guard-lock-lost");
+      const metricGuardLockDown = document.getElementById("metric-guard-lock-down");
+      const recentStatesCount = document.getElementById("recent-states-count");
+      const syncStatesTbody = document.getElementById("sync-states-tbody");
+
+      // Memory Drawer
+      const memoryDrawer = document.getElementById("memory-drawer");
+      const memoryCloseBtn = document.getElementById("memory-close-btn");
+      const memoryUserBadge = document.getElementById("memory-user-badge");
+      const memoryRefreshBtn = document.getElementById("memory-refresh-btn");
+      const memoryDeleteTrigger = document.getElementById("memory-delete-trigger");
+      const memoryDeleteConfirm = document.getElementById("memory-delete-confirm");
+      const memoryDeleteCancel = document.getElementById("memory-delete-cancel");
+      const memoryDeleteConfirmBtn = document.getElementById("memory-delete-confirm-btn");
+      const memoryBanner = document.getElementById("memory-banner");
+      const memoryBannerText = document.getElementById("memory-banner-text");
+      const memoryListContainer = document.getElementById("memory-list-container");
+
+      // Confirm Dialog
+      const confirmDialog = document.getElementById("confirm-dialog");
+      const confirmDialogTitle = document.getElementById("confirm-dialog-title");
+      const confirmDialogMessage = document.getElementById("confirm-dialog-message");
+      const confirmDialogSub = document.getElementById("confirm-dialog-sub");
+      const confirmDialogOk = document.getElementById("confirm-dialog-ok");
+
+      /* ======================================================
+         UTILITY HELPERS
+         ====================================================== */
+      function createIcon(symbolId, extraClass = "") {
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("class", extraClass ? `icon ${extraClass}` : "icon");
+        svg.setAttribute("aria-hidden", "true");
+        const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+        use.setAttribute("href", `#${symbolId}`);
+        svg.appendChild(use);
+        return svg;
+      }
+
+      function setIconHref(svgEl, symbolId) {
+        const use = svgEl.querySelector("use");
+        if (use) {
+          use.setAttribute("href", `#${symbolId}`);
+        }
+      }
+
+      function getCurrentUserId() {
+        return userIdInput.value.trim();
+      }
+
+      function buildUserHeaders(extra = {}) {
+        const headers = { ...extra };
+        const userId = getCurrentUserId();
+        if (userId) {
+          headers["X-User-Id"] = userId;
+        }
+        return headers;
+      }
+
+      function readSessionAdminKey() {
+        try {
+          return window.sessionStorage.getItem(ADMIN_KEY_SESSION) || "";
+        } catch (_err) {
+          return state.adminKeyMemory;
+        }
+      }
+
+      function writeSessionAdminKey(value) {
+        state.adminKeyMemory = value;
+        try {
+          if (value) {
+            window.sessionStorage.setItem(ADMIN_KEY_SESSION, value);
+          } else {
+            window.sessionStorage.removeItem(ADMIN_KEY_SESSION);
+          }
+        } catch (_err) {}
+      }
+
+      function getAdminKey() {
+        return adminKeyInput.value.trim();
+      }
+
+      function syncAdminKeyUi() {
+        const hasKey = Boolean(getAdminKey());
+        adminKeyStatus.dataset.set = hasKey ? "true" : "false";
+        adminKeyStatus.textContent = hasKey ? "설정됨" : "미설정";
+        clearAdminKeyBtn.hidden = !hasKey;
+        mobileKeyLabel.textContent = hasKey ? "키 설정됨" : "키";
+        postsKeyNotice.hidden = hasKey;
+        policiesKeyNotice.hidden = hasKey;
+      }
+
+      function setMobileDrawer(mode) {
+        const next = sidebarEl.dataset.mobileDrawer === mode ? "" : mode;
+        sidebarEl.dataset.mobileDrawer = next;
+        mobileHistoryBtn.setAttribute("aria-expanded", String(next === "history"));
+        mobileKeyBtn.setAttribute("aria-expanded", String(next === "key"));
+      }
+
+      function focusAdminKeyInput() {
+        if (window.matchMedia("(max-width: 960px)").matches) {
+          sidebarEl.dataset.mobileDrawer = "key";
+          mobileKeyBtn.setAttribute("aria-expanded", "true");
+          mobileHistoryBtn.setAttribute("aria-expanded", "false");
+        }
+        adminKeyInput.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        adminKeyInput.focus();
+      }
+
+      function formatUtf8Bytes(text) {
+        const bytes = textEncoder.encode(text || "").length;
+        if (bytes < 1024) {
+          return { bytes, label: `${bytes} B / 200 KiB` };
+        }
+        return { bytes, label: `${(bytes / 1024).toFixed(1)} KiB / 200 KiB` };
+      }
+
+      function formatShortTime(value) {
+        if (!value) {
+          return "-";
+        }
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) {
+          return String(value);
+        }
+        const mm = String(date.getMonth() + 1).padStart(2, "0");
+        const dd = String(date.getDate()).padStart(2, "0");
+        const hh = String(date.getHours()).padStart(2, "0");
+        const mi = String(date.getMinutes()).padStart(2, "0");
+        return `${mm}-${dd} ${hh}:${mi}`;
+      }
+
+      function formatDateTimeSec(value) {
+        if (!value) {
+          return "-";
+        }
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) {
+          return String(value);
+        }
+        const yyyy = date.getFullYear();
+        const mm = String(date.getMonth() + 1).padStart(2, "0");
+        const dd = String(date.getDate()).padStart(2, "0");
+        const hh = String(date.getHours()).padStart(2, "0");
+        const mi = String(date.getMinutes()).padStart(2, "0");
+        const ss = String(date.getSeconds()).padStart(2, "0");
+        return `${yyyy}-${mm}-${dd} ${hh}:${mi}:${ss}`;
+      }
+
+      function formatHttpErrorDetail(detail) {
+        if (typeof detail === "string") {
+          return detail;
+        }
+        if (Array.isArray(detail)) {
+          return detail
+            .map((item) => {
+              if (item && typeof item === "object" && typeof item.msg === "string") {
+                const loc = Array.isArray(item.loc) ? item.loc.join(".") : "";
+                return loc ? `${loc}: ${item.msg}` : item.msg;
+              }
+              return typeof item === "string" ? item : JSON.stringify(item);
+            })
+            .filter(Boolean)
+            .join("; ");
+        }
+        if (detail && typeof detail === "object") {
+          return JSON.stringify(detail);
+        }
+        return "";
+      }
+
+      async function extractApiError(response) {
+        let code = "";
+        let detail = "";
+        try {
+          const body = await response.json();
+          if (body && typeof body === "object") {
+            if (typeof body.code === "string") {
+              code = body.code;
+            }
+            detail = formatHttpErrorDetail(body.detail);
+          }
+        } catch (_ignore) {}
+
+        const prefix = `HTTP ${response.status}${code ? ` (${code})` : ""}`;
+        const err = new Error(detail ? `${prefix}: ${detail}` : prefix);
+        err.status = response.status;
+        err.code = code;
+        err.detail = detail;
+        return err;
+      }
+
+      function showScopedBanner(container, dotEl, textEl, actionsEl, tone, message, buttons = []) {
+        container.className = `strip-banner tone-${tone}`;
+        container.setAttribute("role", tone === "error" || tone === "warn" ? "alert" : "status");
+        dotEl.className = tone === "ok" ? "dot dot-ok" : tone === "warn" ? "dot dot-warn" : tone === "error" ? "dot dot-danger" : "dot";
+        textEl.textContent = message;
+        actionsEl.replaceChildren();
+
+        for (const spec of buttons) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = spec.className || "btn btn-secondary btn-xs";
+          btn.textContent = spec.label;
+          btn.addEventListener("click", spec.onClick);
+          actionsEl.appendChild(btn);
+        }
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "btn btn-ghost btn-xs";
+        closeBtn.textContent = "닫기";
+        closeBtn.addEventListener("click", () => {
+          container.hidden = true;
+        });
+        actionsEl.appendChild(closeBtn);
+        container.hidden = false;
+      }
+
+      function openConfirmDialog({ title, message, sub = "", confirmLabel = "삭제" }) {
+        return new Promise((resolve) => {
+          confirmDialogTitle.textContent = title;
+          confirmDialogMessage.textContent = message;
+          confirmDialogSub.textContent = sub;
+          confirmDialogSub.hidden = !sub;
+          confirmDialogOk.textContent = confirmLabel;
+          confirmDialog.returnValue = "";
+
+          confirmDialog.addEventListener(
+            "close",
+            () => {
+              const val = confirmDialog.returnValue;
+              confirmDialog.returnValue = "";
+              resolve(val === "confirm");
+            },
+            { once: true }
+          );
+          confirmDialog.showModal();
+        });
+      }
+
+      // Light-dismiss fallback for browsers without native dialog closedby="any"
+      if (!("closedBy" in HTMLDialogElement.prototype)) {
+        const isOutside = (e, dialog) => {
+          const r = dialog.getBoundingClientRect();
+          return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+        };
+        for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+          let pressedOutside = false;
+          dialog.addEventListener("pointerdown", (e) => {
+            pressedOutside = isOutside(e, dialog);
+          });
+          dialog.addEventListener("pointerup", (e) => {
+            if (pressedOutside && isOutside(e, dialog)) {
+              dialog.close();
+            }
+          });
+        }
+      }
+
+      /* ======================================================
+         NAVIGATION & SIDEBAR THREAD HISTORY (Future-Ready)
+         ====================================================== */
+      function switchView(viewName) {
+        if (!viewPanels[viewName]) {
+          return;
+        }
+        state.activeView = viewName;
+        activeViewHeading.textContent = VIEW_TITLES[viewName];
+        topbarThreadCrumb.hidden = viewName !== "chat";
+
+        for (const btn of navButtons) {
+          if (btn.dataset.view === viewName) {
+            btn.setAttribute("aria-current", "page");
+            btn.scrollIntoView({ block: "nearest", inline: "nearest" });
+          } else {
+            btn.removeAttribute("aria-current");
+          }
+        }
+
+        for (const [key, panel] of Object.entries(viewPanels)) {
+          panel.hidden = key !== viewName;
+        }
+
+        if (viewName === "posts" && !state.postsLoadedOnce) {
+          void fetchPosts();
+        } else if (viewName === "policies" && !state.policiesLoadedOnce) {
+          void fetchPolicies();
+        } else if (viewName === "sync") {
+          void refreshAllTelemetry(true);
+        }
+      }
+
+      for (const btn of navButtons) {
+        btn.addEventListener("click", () => switchView(btn.dataset.view));
+      }
+
+      function threadStorageKey() {
+        return `${THREADS_SESSION_PREFIX}${getCurrentUserId() || "default"}`;
+      }
+
+      function loadSessionThreads() {
+        try {
+          const raw = window.sessionStorage.getItem(threadStorageKey());
+          const parsed = raw ? JSON.parse(raw) : [];
+          state.threads = Array.isArray(parsed) ? parsed : [];
+        } catch (_err) {
+          state.threads = [];
+        }
+        renderThreadHistoryList();
+      }
+
+      function saveSessionThreads() {
+        try {
+          window.sessionStorage.setItem(threadStorageKey(), JSON.stringify(state.threads.slice(0, 20)));
+        } catch (_err) {}
+      }
+
+      function upsertThreadHistoryEntry(threadId, titleCandidate = "") {
+        if (!threadId) {
+          return;
+        }
+        const nowIso = new Date().toISOString();
+        const existingIndex = state.threads.findIndex((t) => t.thread_id === threadId);
+        const cleanTitle = (titleCandidate || "").trim().replace(/\s+/g, " ");
+
+        if (existingIndex >= 0) {
+          const prev = state.threads[existingIndex];
+          const updated = {
+            thread_id: threadId,
+            title: cleanTitle || prev.title || threadId,
+            updated_at: nowIso,
+          };
+          state.threads.splice(existingIndex, 1);
+          state.threads.unshift(updated);
+        } else {
+          state.threads.unshift({
+            thread_id: threadId,
+            title: cleanTitle || state.pendingThreadTitle || threadId,
+            updated_at: nowIso,
+          });
+        }
+        saveSessionThreads();
+        renderThreadHistoryList();
+      }
+
+      function renderThreadHistoryList() {
+        threadHistoryList.replaceChildren();
+        if (state.threads.length === 0) {
+          const li = document.createElement("li");
+          li.className = "thread-empty-note";
+          li.textContent = "대화를 시작하거나 thread_id를 불러오면 여기에 기록됩니다.";
+          threadHistoryList.appendChild(li);
+          return;
+        }
+
+        for (const item of state.threads) {
+          const li = document.createElement("li");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "thread-item-btn";
+          if (item.thread_id === state.currentThreadId) {
+            btn.setAttribute("aria-current", "true");
+          }
+
+          const titleEl = document.createElement("span");
+          titleEl.className = "thread-item-title";
+          titleEl.textContent = item.title || item.thread_id;
+
+          const metaEl = document.createElement("span");
+          metaEl.className = "thread-item-meta";
+          const shortId = item.thread_id.length > 14 ? `${item.thread_id.slice(0, 14)}...` : item.thread_id;
+          metaEl.textContent = `${shortId} · ${formatShortTime(item.updated_at)}`;
+
+          btn.appendChild(titleEl);
+          btn.appendChild(metaEl);
+          btn.addEventListener("click", () => {
+            if (state.isStreaming) {
+              return;
+            }
+            switchView("chat");
+            if (window.matchMedia("(max-width: 960px)").matches) {
+              setMobileDrawer("");
+            }
+            if (item.thread_id !== state.currentThreadId || messagesEl.childElementCount === 0) {
+              void loadThreadHistoryById(item.thread_id);
+            }
+          });
+          li.appendChild(btn);
+          threadHistoryList.appendChild(li);
+        }
+      }
+
+      function updateThreadDisplay() {
+        if (state.currentThreadId) {
+          threadIdDisplay.textContent = state.currentThreadId;
+          threadIdDisplay.title = state.currentThreadId;
+          copyThreadBtn.hidden = false;
+          upsertThreadHistoryEntry(state.currentThreadId);
+        } else {
+          threadIdDisplay.textContent = "새 대화";
+          threadIdDisplay.title = "";
+          copyThreadBtn.hidden = true;
+          renderThreadHistoryList();
+        }
+      }
+
+      document.querySelectorAll(".js-focus-admin-key").forEach((btn) => {
+        btn.addEventListener("click", focusAdminKeyInput);
+      });
+
+      mobileHistoryBtn.addEventListener("click", () => setMobileDrawer("history"));
+      mobileKeyBtn.addEventListener("click", () => {
+        setMobileDrawer("key");
+        if (sidebarEl.dataset.mobileDrawer === "key") {
+          adminKeyInput.focus();
+        }
+      });
+
+      userIdInput.addEventListener("change", () => {
+        loadSessionThreads();
+      });
+
+      adminKeyInput.addEventListener("input", () => {
+        writeSessionAdminKey(adminKeyInput.value.trim());
+        syncAdminKeyUi();
+      });
+
+      toggleAdminKeyBtn.addEventListener("click", () => {
+        const isShown = adminKeyInput.type === "text";
+        adminKeyInput.type = isShown ? "password" : "text";
+        toggleAdminKeyBtn.setAttribute("aria-pressed", String(!isShown));
+        toggleAdminKeyBtn.setAttribute("aria-label", isShown ? "관리자 키 표시" : "관리자 키 숨기기");
+        setIconHref(toggleAdminKeyIcon, isShown ? "ico-eye" : "ico-eye-off");
+      });
+
+      clearAdminKeyBtn.addEventListener("click", () => {
+        adminKeyInput.value = "";
+        writeSessionAdminKey("");
+        syncAdminKeyUi();
+        adminKeyInput.focus();
+      });
+
+      copyThreadBtn.addEventListener("click", async () => {
+        if (!state.currentThreadId) {
+          return;
+        }
+        try {
+          await navigator.clipboard.writeText(state.currentThreadId);
+          copyThreadBtn.title = "복사됨";
+          streamStatusEl.textContent = "thread_id가 복사되었습니다.";
+          window.setTimeout(() => {
+            copyThreadBtn.title = "스레드 ID 복사";
+          }, 1500);
+        } catch (_err) {
+          threadLoadInput.value = state.currentThreadId;
+          threadLoadInput.select();
+        }
+      });
+
+      /* ======================================================
+         VIEW 1: CHAT, SSE STREAMING, HITL & HISTORY LOADER
+         ====================================================== */
+      function showChatError(message) {
+        chatBannerText.textContent = message;
+        chatBanner.hidden = false;
+      }
+
+      function clearChatError() {
+        chatBannerText.textContent = "";
+        chatBanner.hidden = true;
+      }
+
+      chatBannerClose.addEventListener("click", clearChatError);
+
+      function setComposerBusy(busy) {
+        state.isStreaming = busy;
+        sendBtn.disabled = busy;
+        resetThreadBtn.disabled = busy;
+        loadThreadBtn.disabled = busy;
+      }
+
+      function updateCharCounter() {
+        const len = messageInput.value.length;
+        charCounterEl.textContent = `${len.toLocaleString("ko-KR")} / ${MAX_CHAT_CHARS.toLocaleString("ko-KR")}`;
+        charCounterEl.dataset.warn = String(len >= 3600);
+      }
+
+      function scrollChatToBottom() {
+        chatScrollEl.scrollTop = chatScrollEl.scrollHeight;
+      }
+
+      function appendUserMessage(text) {
+        emptyStateEl.hidden = true;
+        const turn = document.createElement("article");
+        turn.className = "msg-turn user";
+
+        const bubble = document.createElement("div");
+        bubble.className = "msg-user-bubble";
+        bubble.textContent = text;
+
+        turn.appendChild(bubble);
+        messagesEl.appendChild(turn);
+        scrollChatToBottom();
+        return turn;
+      }
+
+      function appendAssistantMessage(initialText = "") {
+        emptyStateEl.hidden = true;
+        const turn = document.createElement("article");
+        turn.className = "msg-turn assistant";
+
+        const head = document.createElement("div");
+        head.className = "msg-assistant-head";
+        head.hidden = true;
+
+        const liveStatus = document.createElement("span");
+        liveStatus.className = "msg-live-status";
+        head.appendChild(liveStatus);
+
+        const body = document.createElement("p");
+        body.className = "msg-assistant-body";
+        body.textContent = initialText;
+
+        const extras = document.createElement("div");
+        extras.className = "msg-extras";
+
+        const footer = document.createElement("div");
+
+        turn.appendChild(head);
+        turn.appendChild(body);
+        turn.appendChild(extras);
+        turn.appendChild(footer);
+        messagesEl.appendChild(turn);
+        scrollChatToBottom();
+
+        return { turn, head, liveStatus, body, extras, footer, steps: [] };
+      }
+
+      function setAssistantLiveStatus(card, text, dotClass = "") {
+        if (!text) {
+          card.head.hidden = true;
+          card.liveStatus.replaceChildren();
+          return;
+        }
+        card.head.hidden = false;
+        card.liveStatus.replaceChildren();
+        if (dotClass) {
+          const d = document.createElement("span");
+          d.className = `dot ${dotClass}`;
+          d.setAttribute("aria-hidden", "true");
+          card.liveStatus.appendChild(d);
+        }
+        card.liveStatus.appendChild(document.createTextNode(text));
+      }
+
+      function renderSources(card, items) {
+        if (!Array.isArray(items) || items.length === 0) {
+          return;
+        }
+        const prev = card.extras.querySelector(".citations-box");
+        if (prev) {
+          prev.remove();
+        }
+
+        const box = document.createElement("div");
+        box.className = "citations-box";
+
+        const head = document.createElement("div");
+        head.className = "citations-head";
+        const headLeft = document.createElement("span");
+        headLeft.textContent = `참조 출처 (${items.length}건)`;
+        const headRight = document.createElement("span");
+        headRight.className = "mono";
+        headRight.textContent = "score";
+        head.appendChild(headLeft);
+        head.appendChild(headRight);
+
+        const list = document.createElement("ul");
+        list.className = "citations-list";
+
+        for (const item of items) {
+          if (!item || typeof item !== "object") {
+            continue;
+          }
+          const li = document.createElement("li");
+          li.className = "citation-row";
+
+          const left = document.createElement("div");
+          left.className = "citation-left";
+
+          const idTag = document.createElement("code");
+          idTag.className = "mono-tag";
+          idTag.textContent = String(item.source_id ?? "");
+
+          const titleSpan = document.createElement("span");
+          titleSpan.className = "citation-title";
+          titleSpan.textContent = String(item.title ?? "(제목 없음)");
+
+          const typeSpan = document.createElement("span");
+          typeSpan.className = "citation-type";
+          typeSpan.textContent = String(item.source_type ?? "");
+
+          left.appendChild(idTag);
+          left.appendChild(titleSpan);
+          left.appendChild(typeSpan);
+
+          const scoreSpan = document.createElement("span");
+          scoreSpan.className = "citation-score";
+          scoreSpan.textContent = typeof item.score === "number" ? item.score.toFixed(3) : String(item.score ?? "-");
+
+          li.appendChild(left);
+          li.appendChild(scoreSpan);
+          list.appendChild(li);
+        }
+
+        box.appendChild(head);
+        box.appendChild(list);
+        card.extras.appendChild(box);
+        scrollChatToBottom();
+      }
+
+      function renderExecutionDetails(card, meta) {
+        card.footer.replaceChildren();
+        const details = document.createElement("details");
+        details.className = "exec-details";
+
+        const summary = document.createElement("summary");
+        summary.appendChild(createIcon("ico-chevron", "icon-xs chevron"));
+        const parts = ["실행 정보"];
+        if (meta.route) {
+          parts.push(String(meta.route));
+        }
+        if (typeof meta.latency_ms === "number") {
+          parts.push(`${meta.latency_ms}ms`);
+        }
+        summary.appendChild(document.createTextNode(parts.join(" · ")));
+
+        const dl = document.createElement("dl");
+        dl.className = "exec-dl";
+
+        const rows = [
+          ["route", meta.route],
+          ["stop_reason", meta.stop_reason],
+          ["iterations", meta.iterations !== undefined && meta.iterations !== null ? String(meta.iterations) : null],
+          ["latency_ms", typeof meta.latency_ms === "number" ? `${meta.latency_ms} ms` : null],
+          ["trace_id", meta.trace_id],
+          ["thread_id", meta.thread_id || state.currentThreadId],
+          ["turn_id", meta.turn_id],
+          ["created_at", meta.created_at ? formatDateTimeSec(meta.created_at) : null],
+          ["steps", Array.isArray(meta.steps) && meta.steps.length > 0 ? meta.steps.join(" -> ") : null],
+        ];
+
+        for (const [label, val] of rows) {
+          if (val === null || val === undefined || val === "") {
+            continue;
+          }
+          const cell = document.createElement("div");
+          const dt = document.createElement("dt");
+          dt.textContent = label;
+          const dd = document.createElement("dd");
+          dd.textContent = String(val);
+          cell.appendChild(dt);
+          cell.appendChild(dd);
+          dl.appendChild(cell);
+        }
+
+        details.appendChild(summary);
+        details.appendChild(dl);
+        card.footer.appendChild(details);
+      }
+
+      function renderHitlApprovalPanel(card, approvalData) {
+        state.hitlCounter += 1;
+        const panelId = `hitl-${state.hitlCounter}`;
+        const titleId = `${panelId}-title`;
+        const commentId = `${panelId}-comment`;
+
+        const box = document.createElement("section");
+        box.className = "hitl-box";
+        box.dataset.approvalId = String(approvalData.approval_id || "");
+        box.setAttribute("aria-labelledby", titleId);
+
+        const head = document.createElement("div");
+        head.className = "hitl-head";
+
+        const heading = document.createElement("h3");
+        heading.id = titleId;
+        heading.className = "hitl-title";
+        heading.appendChild(createIcon("ico-alert", "hitl-warn-icon"));
+        heading.appendChild(document.createTextNode(`승인 필요 · ${approvalData.tool_name || "write_tool"}`));
+
+        const idMeta = document.createElement("span");
+        idMeta.className = "hitl-id";
+        idMeta.textContent = String(approvalData.approval_id || "");
+
+        head.appendChild(heading);
+        head.appendChild(idMeta);
+
+        const argsPre = document.createElement("pre");
+        argsPre.className = "hitl-args";
+        argsPre.textContent = JSON.stringify(approvalData.arguments || {}, null, 2);
+
+        const actionRow = document.createElement("div");
+        actionRow.className = "hitl-action-row";
+
+        const commentLabel = document.createElement("label");
+        commentLabel.setAttribute("for", commentId);
+        commentLabel.className = "visually-hidden";
+        commentLabel.textContent = "검토 메모 (선택)";
+
+        const commentInput = document.createElement("input");
+        commentInput.id = commentId;
+        commentInput.name = "comment";
+        commentInput.type = "text";
+        commentInput.maxLength = 500;
+        commentInput.placeholder = "검토 메모 (선택, 최대 500자)";
+
+        const rejectBtn = document.createElement("button");
+        rejectBtn.type = "button";
+        rejectBtn.className = "btn btn-danger-text";
+        rejectBtn.dataset.action = "reject";
+        rejectBtn.textContent = "거절";
+
+        const approveBtn = document.createElement("button");
+        approveBtn.type = "button";
+        approveBtn.className = "btn btn-primary";
+        approveBtn.dataset.action = "approve";
+        approveBtn.textContent = "승인";
+
+        const noteEl = document.createElement("div");
+        noteEl.className = "hitl-note";
+        noteEl.setAttribute("role", "status");
+        noteEl.setAttribute("aria-live", "polite");
+
+        actionRow.appendChild(commentLabel);
+        actionRow.appendChild(commentInput);
+        actionRow.appendChild(rejectBtn);
+        actionRow.appendChild(approveBtn);
+
+        box.appendChild(head);
+        box.appendChild(argsPre);
+        box.appendChild(actionRow);
+        box.appendChild(noteEl);
+
+        card.extras.appendChild(box);
+        scrollChatToBottom();
+
+        const handleDecision = async (decision) => {
+          if (state.isStreaming || box.dataset.resolved === "true") {
+            return;
+          }
+          clearChatError();
+          const clickedBtn = decision === "approve" ? approveBtn : rejectBtn;
+          approveBtn.disabled = true;
+          rejectBtn.disabled = true;
+          commentInput.disabled = true;
+          setComposerBusy(true);
+          noteEl.textContent = decision === "approve" ? "승인 요청을 처리 중입니다..." : "거절 요청을 처리 중입니다...";
+          streamStatusEl.textContent = decision === "approve" ? "HITL 승인 처리 중..." : "HITL 거절 처리 중...";
+
+          const targetThreadId = approvalData.thread_id || state.currentThreadId;
+          let resumedCard = null;
+          const streamState = {
+            receivedDone: false,
+            receivedError: false,
+            receivedApprovalRequired: false,
+            retryableError: false,
+          };
+          let shouldReenable = false;
+
+          try {
+            const response = await fetch("/api/v1/chat/resume", {
+              method: "POST",
+              headers: buildUserHeaders({ "Content-Type": "application/json" }),
+              body: JSON.stringify({
+                thread_id: targetThreadId,
+                approval_id: approvalData.approval_id,
+                decision,
+                comment: commentInput.value.trim() || null,
+              }),
+            });
+
+            if (!response.ok) {
+              shouldReenable = true;
+              throw await extractApiError(response);
+            }
+
+            resumedCard = appendAssistantMessage("");
+            await consumeSseStream(response, resumedCard, streamState);
+
+            if (streamState.receivedError && streamState.retryableError) {
+              shouldReenable = true;
+              noteEl.textContent = "일시 오류로 중단되었습니다. 다시 시도할 수 있습니다.";
+            } else if (streamState.receivedError) {
+              shouldReenable = true;
+              noteEl.textContent = "오류가 발생했습니다. 다시 시도할 수 있습니다.";
+            } else if (streamState.receivedDone || streamState.receivedApprovalRequired) {
+              box.dataset.resolved = "true";
+              noteEl.textContent = decision === "approve" ? "승인이 반영되었습니다." : "거절이 반영되었습니다.";
+            } else {
+              shouldReenable = true;
+              showChatError("재개 스트림이 완료 이벤트 없이 조기 종료되었습니다.");
+              streamStatusEl.textContent = "스트림 조기 종료";
+              noteEl.textContent = "재시도 필요";
+            }
+          } catch (err) {
+            shouldReenable = true;
+            showChatError(`HITL 처리 실패: ${err instanceof Error ? err.message : String(err)}`);
+            streamStatusEl.textContent = "HITL 오류 발생";
+            noteEl.textContent = "실패했습니다. 버튼이 재활성화되었습니다.";
+            if (resumedCard && !resumedCard.body.textContent) {
+              resumedCard.body.textContent = "(HITL 처리 실패, 재시도 가능)";
+            }
+          } finally {
+            setComposerBusy(false);
+            if (shouldReenable && box.dataset.resolved !== "true") {
+              approveBtn.disabled = false;
+              rejectBtn.disabled = false;
+              commentInput.disabled = false;
+              clickedBtn.focus();
+            }
+          }
+        };
+
+        approveBtn.addEventListener("click", () => void handleDecision("approve"));
+        rejectBtn.addEventListener("click", () => void handleDecision("reject"));
+      }
+
+      function parseSseChunk(rawEvent) {
+        let eventName = "message";
+        const dataLines = [];
+        for (const line of rawEvent.split(/\r?\n/)) {
+          if (line.startsWith("event:")) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            const rawData = line.startsWith("data: ") ? line.slice(6) : line.slice(5);
+            dataLines.push(rawData);
+          }
+        }
+        if (dataLines.length === 0) {
+          return null;
+        }
+        let parsedData;
+        try {
+          parsedData = JSON.parse(dataLines.join("\n"));
+        } catch (_err) {
+          console.warn("Skipping malformed SSE JSON chunk.");
+          return null;
+        }
+        if (!parsedData || typeof parsedData !== "object") {
+          return null;
+        }
+        return { event: eventName, data: parsedData };
+      }
+
+      function processSseFrame(rawChunk, card, streamState) {
+        if (!rawChunk.trim()) {
+          return;
+        }
+        const parsed = parseSseChunk(rawChunk);
+        if (!parsed) {
+          return;
+        }
+        const { event: evt, data } = parsed;
+
+        if (evt === "status") {
+          if (data.thread_id) {
+            state.currentThreadId = data.thread_id;
+            updateThreadDisplay();
+          }
+          const nodeName = String(data.node || "processing");
+          const tier = data.tier || null;
+          card.steps.push(tier ? `${nodeName}[${tier}]` : nodeName);
+          setAssistantLiveStatus(card, tier ? `${nodeName} · ${tier}` : nodeName, "dot-ok");
+          streamStatusEl.textContent = `진행 중: ${nodeName}${tier ? ` (${tier})` : ""}`;
+        } else if (evt === "token") {
+          card.body.textContent += data.content || "";
+          scrollChatToBottom();
+        } else if (evt === "sources") {
+          renderSources(card, data.items);
+        } else if (evt === "approval_required") {
+          streamState.receivedApprovalRequired = true;
+          if (data.thread_id) {
+            state.currentThreadId = data.thread_id;
+            updateThreadDisplay();
+          }
+          setAssistantLiveStatus(card, `승인 대기 · ${data.tool_name || "tool"}`, "dot-warn");
+          if (!card.body.textContent) {
+            card.body.textContent = "쓰기 작업 실행 전 사용자 승인이 필요합니다.";
+          }
+          renderHitlApprovalPanel(card, data);
+          streamStatusEl.textContent = `승인 대기 중: ${data.tool_name}`;
+        } else if (evt === "done") {
+          streamState.receivedDone = true;
+          if (data.thread_id) {
+            state.currentThreadId = data.thread_id;
+            updateThreadDisplay();
+          }
+          setAssistantLiveStatus(card, "");
+          renderExecutionDetails(card, {
+            route: data.route,
+            stop_reason: data.stop_reason,
+            iterations: data.iterations ?? 0,
+            latency_ms: data.latency_ms,
+            trace_id: data.trace_id,
+            thread_id: data.thread_id || state.currentThreadId,
+            steps: card.steps,
+          });
+          streamStatusEl.textContent = `완료 (${data.route}, ${data.latency_ms}ms)`;
+        } else if (evt === "error") {
+          streamState.receivedError = true;
+          streamState.retryableError = Boolean(data.retryable);
+          setAssistantLiveStatus(card, `오류 · ${data.code}`, "dot-danger");
+          showChatError(`스트림 오류 (${data.code}): ${data.message}`);
+          streamStatusEl.textContent = `오류: ${data.code}`;
+          if (!card.body.textContent) {
+            card.body.textContent = `(오류: ${data.code})`;
+          }
+        }
+      }
+
+      async function consumeSseStream(response, card, streamState) {
+        if (!response.body) {
+          throw new Error("응답 스트림을 읽을 수 없습니다.");
+        }
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buffer = "";
+
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) {
+              buffer += decoder.decode();
+              if (buffer.trim()) {
+                for (const trailingChunk of buffer.split(SSE_FRAME_SEPARATOR)) {
+                  processSseFrame(trailingChunk, card, streamState);
+                }
+              }
+              break;
+            }
+            buffer += decoder.decode(value, { stream: true });
+            const chunks = buffer.split(SSE_FRAME_SEPARATOR);
+            buffer = chunks.pop() ?? "";
+            for (const rawChunk of chunks) {
+              processSseFrame(rawChunk, card, streamState);
+            }
+          }
+        } finally {
+          reader.releaseLock();
+        }
+      }
+
+      document.querySelectorAll(".scenario-tile[data-example]").forEach((tile) => {
+        tile.addEventListener("click", () => {
+          if (state.isStreaming) {
+            return;
+          }
+          messageInput.value = tile.dataset.example || "";
+          updateCharCounter();
+          chatForm.requestSubmit();
+        });
+      });
+
+      resetThreadBtn.addEventListener("click", () => {
+        if (state.isStreaming) {
+          return;
+        }
+        switchView("chat");
+        state.currentThreadId = null;
+        state.pendingThreadTitle = "";
+        updateThreadDisplay();
+        clearChatError();
+        messagesEl.replaceChildren();
+        emptyStateEl.hidden = false;
+        streamStatusEl.textContent = "새 대화가 준비되었습니다.";
+        messageInput.focus();
+      });
+
+      async function loadThreadHistoryById(targetId) {
+        if (!targetId || state.isStreaming) {
+          return;
+        }
+        switchView("chat");
+        clearChatError();
+        setComposerBusy(true);
+        streamStatusEl.textContent = "스레드 이력 불러오는 중...";
+
+        try {
+          const response = await fetch(`/api/v1/chat/history/${encodeURIComponent(targetId)}`, {
+            headers: buildUserHeaders(),
+          });
+          if (!response.ok) {
+            const err = await extractApiError(response);
+            if (err.status === 403) {
+              throw new Error(`권한 없음 (403): 현재 X-User-Id(${getCurrentUserId() || "기본 사용자"})는 이 스레드에 접근할 수 없습니다.`);
+            }
+            if (err.status === 404) {
+              throw new Error(`스레드를 찾을 수 없습니다 (404): ${targetId}`);
+            }
+            throw err;
+          }
+
+          const data = await response.json();
+          const items = Array.isArray(data.items) ? data.items : [];
+          const firstUser = items.find((i) => i.role === "user");
+          state.currentThreadId = data.thread_id || targetId;
+          state.pendingThreadTitle = firstUser ? String(firstUser.content || "").slice(0, 60) : "";
+          upsertThreadHistoryEntry(state.currentThreadId, state.pendingThreadTitle);
+          updateThreadDisplay();
+
+          messagesEl.replaceChildren();
+          if (items.length === 0) {
+            emptyStateEl.hidden = true;
+            const note = document.createElement("p");
+            note.className = "empty-cell";
+            note.textContent = `스레드 ${state.currentThreadId}에 기록된 감사 대화 이력이 없습니다. 이어서 메시지를 입력할 수 있습니다.`;
+            messagesEl.appendChild(note);
+          } else {
+            emptyStateEl.hidden = true;
+            for (const item of items) {
+              if (item.role === "user") {
+                appendUserMessage(String(item.content ?? ""));
+              } else {
+                const card = appendAssistantMessage(String(item.content ?? ""));
+                if (Array.isArray(item.sources_json) && item.sources_json.length > 0) {
+                  renderSources(card, item.sources_json);
+                }
+                renderExecutionDetails(card, {
+                  route: item.route,
+                  latency_ms: item.latency_ms,
+                  trace_id: item.trace_id,
+                  thread_id: state.currentThreadId,
+                  turn_id: item.turn_id,
+                  created_at: item.created_at,
+                });
+              }
+            }
+          }
+          threadLoadInput.value = "";
+          streamStatusEl.textContent = `스레드 이력 ${items.length}건을 불러왔습니다.`;
+        } catch (err) {
+          showChatError(err instanceof Error ? err.message : String(err));
+          streamStatusEl.textContent = "스레드 불러오기 실패";
+        } finally {
+          setComposerBusy(false);
+        }
+      }
+
+      loadThreadForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const targetId = threadLoadInput.value.trim();
+        if (!targetId) {
+          threadLoadInput.setAttribute("aria-invalid", "true");
+          threadLoadInput.focus();
+          return;
+        }
+        threadLoadInput.removeAttribute("aria-invalid");
+        void loadThreadHistoryById(targetId);
+      });
+
+      threadLoadInput.addEventListener("input", () => {
+        threadLoadInput.removeAttribute("aria-invalid");
+      });
+
+      messageInput.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.shiftKey) {
+          event.preventDefault();
+          if (event.isComposing || event.keyCode === 229) {
+            return;
+          }
+          chatForm.requestSubmit();
+        }
+      });
+
+      messageInput.addEventListener("input", () => {
+        messageInput.removeAttribute("aria-invalid");
+        updateCharCounter();
+      });
+
+      chatForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (state.isStreaming) {
+          return;
+        }
+
+        clearChatError();
+        const message = messageInput.value.trim();
+        if (!message) {
+          messageInput.setAttribute("aria-invalid", "true");
+          showChatError("메시지를 입력해 주세요.");
+          messageInput.focus();
+          return;
+        }
+        if (message.length > MAX_CHAT_CHARS) {
+          messageInput.setAttribute("aria-invalid", "true");
+          showChatError(`메시지는 최대 ${MAX_CHAT_CHARS}자까지 입력할 수 있습니다.`);
+          messageInput.focus();
+          return;
+        }
+
+        if (!state.currentThreadId) {
+          state.pendingThreadTitle = message.slice(0, 60);
+        }
+
+        setComposerBusy(true);
+        streamStatusEl.textContent = "스트림 연결 중...";
+
+        appendUserMessage(message);
+        messageInput.value = "";
+        updateCharCounter();
+        const assistantCard = appendAssistantMessage("");
+
+        try {
+          const response = await fetch("/api/v1/chat/stream", {
+            method: "POST",
+            headers: buildUserHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({
+              thread_id: state.currentThreadId,
+              message,
+            }),
+          });
+
+          if (!response.ok) {
+            const recoverable = response.status === 409 || response.status === 503;
+            if (recoverable) {
+              messageInput.value = message;
+              updateCharCounter();
+            }
+            const httpErr = await extractApiError(response);
+            httpErr.recoverable = recoverable;
+            throw httpErr;
+          }
+
+          const streamState = {
+            receivedDone: false,
+            receivedError: false,
+            receivedApprovalRequired: false,
+            retryableError: false,
+          };
+          await consumeSseStream(response, assistantCard, streamState);
+
+          if (streamState.retryableError && !messageInput.value) {
+            messageInput.value = message;
+            updateCharCounter();
+          }
+
+          if (!streamState.receivedDone && !streamState.receivedError && !streamState.receivedApprovalRequired) {
+            showChatError("스트림이 완료 이벤트 없이 조기 종료되었습니다.");
+            streamStatusEl.textContent = "스트림 조기 종료";
+            if (!assistantCard.body.textContent) {
+              assistantCard.body.textContent = "(응답이 완료되지 않았습니다)";
+            }
+          }
+        } catch (err) {
+          const text = err instanceof Error ? err.message : String(err);
+          const recoverable = !(err instanceof Error) || err.recoverable === true || err.name === "TypeError";
+          if (recoverable && !messageInput.value) {
+            messageInput.value = message;
+            updateCharCounter();
+          }
+          showChatError(`요청 실패: ${text}`);
+          streamStatusEl.textContent = "오류 발생";
+          if (!assistantCard.body.textContent) {
+            assistantCard.body.textContent = "(응답 생성 실패)";
+          }
+        } finally {
+          setComposerBusy(false);
+          messageInput.focus();
+        }
+      });
+
+      /* ======================================================
+         MY MEMORY DRAWER (GET/DELETE /api/v1/memory/{user_id})
+         ====================================================== */
+      function showMemoryBanner(tone, text) {
+        memoryBanner.className = `strip-banner tone-${tone}`;
+        memoryBannerText.textContent = text;
+        memoryBanner.hidden = false;
+      }
+
+      function clearMemoryBanner() {
+        memoryBanner.hidden = true;
+        memoryBannerText.textContent = "";
+      }
+
+      async function loadUserMemory() {
+        clearMemoryBanner();
+        memoryDeleteConfirm.hidden = true;
+        const userId = getCurrentUserId();
+        memoryUserBadge.textContent = userId || "-";
+        if (!userId) {
+          memoryDeleteTrigger.disabled = true;
+          const emptyP = document.createElement("p");
+          emptyP.className = "empty-cell";
+          emptyP.textContent = "장기 메모리를 조회하려면 상단 X-User-Id를 입력하세요.";
+          memoryListContainer.replaceChildren(emptyP);
+          return;
+        }
+        memoryRefreshBtn.disabled = true;
+        memoryDeleteTrigger.disabled = true;
+
+        const loadingP = document.createElement("p");
+        loadingP.className = "empty-cell";
+        loadingP.textContent = "장기 메모리를 불러오는 중...";
+        memoryListContainer.replaceChildren(loadingP);
+
+        try {
+          const response = await fetch(`/api/v1/memory/${encodeURIComponent(userId)}`, {
+            headers: { "X-User-Id": userId },
+          });
+          if (!response.ok) {
+            throw await extractApiError(response);
+          }
+          const data = await response.json();
+          const items = Array.isArray(data.items) ? data.items : [];
+
+          if (items.length === 0) {
+            const emptyP = document.createElement("p");
+            emptyP.className = "empty-cell";
+            emptyP.textContent = "저장된 장기 메모리가 없습니다. 대화 중 부서나 업무 선호를 알려주면 자동 저장됩니다.";
+            memoryListContainer.replaceChildren(emptyP);
+            memoryDeleteTrigger.disabled = true;
+            return;
+          }
+
+          const ul = document.createElement("ul");
+          ul.className = "memory-list";
+          for (const item of items) {
+            const li = document.createElement("li");
+            li.className = "memory-row";
+
+            const head = document.createElement("div");
+            head.className = "memory-row-head";
+            const keySpan = document.createElement("span");
+            keySpan.className = "memory-key";
+            keySpan.textContent = String(item.key ?? "");
+            const timeSpan = document.createElement("span");
+            timeSpan.className = "memory-time";
+            timeSpan.textContent = formatShortTime(item.updated_at);
+            head.appendChild(keySpan);
+            head.appendChild(timeSpan);
+
+            const p = document.createElement("p");
+            p.className = "memory-text";
+            p.textContent = String(item.text ?? "");
+
+            li.appendChild(head);
+            li.appendChild(p);
+            ul.appendChild(li);
+          }
+          memoryListContainer.replaceChildren(ul);
+          memoryDeleteTrigger.disabled = false;
+        } catch (err) {
+          showMemoryBanner("error", `메모리 조회 실패: ${err instanceof Error ? err.message : String(err)}`);
+          const failP = document.createElement("p");
+          failP.className = "empty-cell";
+          failP.textContent = "장기 메모리를 표시할 수 없습니다.";
+          memoryListContainer.replaceChildren(failP);
+        } finally {
+          memoryRefreshBtn.disabled = false;
+        }
+      }
+
+      openMemoryBtn.addEventListener("click", () => {
+        memoryDrawer.showModal();
+        void loadUserMemory();
+      });
+
+      memoryCloseBtn.addEventListener("click", () => memoryDrawer.close());
+      memoryRefreshBtn.addEventListener("click", () => void loadUserMemory());
+
+      memoryDeleteTrigger.addEventListener("click", () => {
+        memoryDeleteConfirm.hidden = false;
+        memoryDeleteCancel.focus();
+      });
+
+      memoryDeleteCancel.addEventListener("click", () => {
+        memoryDeleteConfirm.hidden = true;
+      });
+
+      memoryDeleteConfirmBtn.addEventListener("click", async () => {
+        const userId = getCurrentUserId();
+        if (!userId) {
+          showMemoryBanner("error", "장기 메모리를 삭제하려면 상단 X-User-Id를 입력하세요.");
+          return;
+        }
+        memoryDeleteConfirmBtn.disabled = true;
+        clearMemoryBanner();
+        try {
+          const response = await fetch(`/api/v1/memory/${encodeURIComponent(userId)}`, {
+            method: "DELETE",
+            headers: { "X-User-Id": userId },
+          });
+          if (!response.ok) {
+            throw await extractApiError(response);
+          }
+          memoryDeleteConfirm.hidden = true;
+          showMemoryBanner("ok", `${userId}의 장기 메모리를 모두 삭제했습니다.`);
+          await loadUserMemory();
+        } catch (err) {
+          showMemoryBanner("error", `메모리 삭제 실패: ${err instanceof Error ? err.message : String(err)}`);
+        } finally {
+          memoryDeleteConfirmBtn.disabled = false;
+        }
+      });
+
+      /* ======================================================
+         VIEW 2: POSTS CRUD (/api/v1/posts)
+         ====================================================== */
+      function ensureAdminKeyOrWarn(banner, dotEl, textEl, actionsEl) {
+        const key = getAdminKey();
+        if (!key) {
+          showScopedBanner(
+            banner,
+            dotEl,
+            textEl,
+            actionsEl,
+            "warn",
+            "쓰기 API를 호출하려면 먼저 X-Admin-Key를 입력해야 합니다.",
+            [{ label: "키 입력", className: "btn btn-primary btn-xs", onClick: focusAdminKeyInput }]
+          );
+          focusAdminKeyInput();
+          return null;
+        }
+        return key;
+      }
+
+      function resetPostForm() {
+        state.editingPostId = null;
+        state.editingPostVersion = null;
+        postEditIdInput.value = "";
+        postEditVersionInput.value = "";
+        postFormHeading.textContent = "새 게시글 등록";
+        postResetBtn.hidden = true;
+        postCancelEditBtn.hidden = true;
+        postSubmitBtn.textContent = "게시글 등록";
+        postTitleInput.value = "";
+        postDeptInput.value = DEFAULT_DEPARTMENT;
+        postContentInput.value = "";
+        const noticeRadio = document.getElementById("post-cat-notice");
+        if (noticeRadio) {
+          noticeRadio.checked = true;
+        }
+        updatePostBytes();
+        highlightSelectedPostRow();
+      }
+
+      function populatePostForm(post) {
+        state.editingPostId = post.id;
+        state.editingPostVersion = post.version;
+        postEditIdInput.value = String(post.id);
+        postEditVersionInput.value = String(post.version);
+        postFormHeading.textContent = `게시글 수정 #${post.id} (v${post.version})`;
+        postResetBtn.hidden = false;
+        postCancelEditBtn.hidden = false;
+        postSubmitBtn.textContent = `수정 저장 (v${post.version} → v${post.version + 1})`;
+        postTitleInput.value = post.title || "";
+        postDeptInput.value = post.department || DEFAULT_DEPARTMENT;
+        postContentInput.value = post.content || "";
+        const catRadio = postForm.querySelector(`input[name="post_category"][value="${post.category}"]`);
+        if (catRadio) {
+          catRadio.checked = true;
+        }
+        updatePostBytes();
+        highlightSelectedPostRow();
+        postTitleInput.focus();
+      }
+
+      function highlightSelectedPostRow() {
+        for (const row of postsTbody.querySelectorAll("tr[data-post-id]")) {
+          row.dataset.selected = String(Number(row.dataset.postId) === state.editingPostId);
+        }
+      }
+
+      function updatePostBytes() {
+        const info = formatUtf8Bytes(postContentInput.value);
+        postBytesCount.textContent = info.label;
+        postBytesCount.classList.toggle("bytes-over", info.bytes > MAX_PAYLOAD_BYTES);
+      }
+
+      postContentInput.addEventListener("input", updatePostBytes);
+      postResetBtn.addEventListener("click", resetPostForm);
+      postCancelEditBtn.addEventListener("click", resetPostForm);
+
+      function renderPostsTable() {
+        postsCountBadge.textContent = `${state.posts.length}건`;
+        postsTbody.replaceChildren();
+
+        if (state.posts.length === 0) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 6;
+          td.className = "empty-cell";
+          td.textContent = state.postsCategory
+            ? `${state.postsCategory} 카테고리에 등록된 게시글이 없습니다.`
+            : "등록된 게시글이 없습니다. 우측 폼에서 첫 게시글을 등록해 보세요.";
+          tr.appendChild(td);
+          postsTbody.appendChild(tr);
+          return;
+        }
+
+        for (const post of state.posts) {
+          const tr = document.createElement("tr");
+          tr.dataset.postId = String(post.id);
+          tr.dataset.selected = String(post.id === state.editingPostId);
+
+          const tdTitle = document.createElement("td");
+          const titleLine = document.createElement("div");
+          const idSpan = document.createElement("span");
+          idSpan.className = "cell-id";
+          idSpan.textContent = `#${post.id}`;
+          const titleSpan = document.createElement("span");
+          titleSpan.className = "cell-title";
+          titleSpan.textContent = post.title;
+          titleLine.appendChild(idSpan);
+          titleLine.appendChild(titleSpan);
+          const excerptDiv = document.createElement("div");
+          excerptDiv.className = "cell-excerpt";
+          excerptDiv.textContent = post.content;
+          tdTitle.appendChild(titleLine);
+          tdTitle.appendChild(excerptDiv);
+
+          const tdCat = document.createElement("td");
+          tdCat.dataset.label = "분류";
+          const catTag = document.createElement("span");
+          catTag.className = "mono-tag";
+          catTag.textContent = post.category;
+          tdCat.appendChild(catTag);
+
+          const tdDept = document.createElement("td");
+          tdDept.dataset.label = "부서";
+          tdDept.className = "cell-nowrap cell-muted";
+          tdDept.textContent = post.department;
+
+          const tdVer = document.createElement("td");
+          tdVer.dataset.label = "버전";
+          tdVer.className = "mono cell-nowrap cell-muted";
+          tdVer.textContent = `v${post.version}`;
+
+          const tdTime = document.createElement("td");
+          tdTime.dataset.label = "수정 시각";
+          tdTime.className = "mono cell-nowrap cell-faint";
+          tdTime.textContent = formatShortTime(post.updated_at);
+
+          const tdOps = document.createElement("td");
+          const ops = document.createElement("div");
+          ops.className = "row-ops";
+
+          const editBtn = document.createElement("button");
+          editBtn.type = "button";
+          editBtn.className = "btn btn-secondary btn-xs";
+          editBtn.textContent = "수정";
+          editBtn.addEventListener("click", () => populatePostForm(post));
+
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "btn btn-danger-text btn-xs";
+          delBtn.textContent = "삭제";
+          delBtn.addEventListener("click", () => void handleDeletePost(post));
+
+          ops.appendChild(editBtn);
+          ops.appendChild(delBtn);
+          tdOps.appendChild(ops);
+
+          tr.appendChild(tdTitle);
+          tr.appendChild(tdCat);
+          tr.appendChild(tdDept);
+          tr.appendChild(tdVer);
+          tr.appendChild(tdTime);
+          tr.appendChild(tdOps);
+          postsTbody.appendChild(tr);
+        }
+      }
+
+      async function fetchPosts() {
+        postsRefreshBtn.disabled = true;
+        const params = new URLSearchParams();
+        if (state.postsCategory) {
+          params.set("category", state.postsCategory);
+        }
+        params.set("limit", String(state.postsLimit));
+
+        try {
+          const response = await fetch(`/api/v1/posts?${params.toString()}`);
+          if (!response.ok) {
+            throw await extractApiError(response);
+          }
+          const rows = await response.json();
+          state.posts = Array.isArray(rows) ? rows : [];
+          state.postsLoadedOnce = true;
+          renderPostsTable();
+        } catch (err) {
+          showScopedBanner(
+            postsBanner,
+            postsBannerDot,
+            postsBannerText,
+            postsBannerActions,
+            "error",
+            `게시글 목록 조회 실패: ${err instanceof Error ? err.message : String(err)}`
+          );
+        } finally {
+          postsRefreshBtn.disabled = false;
+        }
+      }
+
+      for (const btn of postCatButtons) {
+        btn.addEventListener("click", () => {
+          state.postsCategory = btn.dataset.postCat || "";
+          for (const other of postCatButtons) {
+            other.setAttribute("aria-pressed", String(other === btn));
+          }
+          void fetchPosts();
+        });
+      }
+
+      postsLimitSelect.addEventListener("change", () => {
+        state.postsLimit = Number(postsLimitSelect.value) || 20;
+        void fetchPosts();
+      });
+
+      postsRefreshBtn.addEventListener("click", () => void fetchPosts());
+
+      postForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const adminKey = ensureAdminKeyOrWarn(postsBanner, postsBannerDot, postsBannerText, postsBannerActions);
+        if (!adminKey) {
+          return;
+        }
+
+        const title = postTitleInput.value.trim();
+        const department = postDeptInput.value.trim();
+        const content = postContentInput.value.trim();
+        const checkedCat = postForm.querySelector('input[name="post_category"]:checked');
+        const category = checkedCat ? checkedCat.value : "NOTICE";
+
+        if (!title) {
+          postTitleInput.setAttribute("aria-invalid", "true");
+          postTitleInput.focus();
+          showScopedBanner(postsBanner, postsBannerDot, postsBannerText, postsBannerActions, "error", "게시글 제목을 입력해 주세요.");
+          return;
+        }
+        if (!department) {
+          postDeptInput.setAttribute("aria-invalid", "true");
+          postDeptInput.focus();
+          showScopedBanner(postsBanner, postsBannerDot, postsBannerText, postsBannerActions, "error", "작성 부서를 입력해 주세요.");
+          return;
+        }
+        if (!content) {
+          postContentInput.setAttribute("aria-invalid", "true");
+          postContentInput.focus();
+          showScopedBanner(postsBanner, postsBannerDot, postsBannerText, postsBannerActions, "error", "게시글 본문을 입력해 주세요.");
+          return;
+        }
+
+        postSubmitBtn.disabled = true;
+        const isEdit = state.editingPostId !== null;
+        const url = isEdit ? `/api/v1/posts/${state.editingPostId}` : "/api/v1/posts";
+        const method = isEdit ? "PUT" : "POST";
+        const payload = isEdit
+          ? { title, content, category, department, version: Number(state.editingPostVersion) }
+          : { title, content, category, department };
+
+        try {
+          const response = await fetch(url, {
+            method,
+            headers: {
+              "Content-Type": "application/json",
+              "X-Admin-Key": adminKey,
+            },
+            body: JSON.stringify(payload),
+          });
+
+          if (!response.ok) {
+            const err = await extractApiError(response);
+            if (err.status === 401) {
+              showScopedBanner(
+                postsBanner,
+                postsBannerDot,
+                postsBannerText,
+                postsBannerActions,
+                "error",
+                "인증 실패 (401): X-Admin-Key가 올바르지 않습니다.",
+                [{ label: "키 다시 입력", className: "btn btn-primary btn-xs", onClick: focusAdminKeyInput }]
+              );
+              return;
+            }
+            if (err.status === 409) {
+              showScopedBanner(
+                postsBanner,
+                postsBannerDot,
+                postsBannerText,
+                postsBannerActions,
+                "warn",
+                "버전 충돌 (409): 다른 곳에서 먼저 수정되었습니다. 목록을 새로고침한 뒤 다시 저장해 주세요.",
+                [{ label: "목록 새로고침", className: "btn btn-primary btn-xs", onClick: () => void fetchPosts() }]
+              );
+              return;
+            }
+            throw err;
+          }
+
+          const saved = await response.json();
+          resetPostForm();
+          await fetchPosts();
+          void pollRagSyncStatus(true);
+
+          showScopedBanner(
+            postsBanner,
+            postsBannerDot,
+            postsBannerText,
+            postsBannerActions,
+            "ok",
+            isEdit
+              ? `게시글 #${saved.id}이(가) v${saved.version}(으)로 수정되어 RAG Outbox에 적재되었습니다.`
+              : `게시글 #${saved.id}이(가) 등록되어 RAG Outbox에 적재되었습니다.`,
+            [
+              { label: "동기화 상태 확인", className: "btn btn-primary btn-xs", onClick: () => switchView("sync") },
+              { label: "채팅에서 질문", className: "btn btn-secondary btn-xs", onClick: () => switchView("chat") },
+            ]
+          );
+        } catch (err) {
+          showScopedBanner(
+            postsBanner,
+            postsBannerDot,
+            postsBannerText,
+            postsBannerActions,
+            "error",
+            `게시글 저장 실패: ${err instanceof Error ? err.message : String(err)}`
+          );
+        } finally {
+          postSubmitBtn.disabled = false;
+        }
+      });
+
+      [postTitleInput, postDeptInput, postContentInput].forEach((el) => {
+        el.addEventListener("input", () => el.removeAttribute("aria-invalid"));
+      });
+
+      async function handleDeletePost(post) {
+        const adminKey = ensureAdminKeyOrWarn(postsBanner, postsBannerDot, postsBannerText, postsBannerActions);
+        if (!adminKey) {
+          return;
+        }
+        const ok = await openConfirmDialog({
+          title: "게시글 삭제 확인",
+          message: `#${post.id} "${post.title}" 게시글을 삭제할까요?`,
+          sub: "소프트 삭제 처리되며 RAG 색인 제거를 위한 DELETE 이벤트가 Outbox에 적재됩니다.",
+          confirmLabel: "삭제",
+        });
+        if (!ok) {
+          return;
+        }
+
+        try {
+          const response = await fetch(`/api/v1/posts/${post.id}`, {
+            method: "DELETE",
+            headers: { "X-Admin-Key": adminKey },
+          });
+          if (!response.ok) {
+            const err = await extractApiError(response);
+            if (err.status === 401) {
+              showScopedBanner(
+                postsBanner,
+                postsBannerDot,
+                postsBannerText,
+                postsBannerActions,
+                "error",
+                "인증 실패 (401): X-Admin-Key가 올바르지 않습니다.",
+                [{ label: "키 다시 입력", className: "btn btn-primary btn-xs", onClick: focusAdminKeyInput }]
+              );
+              return;
+            }
+            throw err;
+          }
+
+          if (state.editingPostId === post.id) {
+            resetPostForm();
+          }
+          await fetchPosts();
+          void pollRagSyncStatus(true);
+          showScopedBanner(
+            postsBanner,
+            postsBannerDot,
+            postsBannerText,
+            postsBannerActions,
+            "ok",
+            `게시글 #${post.id}이(가) 삭제되어 RAG DELETE 이벤트가 적재되었습니다.`,
+            [{ label: "동기화 상태 확인", className: "btn btn-primary btn-xs", onClick: () => switchView("sync") }]
+          );
+        } catch (err) {
+          showScopedBanner(
+            postsBanner,
+            postsBannerDot,
+            postsBannerText,
+            postsBannerActions,
+            "error",
+            `게시글 삭제 실패: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
+      }
+
+      /* ======================================================
+         VIEW 3: POLICIES (/api/v1/policies)
+         ====================================================== */
+      function findActivePolicy(docCode) {
+        const key = (docCode || "").trim();
+        if (!key) {
+          return null;
+        }
+        return state.policies.find((p) => p.doc_code === key) || null;
+      }
+
+      function updatePolicyFormMode() {
+        const existing = findActivePolicy(policyCodeInput.value);
+        if (existing) {
+          policyModeDot.className = "dot dot-warn";
+          policyModeText.textContent = `개정 · v${existing.version} → v${existing.version + 1}`;
+          policySubmitBtn.textContent = `규정 개정 저장 (v${existing.version + 1})`;
+        } else {
+          policyModeDot.className = "dot";
+          policyModeText.textContent = "신규 · v1";
+          policySubmitBtn.textContent = "규정 등록 (v1)";
+        }
+        highlightSelectedPolicyRow();
+      }
+
+      function highlightSelectedPolicyRow() {
+        const activeCode = policyCodeInput.value.trim();
+        for (const row of policiesTbody.querySelectorAll("tr[data-doc-code]")) {
+          row.dataset.selected = String(row.dataset.docCode === activeCode && activeCode !== "");
+        }
+      }
+
+      function updatePolicyBytes() {
+        const info = formatUtf8Bytes(policyContentInput.value);
+        policyBytesCount.textContent = info.label;
+        policyBytesCount.classList.toggle("bytes-over", info.bytes > MAX_PAYLOAD_BYTES);
+      }
+
+      function resetPolicyForm() {
+        policyCodeInput.value = "";
+        policyTitleInput.value = "";
+        policyDateInput.value = "";
+        policyContentInput.value = "";
+        updatePolicyFormMode();
+        updatePolicyBytes();
+      }
+
+      function populatePolicyForRevision(policy) {
+        policyCodeInput.value = policy.doc_code;
+        policyTitleInput.value = policy.title;
+        policyDateInput.value = policy.effective_date || "";
+        policyContentInput.value = policy.content_md || "";
+        updatePolicyFormMode();
+        updatePolicyBytes();
+        policyTitleInput.focus();
+      }
+
+      policyCodeInput.addEventListener("input", () => {
+        policyCodeInput.removeAttribute("aria-invalid");
+        updatePolicyFormMode();
+      });
+      policyTitleInput.addEventListener("input", () => policyTitleInput.removeAttribute("aria-invalid"));
+      policyContentInput.addEventListener("input", () => {
+        policyContentInput.removeAttribute("aria-invalid");
+        updatePolicyBytes();
+      });
+      policyClearBtn.addEventListener("click", resetPolicyForm);
+
+      function renderPoliciesTable() {
+        policiesCountBadge.textContent = `${state.policies.length}건`;
+        policiesTbody.replaceChildren();
+
+        if (state.policies.length === 0) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 5;
+          td.className = "empty-cell";
+          td.textContent = "활성 상태인 사내 규정이 없습니다. 우측 폼에서 신규 규정을 등록해 보세요.";
+          tr.appendChild(td);
+          policiesTbody.appendChild(tr);
+          return;
+        }
+
+        const currentCode = policyCodeInput.value.trim();
+        for (const policy of state.policies) {
+          const tr = document.createElement("tr");
+          tr.dataset.docCode = policy.doc_code;
+          tr.dataset.selected = String(policy.doc_code === currentCode && currentCode !== "");
+
+          const tdCode = document.createElement("td");
+          tdCode.className = "mono cell-nowrap cell-code-strong";
+          tdCode.textContent = policy.doc_code;
+
+          const tdTitle = document.createElement("td");
+          const titleDiv = document.createElement("div");
+          titleDiv.className = "cell-title";
+          titleDiv.textContent = policy.title;
+          const excerptDiv = document.createElement("div");
+          excerptDiv.className = "cell-excerpt";
+          excerptDiv.textContent = policy.content_md;
+          tdTitle.appendChild(titleDiv);
+          tdTitle.appendChild(excerptDiv);
+
+          const tdVer = document.createElement("td");
+          tdVer.dataset.label = "버전";
+          tdVer.className = "mono cell-nowrap cell-muted";
+          tdVer.textContent = `v${policy.version}`;
+
+          const tdDate = document.createElement("td");
+          tdDate.dataset.label = "시행일";
+          tdDate.className = "mono cell-nowrap cell-faint";
+          tdDate.textContent = policy.effective_date || "-";
+
+          const tdOps = document.createElement("td");
+          const ops = document.createElement("div");
+          ops.className = "row-ops";
+
+          const revBtn = document.createElement("button");
+          revBtn.type = "button";
+          revBtn.className = "btn btn-secondary btn-xs";
+          revBtn.textContent = "개정";
+          revBtn.addEventListener("click", () => populatePolicyForRevision(policy));
+
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "btn btn-danger-text btn-xs";
+          delBtn.textContent = "비활성화";
+          delBtn.addEventListener("click", () => void handleDeactivatePolicy(policy));
+
+          ops.appendChild(revBtn);
+          ops.appendChild(delBtn);
+          tdOps.appendChild(ops);
+
+          tr.appendChild(tdCode);
+          tr.appendChild(tdTitle);
+          tr.appendChild(tdVer);
+          tr.appendChild(tdDate);
+          tr.appendChild(tdOps);
+          policiesTbody.appendChild(tr);
+        }
+      }
+
+      async function fetchPolicies() {
+        policiesRefreshBtn.disabled = true;
+        try {
+          const response = await fetch("/api/v1/policies");
+          if (!response.ok) {
+            throw await extractApiError(response);
+          }
+          const rows = await response.json();
+          state.policies = Array.isArray(rows) ? rows : [];
+          state.policiesLoadedOnce = true;
+          renderPoliciesTable();
+          updatePolicyFormMode();
+        } catch (err) {
+          showScopedBanner(
+            policiesBanner,
+            policiesBannerDot,
+            policiesBannerText,
+            policiesBannerActions,
+            "error",
+            `사내 규정 목록 조회 실패: ${err instanceof Error ? err.message : String(err)}`
+          );
+        } finally {
+          policiesRefreshBtn.disabled = false;
+        }
+      }
+
+      policiesRefreshBtn.addEventListener("click", () => void fetchPolicies());
+
+      policyForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const adminKey = ensureAdminKeyOrWarn(policiesBanner, policiesBannerDot, policiesBannerText, policiesBannerActions);
+        if (!adminKey) {
+          return;
+        }
+
+        const docCode = policyCodeInput.value.trim();
+        const title = policyTitleInput.value.trim();
+        const contentMd = policyContentInput.value.trim();
+        const effectiveDate = policyDateInput.value.trim() || null;
+
+        if (!docCode) {
+          policyCodeInput.setAttribute("aria-invalid", "true");
+          policyCodeInput.focus();
+          showScopedBanner(policiesBanner, policiesBannerDot, policiesBannerText, policiesBannerActions, "error", "문서 코드(doc_code)를 입력해 주세요.");
+          return;
+        }
+        if (!title) {
+          policyTitleInput.setAttribute("aria-invalid", "true");
+          policyTitleInput.focus();
+          showScopedBanner(policiesBanner, policiesBannerDot, policiesBannerText, policiesBannerActions, "error", "규정 제목을 입력해 주세요.");
+          return;
+        }
+        if (!contentMd) {
+          policyContentInput.setAttribute("aria-invalid", "true");
+          policyContentInput.focus();
+          showScopedBanner(policiesBanner, policiesBannerDot, policiesBannerText, policiesBannerActions, "error", "규정 본문을 입력해 주세요.");
+          return;
+        }
+
+        policySubmitBtn.disabled = true;
+        try {
+          const response = await fetch("/api/v1/policies", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Admin-Key": adminKey,
+            },
+            body: JSON.stringify({
+              doc_code: docCode,
+              title,
+              content_md: contentMd,
+              effective_date: effectiveDate,
+            }),
+          });
+
+          if (!response.ok) {
+            const err = await extractApiError(response);
+            if (err.status === 401) {
+              showScopedBanner(
+                policiesBanner,
+                policiesBannerDot,
+                policiesBannerText,
+                policiesBannerActions,
+                "error",
+                "인증 실패 (401): X-Admin-Key가 올바르지 않습니다.",
+                [{ label: "키 다시 입력", className: "btn btn-primary btn-xs", onClick: focusAdminKeyInput }]
+              );
+              return;
+            }
+            if (err.status === 409) {
+              showScopedBanner(
+                policiesBanner,
+                policiesBannerDot,
+                policiesBannerText,
+                policiesBannerActions,
+                "warn",
+                "동시 개정 충돌 (409): 규정 목록을 새로고침한 뒤 다시 시도해 주세요.",
+                [{ label: "목록 새로고침", className: "btn btn-primary btn-xs", onClick: () => void fetchPolicies() }]
+              );
+              return;
+            }
+            throw err;
+          }
+
+          const saved = await response.json();
+          await fetchPolicies();
+          void pollRagSyncStatus(true);
+
+          showScopedBanner(
+            policiesBanner,
+            policiesBannerDot,
+            policiesBannerText,
+            policiesBannerActions,
+            "ok",
+            `사내 규정 ${saved.doc_code} (v${saved.version})이(가) 반영되어 RAG Outbox에 적재되었습니다.`,
+            [
+              { label: "동기화 상태 확인", className: "btn btn-primary btn-xs", onClick: () => switchView("sync") },
+              { label: "채팅에서 질문", className: "btn btn-secondary btn-xs", onClick: () => switchView("chat") },
+            ]
+          );
+        } catch (err) {
+          showScopedBanner(
+            policiesBanner,
+            policiesBannerDot,
+            policiesBannerText,
+            policiesBannerActions,
+            "error",
+            `사내 규정 저장 실패: ${err instanceof Error ? err.message : String(err)}`
+          );
+        } finally {
+          policySubmitBtn.disabled = false;
+        }
+      });
+
+      async function handleDeactivatePolicy(policy) {
+        const adminKey = ensureAdminKeyOrWarn(policiesBanner, policiesBannerDot, policiesBannerText, policiesBannerActions);
+        if (!adminKey) {
+          return;
+        }
+        const ok = await openConfirmDialog({
+          title: "사내 규정 비활성화 확인",
+          message: `${policy.doc_code} "${policy.title}" (v${policy.version}) 규정을 비활성화할까요?`,
+          sub: "활성 목록에서 제외되며 RAG 색인 제거를 위한 DELETE 이벤트가 Outbox에 적재됩니다.",
+          confirmLabel: "비활성화",
+        });
+        if (!ok) {
+          return;
+        }
+
+        try {
+          const response = await fetch(`/api/v1/policies/${encodeURIComponent(policy.doc_code)}`, {
+            method: "DELETE",
+            headers: { "X-Admin-Key": adminKey },
+          });
+          if (!response.ok) {
+            const err = await extractApiError(response);
+            if (err.status === 401) {
+              showScopedBanner(
+                policiesBanner,
+                policiesBannerDot,
+                policiesBannerText,
+                policiesBannerActions,
+                "error",
+                "인증 실패 (401): X-Admin-Key가 올바르지 않습니다.",
+                [{ label: "키 다시 입력", className: "btn btn-primary btn-xs", onClick: focusAdminKeyInput }]
+              );
+              return;
+            }
+            throw err;
+          }
+
+          if (policyCodeInput.value.trim() === policy.doc_code) {
+            resetPolicyForm();
+          }
+          await fetchPolicies();
+          void pollRagSyncStatus(true);
+          showScopedBanner(
+            policiesBanner,
+            policiesBannerDot,
+            policiesBannerText,
+            policiesBannerActions,
+            "ok",
+            `사내 규정 ${policy.doc_code}이(가) 비활성화되어 RAG DELETE 이벤트가 적재되었습니다.`,
+            [{ label: "동기화 상태 확인", className: "btn btn-primary btn-xs", onClick: () => switchView("sync") }]
+          );
+        } catch (err) {
+          showScopedBanner(
+            policiesBanner,
+            policiesBannerDot,
+            policiesBannerText,
+            policiesBannerActions,
+            "error",
+            `사내 규정 비활성화 실패: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
+      }
+
+      /* ======================================================
+         VIEW 4: SYNC, READY & PROMETHEUS /metrics TELEMETRY
+         ====================================================== */
+      function setCounterValue(el, value, tone = "") {
+        el.textContent = value;
+        if (tone) {
+          el.dataset.tone = tone;
+        } else {
+          delete el.dataset.tone;
+        }
+      }
+
+      function setGuardNum(el, count) {
+        const n = Math.round(count || 0);
+        el.textContent = String(n);
+        el.dataset.nonzero = String(n > 0);
+      }
+
+      function formatDurationSec(seconds) {
+        if (!Number.isFinite(seconds) || seconds < 0) {
+          return "-";
+        }
+        if (seconds < 1) {
+          return `${Math.round(seconds * 1000)}ms`;
+        }
+        return `${seconds.toFixed(2)}s`;
+      }
+
+      function parsePrometheusText(text) {
+        const samples = [];
+        for (const rawLine of text.split(/\r?\n/)) {
+          const line = rawLine.trim();
+          if (!line || line.startsWith("#")) {
+            continue;
+          }
+          const match = /^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{([^}]*)\})?\s+([^\s]+)/.exec(line);
+          if (!match) {
+            continue;
+          }
+          const name = match[1];
+          const rawLabels = match[2] || "";
+          const value = Number(match[3]);
+          if (Number.isNaN(value)) {
+            continue;
+          }
+          const labels = {};
+          if (rawLabels) {
+            const labelRe = /([a-zA-Z_][a-zA-Z0-9_]*)="((?:\\.|[^"\\])*)"/g;
+            let lm;
+            while ((lm = labelRe.exec(rawLabels)) !== null) {
+              labels[lm[1]] = lm[2].replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+            }
+          }
+          samples.push({ name, labels, value });
+        }
+        return samples;
+      }
+
+      function estimateQuantile(bucketsMap, totalCount, q) {
+        if (!totalCount || totalCount <= 0) {
+          return null;
+        }
+        const finiteBounds = Array.from(bucketsMap.keys())
+          .filter((b) => Number.isFinite(b))
+          .sort((a, b) => a - b);
+        const target = totalCount * q;
+        let prevBound = 0;
+        let prevCount = 0;
+        for (const bound of finiteBounds) {
+          const count = bucketsMap.get(bound) || 0;
+          if (count >= target) {
+            const delta = count - prevCount;
+            return delta <= 0 ? bound : prevBound + ((target - prevCount) / delta) * (bound - prevBound);
+          }
+          prevBound = bound;
+          prevCount = count;
+        }
+        return finiteBounds.length > 0 ? finiteBounds[finiteBounds.length - 1] : null;
+      }
+
+      function renderMetricsSummary(samples) {
+        let activeSse = 0;
+        let httpTotal = 0;
+        let http4xx = 0;
+        let http5xx = 0;
+        let httpDurSum = 0;
+        let httpDurCount = 0;
+        let sseDurSum = 0;
+        let sseDurCount = 0;
+        let ttftSum = 0;
+        let ttftCount = 0;
+        const ttftBuckets = new Map();
+
+        let ragUnavailable = 0;
+        let dbPoolExhausted = 0;
+        let lockLost = 0;
+        let lockUnavailable = 0;
+
+        for (const s of samples) {
+          switch (s.name) {
+            case "api_active_sse_connections":
+              activeSse += s.value;
+              break;
+            case "api_http_requests_total":
+              httpTotal += s.value;
+              if (/^4\d\d$/.test(s.labels.status || "")) {
+                http4xx += s.value;
+              } else if (/^5\d\d$/.test(s.labels.status || "")) {
+                http5xx += s.value;
+              }
+              break;
+            case "api_http_request_duration_seconds_sum":
+              httpDurSum += s.value;
+              break;
+            case "api_http_request_duration_seconds_count":
+              httpDurCount += s.value;
+              break;
+            case "api_sse_stream_duration_seconds_sum":
+              sseDurSum += s.value;
+              break;
+            case "api_sse_stream_duration_seconds_count":
+              sseDurCount += s.value;
+              break;
+            case "api_sse_ttft_seconds_sum":
+              ttftSum += s.value;
+              break;
+            case "api_sse_ttft_seconds_count":
+              ttftCount += s.value;
+              break;
+            case "api_sse_ttft_seconds_bucket": {
+              const le = s.labels.le === "+Inf" ? Infinity : Number(s.labels.le);
+              if (!Number.isNaN(le)) {
+                ttftBuckets.set(le, (ttftBuckets.get(le) || 0) + s.value);
+              }
+              break;
+            }
+            case "api_rag_unavailable_total":
+              ragUnavailable += s.value;
+              break;
+            case "api_db_pool_exhausted_total":
+              dbPoolExhausted += s.value;
+              break;
+            case "api_lock_lost_total":
+              lockLost += s.value;
+              break;
+            case "api_lock_backend_unavailable_total":
+              lockUnavailable += s.value;
+              break;
+            default:
+              break;
+          }
+        }
+
+        metricActiveSse.textContent = String(Math.round(activeSse));
+
+        metricHttpTotal.replaceChildren();
+        metricHttpTotal.appendChild(document.createTextNode(Math.round(httpTotal).toLocaleString("ko-KR")));
+        const sub = document.createElement("span");
+        sub.className = "sub-note";
+        sub.textContent = `(4xx ${Math.round(http4xx)} / 5xx ${Math.round(http5xx)})`;
+        metricHttpTotal.appendChild(sub);
+
+        if (ttftCount > 0) {
+          const avgText = formatDurationSec(ttftSum / ttftCount);
+          const p95 = estimateQuantile(ttftBuckets, ttftCount, 0.95);
+          metricSseTtft.textContent = `평균 ${avgText} · p95 ${p95 !== null ? formatDurationSec(p95) : "-"}`;
+        } else {
+          metricSseTtft.textContent = "샘플 없음";
+        }
+
+        const sseAvg = sseDurCount > 0 ? formatDurationSec(sseDurSum / sseDurCount) : "-";
+        const restAvg = httpDurCount > 0 ? formatDurationSec(httpDurSum / httpDurCount) : "-";
+        metricLatencies.textContent = `SSE ${sseAvg} · REST ${restAvg}`;
+
+        setGuardNum(metricGuardRag, ragUnavailable);
+        setGuardNum(metricGuardDb, dbPoolExhausted);
+        setGuardNum(metricGuardLockLost, lockLost);
+        setGuardNum(metricGuardLockDown, lockUnavailable);
+      }
+
+      async function pollReady(force = false) {
+        if (state.healthInFlight || (!force && document.hidden)) {
+          return;
+        }
+        state.healthInFlight = true;
+        try {
+          const res = await fetch("/ready", {
+            signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
+            priority: "low",
+          });
+          let data = null;
+          try {
+            data = await res.json();
+          } catch (_ignore) {}
+
+          if (data && typeof data === "object" && "status" in data) {
+            const isReady = data.status === "ready" && res.ok;
+            readyDot.className = isReady ? "dot dot-ok" : "dot dot-danger";
+            readySummary.textContent = `${data.status} · ops_db ${data.ops_db ?? "unknown"} · draining ${Boolean(data.draining)}`;
+          } else {
+            throw new Error(`HTTP ${res.status}`);
+          }
+        } catch (_err) {
+          readyDot.className = "dot dot-danger";
+          readySummary.textContent = "연결 실패";
+        } finally {
+          state.healthInFlight = false;
+        }
+      }
+
+      function renderRecentSyncStates(items) {
+        recentStatesCount.textContent = `${items.length}건`;
+        syncStatesTbody.replaceChildren();
+
+        if (items.length === 0) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 7;
+          td.className = "empty-cell";
+          td.textContent = "최근 지식 동기화 이력이 없습니다.";
+          tr.appendChild(td);
+          syncStatesTbody.appendChild(tr);
+          return;
+        }
+
+        for (const row of items) {
+          const tr = document.createElement("tr");
+
+          const tdType = document.createElement("td");
+          tdType.className = "mono cell-nowrap cell-code-strong";
+          tdType.textContent = String(row.source_type ?? "");
+
+          const tdKey = document.createElement("td");
+          tdKey.dataset.label = "소스 키";
+          tdKey.className = "mono cell-nowrap cell-muted";
+          tdKey.textContent = String(row.source_key ?? "");
+
+          const tdVer = document.createElement("td");
+          tdVer.dataset.label = "버전 · Op";
+          tdVer.className = "mono cell-nowrap cell-muted";
+          const op = row.last_op_rank === OP_RANK_DELETE ? "DEL" : "UPSERT";
+          tdVer.textContent = `v${row.last_source_version ?? 0} · ${op}`;
+
+          const tdStatus = document.createElement("td");
+          tdStatus.dataset.label = "상태";
+          const stWrap = document.createElement("span");
+          stWrap.className = "status-inline";
+          const st = String(row.last_status ?? "");
+          const dot = document.createElement("span");
+          dot.className = st === "SYNCED" ? "dot dot-ok" : st === "FAILED" ? "dot dot-warn" : "dot dot-danger";
+          dot.setAttribute("aria-hidden", "true");
+          stWrap.appendChild(dot);
+          stWrap.appendChild(document.createTextNode(st));
+          tdStatus.appendChild(stWrap);
+
+          const tdRetry = document.createElement("td");
+          tdRetry.dataset.label = "재시도";
+          tdRetry.className = "mono cell-nowrap cell-muted";
+          tdRetry.textContent = String(row.retry_count ?? 0);
+
+          const tdErr = document.createElement("td");
+          tdErr.dataset.label = "오류 코드";
+          tdErr.className = row.last_error_code ? "mono cell-err" : "mono cell-faint";
+          tdErr.textContent = row.last_error_code || "-";
+
+          const tdTime = document.createElement("td");
+          tdTime.dataset.label = "갱신 시각";
+          tdTime.className = "mono cell-nowrap cell-faint";
+          tdTime.textContent = formatDateTimeSec(row.updated_at);
+
+          tr.appendChild(tdType);
+          tr.appendChild(tdKey);
+          tr.appendChild(tdVer);
+          tr.appendChild(tdStatus);
+          tr.appendChild(tdRetry);
+          tr.appendChild(tdErr);
+          tr.appendChild(tdTime);
+          syncStatesTbody.appendChild(tr);
+        }
+      }
+
+      async function pollRagSyncStatus(force = false) {
+        if (state.syncInFlight || (!force && document.hidden)) {
+          return;
+        }
+        state.syncInFlight = true;
+        try {
+          const res = await fetch(`/api/v1/rag/sync-status?limit=${state.syncLimit}`, {
+            signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
+            priority: "low",
+          });
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+          }
+          const data = await res.json();
+          const pending = Number(data.outbox_pending ?? 0);
+          const publishing = Number(data.outbox_publishing ?? 0);
+          const outboxDlq = Number(data.outbox_dead_letter ?? 0);
+          const knowledgeStatus = String(data.knowledge_status ?? "unavailable");
+          const worker = data.worker_counts;
+          const recentStates = Array.isArray(data.recent_states) ? data.recent_states : [];
+
+          setCounterValue(statOutboxPending, String(pending), pending > 0 ? "warn" : "");
+          setCounterValue(statOutboxPublishing, String(publishing), publishing > 0 ? "warn" : "");
+          setCounterValue(statOutboxDlq, String(outboxDlq), outboxDlq > 0 ? "danger" : "");
+
+          syncLastUpdated.textContent = new Date().toLocaleTimeString("ko-KR", { hour12: false });
+
+          if (knowledgeStatus !== "ok" || !worker || typeof worker !== "object") {
+            knowledgeDot.className = "dot dot-danger";
+            knowledgeStatusText.textContent = `knowledge: ${knowledgeStatus}`;
+            setCounterValue(statWorkerSynced, "-");
+            setCounterValue(statWorkerFailed, "-");
+            setCounterValue(statWorkerDlq, "-");
+            renderRecentSyncStates([]);
+
+            navSyncDot.className = "dot dot-danger";
+            navSyncCount.textContent = "지연";
+            syncBanner.hidden = false;
+            syncBannerText.textContent = "지식 동기화 저장소(knowledge_status=unavailable)에 연결할 수 없습니다. Outbox 대기 건수만 표시합니다.";
+            return;
+          }
+
+          syncBanner.hidden = true;
+          knowledgeDot.className = "dot dot-ok";
+          knowledgeStatusText.textContent = "knowledge: ok";
+
+          const synced = Number(worker.synced ?? 0);
+          const failed = Number(worker.failed ?? 0);
+          const workerDlq = Number(worker.dead_letter ?? 0);
+          const totalDlq = outboxDlq + workerDlq;
+
+          setCounterValue(statWorkerSynced, String(synced));
+          setCounterValue(statWorkerFailed, String(failed), failed > 0 ? "warn" : "");
+          setCounterValue(statWorkerDlq, String(workerDlq), workerDlq > 0 ? "danger" : "");
+          renderRecentSyncStates(recentStates);
+
+          if (totalDlq > 0 || failed > 0) {
+            navSyncDot.className = "dot dot-danger";
+            navSyncCount.textContent = `!${failed + totalDlq}`;
+          } else if (pending > 0 || publishing > 0) {
+            navSyncDot.className = "dot dot-warn";
+            navSyncCount.textContent = `${pending + publishing}`;
+          } else {
+            navSyncDot.className = "dot dot-ok";
+            navSyncCount.textContent = String(synced);
+          }
+        } catch (_err) {
+          navSyncDot.className = "dot dot-danger";
+          navSyncCount.textContent = "off";
+          syncBanner.hidden = false;
+          syncBannerText.textContent = "동기화 상태 API(/api/v1/rag/sync-status) 연결에 실패했습니다.";
+        } finally {
+          state.syncInFlight = false;
+        }
+      }
+
+      async function pollMetrics(force = false) {
+        if (state.metricsInFlight || (!force && document.hidden)) {
+          return;
+        }
+        state.metricsInFlight = true;
+        try {
+          const res = await fetch("/metrics", {
+            signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
+            priority: "low",
+          });
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+          }
+          const text = await res.text();
+          renderMetricsSummary(parsePrometheusText(text));
+          metricsFetchState.textContent = `GET /metrics · ${new Date().toLocaleTimeString("ko-KR", { hour12: false })}`;
+        } catch (_err) {
+          metricsFetchState.textContent = "GET /metrics · 조회 실패";
+        } finally {
+          state.metricsInFlight = false;
+        }
+      }
+
+      async function refreshAllTelemetry(force = false) {
+        syncRefreshBtn.disabled = true;
+        try {
+          const tasks = [pollReady(force), pollRagSyncStatus(force)];
+          if (state.activeView === "sync" || force) {
+            tasks.push(pollMetrics(force));
+          }
+          await Promise.all(tasks);
+        } finally {
+          syncRefreshBtn.disabled = false;
+        }
+      }
+
+      function restartPollingLoop() {
+        if (state.pollTimer !== null) {
+          clearInterval(state.pollTimer);
+          state.pollTimer = null;
+        }
+        if (!state.autoPoll) {
+          return;
+        }
+        state.pollTimer = window.setInterval(() => {
+          if (!document.hidden) {
+            void pollReady(false);
+            void pollRagSyncStatus(false);
+            if (state.activeView === "sync") {
+              void pollMetrics(false);
+            }
+          }
+        }, POLL_INTERVAL_MS);
+      }
+
+      autoPollCheckbox.addEventListener("change", () => {
+        state.autoPoll = autoPollCheckbox.checked;
+        restartPollingLoop();
+      });
+
+      syncLimitSelect.addEventListener("change", () => {
+        state.syncLimit = Number(syncLimitSelect.value) || 20;
+        void pollRagSyncStatus(true);
+      });
+
+      syncRefreshBtn.addEventListener("click", () => void refreshAllTelemetry(true));
+      syncGoChatBtn.addEventListener("click", () => {
+        switchView("chat");
+        messageInput.focus();
+      });
+
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && state.autoPoll) {
+          void pollReady(false);
+          void pollRagSyncStatus(false);
+          if (state.activeView === "sync") {
+            void pollMetrics(false);
+          }
+        }
+      });
+
+      /* ======================================================
+         BOOTSTRAP
+         ====================================================== */
+      (function init() {
+        const autoPollLabel = document.getElementById("auto-poll-label");
+        if (autoPollLabel) {
+          autoPollLabel.textContent = `자동 폴링 (${POLL_INTERVAL_MS / 1000}초)`;
+        }
+        const restoredKey = readSessionAdminKey();
+        if (restoredKey) {
+          adminKeyInput.value = restoredKey;
+        }
+        syncAdminKeyUi();
+        loadSessionThreads();
+        updateCharCounter();
+        updatePostBytes();
+        updatePolicyBytes();
+        updateThreadDisplay();
+
+        void pollReady(true);
+        void pollRagSyncStatus(true);
+        restartPollingLoop();
+      })();
+    })();
+  </script>
+</body>
+</html>

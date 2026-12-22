@@ -1,0 +1,107 @@
+[
+  {
+    "seed_key": "seed_dec_dinner",
+    "title": "12월 연말 회식비 예외 안내",
+    "category": "NOTICE",
+    "department": "총무팀",
+    "content": "12월 한 달간 연말 팀 회식 격려를 위해 POL-EXPENSE 제4조 2항의 기본 한도(1인당 월 50,000원)를 1인당 80,000원으로 한시 상향합니다. 팀별 1회 한정 적용되며 12월 26일까지 법인카드 전표와 참석자 명단을 제출해 주세요."
+  },
+  {
+    "seed_key": "seed_year_end_leave",
+    "title": "연말 집중 휴가 기간 및 잔여 연차 사용 독려",
+    "category": "NOTICE",
+    "department": "HR팀",
+    "content": "12월 24일~31일 연말 집중 휴가 기간을 운영합니다. 미사용 연차는 POL-LEAVE 제5조에 따라 최대 3.0일까지만 익년 3월 말까지 이월되므로 잔여 연차를 미리 확인해 주시기 바랍니다."
+  },
+  {
+    "seed_key": "seed_vpn_maintenance",
+    "title": "사내 VPN 게이트웨이 정기 점검 안내",
+    "category": "OPS",
+    "department": "인프라팀",
+    "content": "12월 20일(일) 02:00~04:00 사내 VPN 게이트웨이 보안 패치가 진행됩니다. 작업 중 최대 15분간 원격 접속이 끊길 수 있으니 배치 작업 일정을 조정해 주세요."
+  },
+  {
+    "seed_key": "seed_office_access_card",
+    "title": "사원증 분실 시 재발급 및 임시 출입증 신청 방법",
+    "category": "QNA",
+    "department": "총무팀",
+    "content": "사원증을 분실한 경우 즉시 총무팀 데스크에 분실 신고를 접수해 기존 카드를 정지하고, 1층 안내데스크에서 임시 출입증을 발급받으실 수 있습니다. 재발급은 영업일 기준 2일 소요됩니다."
+  },
+  {
+    "seed_key": "seed_expense_cutoff",
+    "title": "12월 법인카드 경비 정산 조기 마감 안내",
+    "category": "NOTICE",
+    "department": "총무팀",
+    "content": "연말 결산 일정으로 인해 12월 집행 경비는 12월 30일 17:00까지 조기 마감합니다. 기한 이후 제출 건은 익년 예산으로 이월 처리되므로 유의해 주세요."
+  },
+  {
+    "seed_key": "seed_health_checkup",
+    "title": "2026년 임직원 종합건강검진 미수검자 안내",
+    "category": "NOTICE",
+    "department": "HR팀",
+    "content": "올해 종합건강검진 미수검자는 12월 18일까지 제휴 병원에서 예약을 완료해 주세요. 검진 당일은 유급 공가(1일)가 부여되며 연차에서 차감되지 않습니다."
+  },
+  {
+    "seed_key": "seed_meeting_room_booking",
+    "title": "대회의실 예약 노쇼 자동 취소 정책 안내",
+    "category": "OPS",
+    "department": "총무팀",
+    "content": "회의실 예약 시작 시각 기준 15분 이내 체크인하지 않으면 예약이 자동 해제됩니다. 외부 미팅이나 전사 행사는 예약 제목에 [외부] 말머리를 표기해 주세요."
+  },
+  {
+    "seed_key": "seed_phishing_drill",
+    "title": "하반기 모의 피싱 메일 훈련 결과 및 주의사항",
+    "category": "NOTICE",
+    "department": "보안팀",
+    "content": "최근 급여명세서 및 연말정산 안내를 사칭한 피싱 메일이 증가하고 있습니다. 발신 도메인이 공식 사내 도메인이 아닌 첨부파일이나 링크는 절대 클릭하지 말고 보안팀에 신고해 주세요."
+  },
+  {
+    "seed_key": "seed_laptop_replacement",
+    "title": "노트북 3년 주기 교체 신청 절차 Q&A",
+    "category": "QNA",
+    "department": "인프라팀",
+    "content": "지급일로부터 36개월이 경과한 업무용 노트북은 분기 초 IT 헬프데스크 티켓으로 교체 신청할 수 있습니다. 개발 직군은 RAM 32GB 이상 사양을 기본 제공합니다."
+  },
+  {
+    "seed_key": "seed_edu_budget_q4",
+    "title": "4분기 직무 도서 및 온라인 강의비 신청 마감",
+    "category": "NOTICE",
+    "department": "HR팀",
+    "content": "POL-EXPENSE 제5조에 따른 4분기 도서·교육비(분기 150,000원 한도)는 12월 22일까지 결제 완료된 영수증만 정산 가능합니다. 수료증 또는 구매 내역서를 함께 첨부해 주세요."
+  },
+  {
+    "seed_key": "seed_taxi_receipt_qna",
+    "title": "야근 택시비 정산 시 카카오T 영수증 인정 여부",
+    "category": "QNA",
+    "department": "총무팀",
+    "content": "평일 22시 이후 야근 귀가 택시비는 앱 내 전자영수증(출발지, 도착지, 탑승 시각 표기) 캡처본과 법인카드 결제 내역을 함께 제출하면 정산 인정됩니다."
+  },
+  {
+    "seed_key": "seed_db_readonly_guide",
+    "title": "운영 데이터 조회용 Read-Only VIEW 권한 신청 안내",
+    "category": "OPS",
+    "department": "데이터팀",
+    "content": "사내 Ops 도구 및 리포트 자동화에서 운영 DB를 조회할 때는 원본 테이블 직접 접근 대신 mcp_readonly 역할의 활성 VIEW(v_active_board_posts, v_active_policies, v_employee_ops_profile)를 사용해야 합니다."
+  },
+  {
+    "seed_key": "seed_winter_heating",
+    "title": "동절기 사무실 냉난방 가동 시간 및 주말 연장 신청",
+    "category": "OPS",
+    "department": "총무팀",
+    "content": "평일 난방은 08:30~19:30 기본 가동됩니다. 야간 또는 주말 근무로 연장 가동이 필요한 경우 전일 17:00까지 총무팀에 신청해 주세요."
+  },
+  {
+    "seed_key": "seed_webhook_channel_guide",
+    "title": "팀 알림 Webhook 허용 채널 운영 기준",
+    "category": "OPS",
+    "department": "보안팀",
+    "content": "외부 Webhook 발송 도구는 허용 목록에 등록된 general_affairs(총무팀 안내)와 ops_alert(운영 경보) 채널만 지원합니다. 임의 URL 입력은 차단되며 발송 전 반드시 담당자 승인을 거쳐야 합니다."
+  },
+  {
+    "seed_key": "seed_new_year_kickoff",
+    "title": "2027년 시무식 및 전사 타운홀 일정 사전 공지",
+    "category": "NOTICE",
+    "department": "총무팀",
+    "content": "2027년 1월 4일(월) 10:00 본사 5층 대강당에서 전사 시무식 및 타운홀 미팅이 열립니다. 원격 근무자는 사내 스트리밍 링크로 참석 가능합니다."
+  }
+]

@@ -1,0 +1,11 @@
+.venv
+.cache
+.pytest_cache
+.ruff_cache
+__pycache__
+*.pyc
+.env
+.git
+docs
+tests
+mcp_server

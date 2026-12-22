@@ -1,0 +1,158 @@
+[
+  {
+    "id": "Q01",
+    "bucket": "exact_clause_code",
+    "query": "POL-EXPENSE 제2조 2항 기준이 어떻게 되나요?",
+    "expected_doc_keys": [
+      "policy:POL-EXPENSE"
+    ]
+  },
+  {
+    "id": "Q02",
+    "bucket": "exact_clause_code",
+    "query": "POL-LEAVE 제3조 2항 내용을 알려줘.",
+    "expected_doc_keys": [
+      "policy:POL-LEAVE"
+    ]
+  },
+  {
+    "id": "Q03",
+    "bucket": "exact_clause_code",
+    "query": "POL-SECURITY 제3조 1항 규정 내용 알려주세요.",
+    "expected_doc_keys": [
+      "policy:POL-SECURITY"
+    ]
+  },
+  {
+    "id": "Q04",
+    "bucket": "exact_clause_code",
+    "query": "mcp_readonly v_employee_ops_profile 뷰 권한 안내 찾아줘.",
+    "expected_doc_keys": [
+      "post:seed_db_readonly_guide"
+    ]
+  },
+  {
+    "id": "Q05",
+    "bucket": "korean_2gram_typo",
+    "query": "사원증 분실 임씨 출입증 재발급 며칠 걸려요?",
+    "expected_doc_keys": [
+      "post:seed_office_access_card"
+    ]
+  },
+  {
+    "id": "Q06",
+    "bucket": "korean_2gram_typo",
+    "query": "야근 식대 20시 한도랑 주류 정산 기준 알려줘.",
+    "expected_doc_keys": [
+      "policy:POL-EXPENSE"
+    ]
+  },
+  {
+    "id": "Q07",
+    "bucket": "korean_2gram_typo",
+    "query": "동절기 난방 가동시간이랑 주말 연장 신청 마감은?",
+    "expected_doc_keys": [
+      "post:seed_winter_heating"
+    ]
+  },
+  {
+    "id": "Q08",
+    "bucket": "korean_2gram_typo",
+    "query": "회의실 노쇼 자동취소 몇분 지나면 해제되나요?",
+    "expected_doc_keys": [
+      "post:seed_meeting_room_booking"
+    ]
+  },
+  {
+    "id": "Q09",
+    "bucket": "pure_semantic",
+    "query": "오래 사용한 업무용 컴퓨터를 새 장비로 교체하고 싶은데 신청 시기와 개발자 메모리 사양이 어떻게 되나요?",
+    "expected_doc_keys": [
+      "post:seed_laptop_replacement"
+    ]
+  },
+  {
+    "id": "Q10",
+    "bucket": "pure_semantic",
+    "query": "올해 병원 건강검진을 아직 예약하지 못했는데 마감 기한과 검진 당일 유급 휴무 처리 방식을 알고 싶습니다.",
+    "expected_doc_keys": [
+      "post:seed_health_checkup"
+    ]
+  },
+  {
+    "id": "Q11",
+    "bucket": "pure_semantic",
+    "query": "발신 주소가 수상한 외부 첨부파일이나 사칭 이메일을 받았을 때 주의사항과 신고 방법을 알려줘.",
+    "expected_doc_keys": [
+      "post:seed_phishing_drill"
+    ]
+  },
+  {
+    "id": "Q12",
+    "bucket": "pure_semantic",
+    "query": "지방 출장 갈 때 하룻밤 호텔 숙소 요금과 하루 식사 비용 실비 지원 한도가 궁금합니다.",
+    "expected_doc_keys": [
+      "policy:POL-EXPENSE"
+    ]
+  },
+  {
+    "id": "Q13",
+    "bucket": "multi_doc_cross",
+    "query": "사내 규정 제4조 2항 경비 한도랑 방금 총무팀이 공지 게시판에 올린 12월 회식 예외 안내 알려줘.",
+    "expected_doc_keys": [
+      "policy:POL-EXPENSE",
+      "post:seed_dec_dinner"
+    ]
+  },
+  {
+    "id": "Q14",
+    "bucket": "multi_doc_cross",
+    "query": "미사용 연차 이월 상한 규정과 올해 연말 집중 휴가 기간 일정을 함께 알려주세요.",
+    "expected_doc_keys": [
+      "policy:POL-LEAVE",
+      "post:seed_year_end_leave"
+    ]
+  },
+  {
+    "id": "Q15",
+    "bucket": "multi_doc_cross",
+    "query": "직무 도서 및 온라인 강의 지원 규정 한도와 4분기 영수증 신청 마감일을 같이 확인해 주세요.",
+    "expected_doc_keys": [
+      "policy:POL-EXPENSE",
+      "post:seed_edu_budget_q4"
+    ]
+  },
+  {
+    "id": "Q16",
+    "bucket": "multi_doc_cross",
+    "query": "외부 알림 Webhook 허용 채널 보안 규정과 사내 운영 기준 공지 내용을 함께 알려줘.",
+    "expected_doc_keys": [
+      "policy:POL-SECURITY",
+      "post:seed_webhook_channel_guide"
+    ]
+  },
+  {
+    "id": "Q17",
+    "bucket": "negative_unanswerable",
+    "query": "사내 구내식당 이번 주 수요일 점심 메뉴와 칼로리 정보를 알려주세요.",
+    "expected_doc_keys": []
+  },
+  {
+    "id": "Q18",
+    "bucket": "negative_unanswerable",
+    "query": "본사 지하 주차장 전기차 완속 충전기 요금과 월정액 신청 방법은?",
+    "expected_doc_keys": []
+  },
+  {
+    "id": "Q19",
+    "bucket": "negative_unanswerable",
+    "query": "스톡옵션 행사 가격과 보호예수 해제 일정은 어떻게 되나요?",
+    "expected_doc_keys": []
+  },
+  {
+    "id": "Q20",
+    "bucket": "negative_unanswerable",
+    "query": "반려동물 동반 출근 제도와 사내 수유실 이용 예약 규정을 알려주세요.",
+    "expected_doc_keys": []
+  }
+]

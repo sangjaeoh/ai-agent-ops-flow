@@ -1,0 +1,12 @@
+[project]
+name = "ai-agent-ops-mcp"
+version = "0.1.0"
+description = "Standalone FastMCP Streamable HTTP tool server for ai-agent-ops-flow."
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "fastmcp>=4.2.9,<5",
+    "psycopg[binary]>=3.3.4,<4",
+    "httpx>=0.29.0,<0.30",
+    "pydantic-settings>=2.7,<3",
+    "sqlalchemy[asyncio]>=2.0.36,<3",
+]

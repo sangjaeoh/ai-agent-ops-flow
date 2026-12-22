@@ -1,0 +1,23 @@
+[
+  {
+    "doc_code": "POL-LEAVE",
+    "title": "사내 휴가 및 연차 운영 규정",
+    "version": 1,
+    "effective_date": "2026-01-01",
+    "file": "policy_leave.md"
+  },
+  {
+    "doc_code": "POL-EXPENSE",
+    "title": "사내 경비 집행 및 정산 규정",
+    "version": 1,
+    "effective_date": "2026-01-01",
+    "file": "policy_expense.md"
+  },
+  {
+    "doc_code": "POL-SECURITY",
+    "title": "사내 정보보안 및 외부 연동 규정",
+    "version": 1,
+    "effective_date": "2026-01-01",
+    "file": "policy_security.md"
+  }
+]

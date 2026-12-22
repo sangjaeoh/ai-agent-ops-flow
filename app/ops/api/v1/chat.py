@@ -1,0 +1,45 @@
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
+
+from app.ops.auth import get_current_user
+from app.ops.dependencies import ChatServiceDep, require_not_draining
+from app.ops.domain.schemas import (
+    ChatHistoryResponse,
+    ChatResumeRequest,
+    ChatStreamRequest,
+)
+
+__all__ = ["router"]
+
+router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
+
+
+@router.post("/stream", dependencies=[Depends(require_not_draining)])
+async def stream_chat(
+    payload: ChatStreamRequest,
+    user_id: Annotated[str, Depends(get_current_user)],
+    service: ChatServiceDep,
+) -> StreamingResponse:
+    return await service.start_stream(payload, user_id=user_id)
+
+
+@router.post("/resume", dependencies=[Depends(require_not_draining)])
+async def resume_chat(
+    payload: ChatResumeRequest,
+    user_id: Annotated[str, Depends(get_current_user)],
+    service: ChatServiceDep,
+) -> StreamingResponse:
+    return await service.resume_stream(payload, user_id=user_id)
+
+
+@router.get("/history/{thread_id}", response_model=ChatHistoryResponse)
+async def get_chat_history(
+    thread_id: str,
+    user_id: Annotated[str, Depends(get_current_user)],
+    service: ChatServiceDep,
+) -> ChatHistoryResponse:
+    return await service.get_history(thread_id, user_id=user_id)
