@@ -11,7 +11,6 @@ from fastapi.staticfiles import StaticFiles
 from starlette.types import Scope
 
 from app.ops.api.v1.chat import router as chat_router
-from app.ops.api.v1.memory import router as memory_router
 from app.ops.api.v1.metrics import router as metrics_router
 from app.ops.api.v1.policies import router as policies_router
 from app.ops.api.v1.posts import router as posts_router
@@ -46,7 +45,6 @@ def create_app(
     retrieval_client: RetrievalClient | None = None,
     mcp_client: McpClient | None = None,
     checkpointer: Any | None = None,
-    store: Any | None = None,
     extra_tools: Sequence[Any] | None = None,
     open_db_pool: bool = True,
     open_redis: bool = True,
@@ -64,7 +62,6 @@ def create_app(
                 retrieval_client=retrieval_client,
                 mcp_client=mcp_client,
                 checkpointer=checkpointer,
-                store=store,
                 extra_tools=extra_tools,
                 open_db_pool=open_db_pool,
                 open_redis=open_redis,
@@ -114,7 +111,6 @@ def create_app(
     application.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     application.include_router(chat_router)
-    application.include_router(memory_router)
     application.include_router(posts_router)
     application.include_router(policies_router)
     application.include_router(rag_router)

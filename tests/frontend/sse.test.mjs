@@ -10,10 +10,18 @@ test("parseSseChunk parses event name and multi-line JSON payload", () => {
     data: { content: "안녕" },
   });
 
-  const multiline = parseSseChunk('event: done\ndata: {"route":\ndata: "rag"}');
+  const multiline = parseSseChunk(
+    'event: done\ndata: {"thread_id":"t-1","trace_id":"0123456789abcdef0123456789abcdef",\ndata: "stop_reason":"completed","iterations":1,"latency_ms":42}'
+  );
   assert.deepEqual(multiline, {
     event: "done",
-    data: { route: "rag" },
+    data: {
+      thread_id: "t-1",
+      trace_id: "0123456789abcdef0123456789abcdef",
+      stop_reason: "completed",
+      iterations: 1,
+      latency_ms: 42,
+    },
   });
 });
 
@@ -25,17 +33,21 @@ test("parseSseChunk returns null for empty or malformed JSON frames", () => {
 
 test("consumeSseStream reassembles split UTF-8 chunks, CRLF frames, and trailing buffer", async () => {
   const encoder = new TextEncoder();
+  const statusAndPrefix =
+    'event: status\r\ndata: {"thread_id":"t-1","node":"agent_reasoner"}\r\n\r\n' +
+    'event: token\ndata: {"content":"안녕';
   const payload =
-    'event: status\r\ndata: {"node":"router","thread_id":"t-1"}\r\n\r\n' +
-    'event: token\ndata: {"content":"안녕하"}\n\n' +
+    statusAndPrefix +
+    '하"}\n\n' +
     'event: token\ndata: {"content":"세요"}\n\n' +
-    'event: done\ndata: {"route":"simple","latency_ms":42}';
+    'event: done\ndata: {"thread_id":"t-1","trace_id":"0123456789abcdef0123456789abcdef","stop_reason":"completed","iterations":1,"latency_ms":42}';
 
   const bytes = encoder.encode(payload);
-  // Split arbitrarily across multi-byte UTF-8 boundary
-  const splitA = bytes.slice(0, 63);
-  const splitB = bytes.slice(63, 95);
-  const splitC = bytes.slice(95);
+  // Split arbitrarily across multi-byte UTF-8 boundary of "하"
+  const utf8SplitPoint = encoder.encode(statusAndPrefix).length + 1;
+  const splitA = bytes.slice(0, utf8SplitPoint);
+  const splitB = bytes.slice(utf8SplitPoint, utf8SplitPoint + 32);
+  const splitC = bytes.slice(utf8SplitPoint + 32);
 
   const stream = new ReadableStream({
     start(controller) {
@@ -50,10 +62,19 @@ test("consumeSseStream reassembles split UTF-8 chunks, CRLF frames, and trailing
   await consumeSseStream({ body: stream }, (evt) => received.push(evt));
 
   assert.deepEqual(received, [
-    { event: "status", data: { node: "router", thread_id: "t-1" } },
+    { event: "status", data: { thread_id: "t-1", node: "agent_reasoner" } },
     { event: "token", data: { content: "안녕하" } },
     { event: "token", data: { content: "세요" } },
-    { event: "done", data: { route: "simple", latency_ms: 42 } },
+    {
+      event: "done",
+      data: {
+        thread_id: "t-1",
+        trace_id: "0123456789abcdef0123456789abcdef",
+        stop_reason: "completed",
+        iterations: 1,
+        latency_ms: 42,
+      },
+    },
   ]);
 });
 

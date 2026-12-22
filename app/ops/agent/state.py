@@ -11,7 +11,6 @@ from langgraph.runtime import Runtime
 
 from app.shared.enums import SearchMode
 
-RouteType = Literal["simple", "ops_query"]
 StopReason = Literal["completed", "max_iterations_exceeded", "hitl_rejected"]
 
 
@@ -19,27 +18,21 @@ class AgentNode(StrEnum):
     """Ops 에이전트 StateGraph 노드 식별자."""
 
     PREPARE_TURN = "prepare_turn"
-    INTENT_ROUTER = "intent_router"
-    SIMPLE_ANSWER = "simple_answer"
     AGENT_REASONER = "agent_reasoner"
     EXECUTE_READ_TOOLS = "execute_read_tools"
     EXECUTE_WRITE_TOOL = "execute_write_tool"
     FINALIZE_TURN = "finalize_turn"
-    SUMMARIZE_AND_PRUNE = "summarize_and_prune"
 
 
 class AgentState(TypedDict, total=False):
-    """HITL 승인 대기와 메모리·압축 상태를 포함한 LangGraph 대화 상태."""
+    """HITL 승인 대기와 현재 턴 실행 상태를 포함한 LangGraph 대화 상태."""
 
     messages: Annotated[list[AnyMessage], add_messages]
-    running_summary: str
     turn_id: str
     turn_messages: list[AnyMessage]
     sources: list[dict[str, Any]]
-    profile_memories: list[str]
     pending_write_calls: list[dict[str, Any]]
     iteration_count: int
-    route: RouteType
     stop_reason: StopReason | None
 
 
@@ -52,13 +45,8 @@ class AgentContext:
     turn_id: str = ""
     trace_id: str = ""
     search_mode: SearchMode = SearchMode.HYBRID_RERANK
-    routing_enabled: bool = True
-    compression_enabled: bool = True
     max_iterations: int = 3
-    prune_trigger_messages: int = 6
-    prune_keep_messages: int = 4
-    simple_prune_threshold: int = 12
-    max_summary_tokens: int = 500
+    history_window_turns: int = 8
 
 
 def get_context(runtime: Runtime[AgentContext]) -> AgentContext:

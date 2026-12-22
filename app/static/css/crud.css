@@ -345,7 +345,8 @@ table.hairline-table tbody tr[data-selected="true"] .mono-tag {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 0.35rem 0.75rem;
+  flex-wrap: wrap;
   font-size: 0.75rem;
   color: var(--ink-faint);
 }
@@ -430,10 +431,18 @@ table.hairline-table tbody tr[data-selected="true"] .mono-tag {
   .editor-scroll {
     padding-inline: 0.875rem;
   }
+
+  .pane-banner-slot {
+    padding-inline: 0.875rem;
+  }
 }
 
 @media (max-width: 640px) {
   .field-row-2 {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .seg-btn {
+    padding: 0.3rem 0.5rem;
   }
 }

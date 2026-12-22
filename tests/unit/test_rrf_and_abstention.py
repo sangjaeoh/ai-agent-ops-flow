@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import math
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -649,91 +648,6 @@ class TestInfinityPrepAndGateHelpers:
         (model_dir / "model.onnx.data").write_bytes(b"tensor-weights")
         (model_dir / "config.json").unlink()
         assert _is_ready_cache(model_dir, model_name="BAAI/bge-m3", arch="arm64", task="embedding") is False
-
-    def test_gate_base_url_resolution_and_memory_parser(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from scripts.gate_infinity_resources import (
-            GateSettings,
-            _resolve_default_base_url,
-            parse_docker_mem_bytes,
-            percentile,
-        )
-
-        assert parse_docker_mem_bytes("2.5GiB / 4GiB") == round(2.5 * (1024**3))
-        assert parse_docker_mem_bytes("512MiB / 1GiB") == 512 * (1024**2)
-        with pytest.raises(ValueError):
-            parse_docker_mem_bytes("not-memory")
-
-        assert percentile([1.0, 2.0, 3.0, 4.0, 5.0], 95) == 5.0
-        assert percentile([], 95) == 0.0
-
-        monkeypatch.delenv("LITELLM_ML_BASE_URL", raising=False)
-        monkeypatch.delenv("LITELLM_HOST_PORT", raising=False)
-
-        fake_containers = {
-            "litellm": {"NetworkSettings": {"Ports": {"4000/tcp": [{"HostIp": "127.0.0.1", "HostPort": "4001"}]}}}
-        }
-        settings_docker = GateSettings(litellm_ml_base_url="http://litellm:4000")
-        # Auto-detects compose litellm published port when env vars are unset.
-        assert _resolve_default_base_url(settings_docker, containers=fake_containers) == "http://127.0.0.1:4001"
-        # Rewrites docker-internal `litellm` hostname to `localhost` when no running container is found.
-        assert _resolve_default_base_url(settings_docker, containers={}) == "http://localhost:4000"
-
-        monkeypatch.setenv("LITELLM_HOST_PORT", "4099")
-        assert _resolve_default_base_url(settings_docker, containers=fake_containers) == "http://localhost:4099"
-
-        monkeypatch.setenv("LITELLM_ML_BASE_URL", "http://127.0.0.1:4555")
-        assert _resolve_default_base_url(settings_docker, containers=fake_containers) == "http://127.0.0.1:4555"
-
-    async def test_gate_startup_log_ignores_stale_pre_start_entries_and_validates_args(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        from scripts.gate_infinity_resources import _measure_infinity_startup_from_container, run_gate
-
-        fake_logs = (
-            "2026-12-16T11:20:00.000000000Z INFO:     Application startup complete.\n"
-            "2026-12-16T11:23:35.587000000Z INFO:     Application startup complete.\n"
-        )
-        monkeypatch.setattr(
-            subprocess,
-            "run",
-            lambda *_args, **_kwargs: subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=fake_logs),
-        )
-        elapsed, source = _measure_infinity_startup_from_container(
-            {
-                "Id": "fake-cid",
-                "State": {"StartedAt": "2026-12-16T11:23:28.000000000Z"},
-            }
-        )
-        assert source == "docker_logs(startup_complete)"
-        assert elapsed == pytest.approx(7.587)
-
-        with pytest.raises(ValueError, match="timed_runs"):
-            await run_gate(
-                mode="phase2a",
-                base_url="http://localhost:4001",
-                api_key="k",
-                embed_alias="ops-embed",
-                rerank_alias="ops-rerank",
-                embed_batch_size=16,
-                top_k=12,
-                warmup_runs=0,
-                timed_runs=0,
-                restart_infinity=False,
-            )
-        with pytest.raises(ValueError, match="top_k"):
-            await run_gate(
-                mode="phase2a",
-                base_url="http://localhost:4001",
-                api_key="k",
-                embed_alias="ops-embed",
-                rerank_alias="ops-rerank",
-                embed_batch_size=16,
-                top_k=1,
-                warmup_runs=0,
-                timed_runs=1,
-                restart_infinity=False,
-            )
 
     def test_extract_indexed_items_enforces_explicit_index_for_rerank_and_allows_implicit_for_embeddings(
         self,

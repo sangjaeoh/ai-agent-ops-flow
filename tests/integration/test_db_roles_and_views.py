@@ -48,7 +48,7 @@ async def test_schemas_extensions_tables_and_partial_indexes(
         ext_map = dict(await su_cur.fetchall())
         assert ext_map == {"vector": "extensions", "pg_bigm": "extensions"}
 
-        # Verify ops schema tables (domain + migration + LangGraph Saver/Store)
+        # Verify ops schema tables (domain + migration + LangGraph Saver)
         await su_cur.execute(
             """
             SELECT table_name
@@ -67,7 +67,6 @@ async def test_schemas_extensions_tables_and_partial_indexes(
             "checkpoints",
             "checkpoint_blobs",
             "checkpoint_writes",
-            "store",
         }.issubset(ops_tables)
 
         # Verify knowledge schema tables
@@ -149,7 +148,6 @@ async def test_cross_schema_and_public_isolation_between_roles(
             "ops.domain_outbox",
             "ops.chat_audit_logs",
             "ops.checkpoints",
-            "ops.store",
         ):
             with pytest.raises(errors.InsufficientPrivilege) as exc_info:
                 async with kn_conn.cursor() as cur:
@@ -252,7 +250,6 @@ async def test_mcp_readonly_active_views_only_with_standalone_sql_fixture(
             "ops.checkpoints",
             "ops.checkpoint_blobs",
             "ops.checkpoint_writes",
-            "ops.store",
             "knowledge.rag_chunks",
             "knowledge.source_sync_state",
         ]
@@ -389,17 +386,13 @@ async def test_redis_thread_lock_lua_cas_against_live_redis(clean_redis_test_db:
         assert lease_1 is not None
         assert await lock.is_locked("live-redis-thread") is True
         assert await lock.try_acquire("live-redis-thread") is None
-        assert await lock.renew(lease_1) is True
 
-        # Wrong token cannot renew or release
+        # Wrong token cannot release
         forged = LockLease(thread_id="live-redis-thread", owner_token="wrong-token", ttl_ms=5_000)
-        assert await lock.renew(forged) is False
         assert await lock.release(forged) is False
         assert await lock.is_locked("live-redis-thread") is True
 
-        # Owner token renews and releases cleanly even after Redis SCRIPT FLUSH (EVALSHA -> NOSCRIPT reload)
-        await lock._client.script_flush()
-        assert await lock.renew(lease_1) is True
+        # Owner token releases cleanly even after Redis SCRIPT FLUSH (EVALSHA -> NOSCRIPT reload)
         await lock._client.script_flush()
         assert await lock.release(lease_1) is True
         assert await lock.is_locked("live-redis-thread") is False

@@ -6,7 +6,7 @@ from contextlib import suppress
 from typing import Any
 
 from fastapi import status
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage
 
 from app.ops.agent.graph import extract_streamable_text
 from app.ops.agent.state import AgentNode
@@ -80,17 +80,8 @@ def normalize_turn_uuid(raw: str | None) -> str:
     return str(uuid.uuid4())
 
 
-def extract_last_human_messages(messages: Any) -> list[HumanMessage]:
-    if not isinstance(messages, list):
-        return []
-    for msg in reversed(messages):
-        if isinstance(msg, HumanMessage):
-            return [msg]
-    return []
-
-
 def extract_final_ai_text(node_name: str, state_delta: dict[str, Any]) -> str | None:
-    if node_name not in (AgentNode.SIMPLE_ANSWER, AgentNode.FINALIZE_TURN):
+    if node_name != AgentNode.FINALIZE_TURN.value:
         return None
     raw_messages = state_delta.get("messages")
     if not isinstance(raw_messages, list):

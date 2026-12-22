@@ -1,6 +1,5 @@
 import { OP_RANK_DELETE, POLL_INTERVAL_MS, POLL_TIMEOUT_MS } from "../config.js";
 import { formatDateTimeSec, renderErrorTableRow } from "../dom.js";
-import { aggregateMetricsSamples, formatDurationSec, parsePrometheusText } from "../metrics.js";
 import { state } from "../state.js";
 
 const navSyncDot = document.getElementById("nav-sync-dot");
@@ -26,16 +25,6 @@ const statWorkerSynced = document.getElementById("stat-worker-synced");
 const statWorkerFailed = document.getElementById("stat-worker-failed");
 const statWorkerDlq = document.getElementById("stat-worker-dlq");
 
-const metricsFetchState = document.getElementById("metrics-fetch-state");
-const metricActiveSse = document.getElementById("metric-active-sse");
-const metricHttpTotal = document.getElementById("metric-http-total");
-const metricSseTtft = document.getElementById("metric-sse-ttft");
-const metricLatencies = document.getElementById("metric-latencies");
-const metricGuardRag = document.getElementById("metric-guard-rag");
-const metricGuardDb = document.getElementById("metric-guard-db");
-const metricGuardLockLost = document.getElementById("metric-guard-lock-lost");
-const metricGuardLockDown = document.getElementById("metric-guard-lock-down");
-
 const recentStatesCount = document.getElementById("recent-states-count");
 const syncStatesTbody = document.getElementById("sync-states-tbody");
 
@@ -49,42 +38,6 @@ function setCounterValue(el, value, tone = "") {
   } else {
     delete el.dataset.tone;
   }
-}
-
-function setGuardNum(el, count) {
-  const n = Math.round(count || 0);
-  el.textContent = String(n);
-  el.dataset.nonzero = String(n > 0);
-}
-
-function renderMetricsSummary(samples) {
-  const summary = aggregateMetricsSamples(samples);
-
-  metricActiveSse.textContent = String(Math.round(summary.activeSse));
-
-  metricHttpTotal.replaceChildren();
-  metricHttpTotal.appendChild(document.createTextNode(Math.round(summary.httpTotal).toLocaleString("ko-KR")));
-  const sub = document.createElement("span");
-  sub.className = "sub-note";
-  sub.textContent = `(4xx ${Math.round(summary.http4xx)} / 5xx ${Math.round(summary.http5xx)})`;
-  metricHttpTotal.appendChild(sub);
-
-  if (summary.ttftCount > 0) {
-    const avgText = formatDurationSec(summary.ttftSum / summary.ttftCount);
-    const p95Text = summary.ttftP95 ? summary.ttftP95.label : "-";
-    metricSseTtft.textContent = `평균 ${avgText} · p95 ${p95Text}`;
-  } else {
-    metricSseTtft.textContent = "샘플 없음";
-  }
-
-  const sseAvg = summary.sseDurCount > 0 ? formatDurationSec(summary.sseDurSum / summary.sseDurCount) : "-";
-  const restAvg = summary.httpDurCount > 0 ? formatDurationSec(summary.httpDurSum / summary.httpDurCount) : "-";
-  metricLatencies.textContent = `SSE ${sseAvg} · REST ${restAvg}`;
-
-  setGuardNum(metricGuardRag, summary.ragUnavailable);
-  setGuardNum(metricGuardDb, summary.dbPoolExhausted);
-  setGuardNum(metricGuardLockLost, summary.lockLost);
-  setGuardNum(metricGuardLockDown, summary.lockUnavailable);
 }
 
 export async function pollReady(force = false) {
@@ -269,37 +222,10 @@ export async function pollRagSyncStatus(force = false) {
   }
 }
 
-export async function pollMetrics(force = false) {
-  if (state.metricsInFlight || (!force && document.hidden)) {
-    return;
-  }
-  state.metricsInFlight = true;
-  try {
-    const res = await fetch("/metrics", {
-      signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
-      priority: "low",
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-    const text = await res.text();
-    renderMetricsSummary(parsePrometheusText(text));
-    metricsFetchState.textContent = `GET /metrics · ${new Date().toLocaleTimeString("ko-KR", { hour12: false })}`;
-  } catch {
-    metricsFetchState.textContent = "GET /metrics · 조회 실패";
-  } finally {
-    state.metricsInFlight = false;
-  }
-}
-
 export async function refreshAllTelemetry(force = false) {
   syncRefreshBtn.disabled = true;
   try {
-    const tasks = [pollReady(force), pollRagSyncStatus(force)];
-    if (state.activeView === "sync" || force) {
-      tasks.push(pollMetrics(force));
-    }
-    await Promise.all(tasks);
+    await Promise.all([pollReady(force), pollRagSyncStatus(force)]);
   } finally {
     syncRefreshBtn.disabled = false;
   }
@@ -317,7 +243,6 @@ export function restartPollingLoop() {
     if (!document.hidden && state.activeView === "sync") {
       void pollReady(false);
       void pollRagSyncStatus(false);
-      void pollMetrics(false);
     }
   }, POLL_INTERVAL_MS);
 }
@@ -350,7 +275,6 @@ export function initSyncView({ switchView, focusChatInput }) {
     if (!document.hidden && state.autoPoll && state.activeView === "sync") {
       void pollReady(false);
       void pollRagSyncStatus(false);
-      void pollMetrics(false);
     }
   });
 }

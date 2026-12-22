@@ -8,10 +8,8 @@ from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackMana
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
-from langchain_core.runnables import RunnableLambda
-from pydantic import BaseModel, Field
+from pydantic import Field
 
-from app.ops.agent.prompts import RouteDecision
 from app.shared.enums import SearchMode
 from app.shared.retrieval_contracts import SearchResponse
 
@@ -35,7 +33,7 @@ def parse_sse_events(body: str) -> list[tuple[str, dict[str, Any]]]:
 
 
 class MockAsyncRedisForLua:
-    """Acquire/Renew/Release Lua CAS 스크립트를 인메모리로 모방하는 비동기 Redis 테스트 더블."""
+    """Acquire/Release Lua CAS 스크립트를 인메모리로 모방하는 비동기 Redis 테스트 더블."""
 
     def __init__(self, *, fail_with: Exception | None = None) -> None:
         self.store: dict[str, tuple[str, int]] = {}
@@ -54,13 +52,6 @@ class MockAsyncRedisForLua:
                 return 0
             self.store[key] = (token, ttl_ms)
             return 1
-        if '"PEXPIRE"' in script:
-            ttl_ms = int(keys_and_args[2])
-            existing = self.store.get(key)
-            if existing is not None and existing[0] == token:
-                self.store[key] = (token, ttl_ms)
-                return 1
-            return 0
         if '"DEL"' in script:
             existing = self.store.get(key)
             if existing is not None and existing[0] == token:
@@ -81,7 +72,6 @@ class MockAsyncRedisForLua:
 class ScriptedChatModel(BaseChatModel):
     """호출마다 바인딩된 도구 목록과 미리 지정한 응답 시퀀스를 재생하는 결정적 테스트 모델."""
 
-    route_result: str = "ops_query"
     scripted_responses: list[Any] = Field(default_factory=list)
     call_log: list[dict[str, Any]] = Field(default_factory=list)
     bound_tool_names: list[str] | None = None
@@ -193,17 +183,6 @@ class ScriptedChatModel(BaseChatModel):
     def bind_tools(self, tools: Sequence[Any], **_kwargs: Any) -> Any:
         tool_names = [getattr(t, "name", str(t)) for t in tools]
         return _BoundScriptedModel(parent=self, bound_tool_names=tool_names)
-
-    def with_structured_output(self, schema: type[BaseModel], **_kwargs: Any) -> Any:
-        route_val = self.route_result
-
-        async def _classify(_messages: Any) -> BaseModel:
-            self.call_log.append({"structured_output": True, "route": route_val})
-            if schema is RouteDecision:
-                return RouteDecision(route=route_val)  # type: ignore[arg-type]
-            return schema.model_validate({"route": route_val})
-
-        return RunnableLambda(lambda _x: RouteDecision(route=route_val), afunc=_classify)
 
 
 class _BoundScriptedModel(BaseChatModel):

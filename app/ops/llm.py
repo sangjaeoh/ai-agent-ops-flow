@@ -127,13 +127,11 @@ class ModelRouter:
         self,
         settings: OpsSettings,
         *,
-        fast_model: Any | None = None,
-        main_model: Any | None = None,
+        chat_model: Any | None = None,
         http_async_client: httpx.AsyncClient | None = None,
     ) -> None:
         self._settings = settings
-        self._fast_model = fast_model
-        self._main_model = main_model
+        self._chat_model = chat_model
         self._models: dict[str, Any] = {}
         self._owns_http_client = http_async_client is None
         self._http_async_client: httpx.AsyncClient | None = http_async_client
@@ -176,15 +174,10 @@ class ModelRouter:
             )
         return self._models[alias]
 
-    def get_fast_model(self) -> Any:
-        if self._fast_model is not None:
-            return self._fast_model
-        return self.get_model(self._settings.llm_fast_alias)
-
-    def get_main_model(self) -> Any:
-        if self._main_model is not None:
-            return self._main_model
-        return self.get_model(self._settings.llm_main_alias)
+    def get_chat_model(self) -> Any:
+        if self._chat_model is not None:
+            return self._chat_model
+        return self.get_model(self._settings.llm_chat_alias)
 
     async def aclose(self) -> None:
         """라우터가 소유한 공용 httpx.AsyncClient를 닫는다."""

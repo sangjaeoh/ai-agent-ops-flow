@@ -61,6 +61,6 @@ test-frontend:
 	node --test tests/frontend/*.test.mjs
 
 test-int:
-	uv run pytest tests/integration -m "not live_llm and not multi_replica and not infra_chaos"
+	uv run pytest tests/integration -m "not live_llm and not infra_chaos"
 
 check: lint format-check typecheck test-unit test-frontend

@@ -9,7 +9,6 @@ from pathlib import Path
 
 import psycopg
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from langgraph.store.postgres.aio import AsyncPostgresStore
 from psycopg.rows import dict_row
 
 from app.shared.config import BaseServiceSettings, validate_production_dsn
@@ -66,7 +65,7 @@ def resolve_migration_dsn(cli_dsn: str | None = None) -> str:
 
 
 async def _setup_langgraph_tables(dsn: str) -> None:
-    """전용 `autocommit=True` 커넥션에서 LangGraph Saver·Store 테이블을 멱등 초기화한다."""
+    """전용 `autocommit=True` 커넥션에서 LangGraph Saver 테이블을 멱등 초기화한다."""
     async with await psycopg.AsyncConnection.connect(
         dsn,
         autocommit=True,
@@ -76,7 +75,6 @@ async def _setup_langgraph_tables(dsn: str) -> None:
         await lg_conn.execute("SET statement_timeout = 0")
         await lg_conn.execute("SET search_path TO ops")
         await AsyncPostgresSaver(lg_conn).setup()
-        await AsyncPostgresStore(lg_conn).setup()
 
 
 def _run_alembic_sync(

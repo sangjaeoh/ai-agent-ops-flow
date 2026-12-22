@@ -62,7 +62,6 @@ filterwarnings = [
 ]
 markers = [
     "live_llm: tests that require real external LLM API access (GEMINI_API_KEY)",
-    "multi_replica: tests requiring 2-replica api concurrency or shutdown verification",
     "infra_chaos: tests that stop/restart infrastructure containers (e.g., Infinity fail-closed)",
 ]
 
@@ -78,9 +77,7 @@ ignore = ["E501"]
 max-complexity = 15
 
 [tool.ruff.lint.per-file-ignores]
-"scripts/smoke_litellm.py" = ["E402"]
 "scripts/seed_data.py" = ["E402"]
-"scripts/gate_infinity_resources.py" = ["E402"]
 "scripts/eval_benchmark.py" = ["E402"]
 "tests/**" = ["S105", "S106", "S107", "S608"]
 

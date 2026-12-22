@@ -23,20 +23,16 @@ x-api-common: &api-common
     REDIS_LOCK_URL: ${DOCKER_REDIS_LOCK_URL:-redis://redis:6379/0}
     LITELLM_LLM_BASE_URL: ${DOCKER_LITELLM_LLM_BASE_URL:-http://litellm:4000/v1}
     LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-dev-litellm-master-key}
-    LLM_FAST_ALIAS: ${LLM_FAST_ALIAS:-ops-fast}
-    LLM_MAIN_ALIAS: ${LLM_MAIN_ALIAS:-ops-main}
+    LLM_CHAT_ALIAS: ${LLM_CHAT_ALIAS:-ops-chat}
     LLM_READ_TIMEOUT_SEC: ${LLM_READ_TIMEOUT_SEC:-45.0}
     RETRIEVAL_SERVICE_URL: ${DOCKER_RETRIEVAL_SERVICE_URL:-http://retrieval-service:8002}
     INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev-internal-token}
     MAX_ITERATIONS: ${MAX_ITERATIONS:-3}
-    COMPRESSION_ENABLED: ${COMPRESSION_ENABLED:-true}
-    LOCK_TTL_MS: ${LOCK_TTL_MS:-30000}
-    LOCK_HEARTBEAT_INTERVAL_SEC: ${LOCK_HEARTBEAT_INTERVAL_SEC:-10.0}
-    LOCK_SAFETY_MARGIN_SEC: ${LOCK_SAFETY_MARGIN_SEC:-5.0}
+    CHAT_HISTORY_WINDOW_TURNS: ${CHAT_HISTORY_WINDOW_TURNS:-8}
+    LOCK_TTL_MS: ${LOCK_TTL_MS:-120000}
     SSE_KEEPALIVE_INTERVAL_SEC: ${SSE_KEEPALIVE_INTERVAL_SEC:-15.0}
     LAME_DUCK_TIMEOUT_SEC: ${LAME_DUCK_TIMEOUT_SEC:-5}
     SSE_DRAIN_TIMEOUT_SEC: ${SSE_DRAIN_TIMEOUT_SEC:-55}
-    BG_DRAIN_TIMEOUT_SEC: ${BG_DRAIN_TIMEOUT_SEC:-10}
     MCP_ENABLED: ${MCP_ENABLED:-true}
     MCP_SERVER_URL: ${DOCKER_MCP_SERVER_URL:-http://mcp-server:8001/mcp}
     MCP_API_TOKEN: ${MCP_API_TOKEN:-dev-mcp-secret}
@@ -127,7 +123,7 @@ services:
       redis:
         condition: service_healthy
     volumes:
-      - ./docker/litellm/${LITELLM_CONFIG_FILE:-litellm_config.test.yaml}:/app/config.yaml:ro
+      - ./docker/litellm/${LITELLM_CONFIG_FILE:-litellm_config.yaml}:/app/config.yaml:ro
     environment:
       MALLOC_ARENA_MAX: "2"
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-dev-litellm-master-key}
@@ -208,12 +204,6 @@ services:
     <<: *api-common
     ports:
       - "${API_BIND_ADDR:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"
-
-  api-2:
-    <<: *api-common
-    profiles: ["multi-replica"]
-    ports:
-      - "127.0.0.1:${API_2_HOST_PORT:-8003}:8000"
 
   mcp-server:
     build:

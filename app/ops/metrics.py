@@ -81,11 +81,6 @@ class MetricsRegistry:
             "Total requests rejected with 503 due to DB connection pool acquisition timeout.",
             registry=self.registry,
         )
-        self.lock_lost_total = Counter(
-            "api_lock_lost_total",
-            "Total active chat streams terminated due to distributed thread lock loss.",
-            registry=self.registry,
-        )
         self.lock_backend_unavailable_total = Counter(
             "api_lock_backend_unavailable_total",
             "Total chat write requests rejected with 503 due to Redis lock backend errors.",

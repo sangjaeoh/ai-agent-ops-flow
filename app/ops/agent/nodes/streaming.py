@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any
 
 from langchain_core.messages import AIMessage
 
@@ -8,22 +8,10 @@ from app.ops.agent.state import AgentNode
 
 STREAMABLE_NODES: frozenset[str] = frozenset(
     {
-        AgentNode.SIMPLE_ANSWER.value,
         AgentNode.AGENT_REASONER.value,
         AgentNode.FINALIZE_TURN.value,
     }
 )
-
-NODE_TIER_MAP: dict[str, Literal["fast", "main"] | None] = {
-    AgentNode.PREPARE_TURN.value: None,
-    AgentNode.INTENT_ROUTER.value: "fast",
-    AgentNode.SIMPLE_ANSWER.value: "fast",
-    AgentNode.AGENT_REASONER.value: "main",
-    AgentNode.EXECUTE_READ_TOOLS.value: None,
-    AgentNode.EXECUTE_WRITE_TOOL.value: None,
-    AgentNode.FINALIZE_TURN.value: "main",
-    AgentNode.SUMMARIZE_AND_PRUNE.value: "fast",
-}
 
 _EXCLUDED_BLOCK_TYPES: frozenset[str] = frozenset(
     {

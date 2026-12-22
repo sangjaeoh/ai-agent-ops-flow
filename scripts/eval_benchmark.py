@@ -1,99 +1,62 @@
-"""`scripts.eval` 패키지 심볼을 재노출하는 정량 벤치마크 CLI 진입점."""
+"""`scripts.eval` 패키지 심볼을 재노출하는 Hybrid RAG 정량 검색 벤치마크 CLI 진입점."""
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
 
 from scripts._common import ROOT_DIR, ensure_root_on_sys_path
 
 ensure_root_on_sys_path()
 
 from scripts.eval import (
-    COMPRESSION_10_TURN_QUERIES,
-    DEFAULT_FALLBACK_PRICING,
     DEFAULT_GOLDEN_SET_PATH,
-    DEFAULT_MODEL_PRICING_USD,
     NEGATIVE_ABSTENTION_MIN_RATE,
     REQUIRED_BUCKETS,
     SEARCH_MODES,
-    SIMPLE_ROUTING_QUERIES,
-    CallUsageRecord,
-    FaithfulnessResult,
-    FaithfulnessSample,
     GoldenQuery,
-    ModelPricing,
-    SlidingWindowRpmPacer,
-    TokenUsageCollectorCallback,
     _BenchmarkEnvSettings,
-    _run_graph_single_turn,
     compute_all_expected_hit_at_k,
     compute_hit_at_k,
     compute_mrr,
     compute_negative_abstention_rate,
-    estimate_token_cost_usd,
-    evaluate_citation_grounding,
     evaluate_retrieval_gates,
-    evaluate_routing_gates,
-    extract_citation_references,
     format_report_text,
     is_abstained_response,
     load_golden_set,
-    load_pricing_table,
     main,
     normalize_doc_key,
-    query_audit_log_counts,
-    query_checkpoint_blob_bytes,
-    resolve_benchmark_urls,
-    resolve_host_ops_dsn,
-    run_all_benchmarks,
-    run_compression_benchmark,
+    resolve_retrieval_url,
     run_retrieval_benchmark,
-    run_routing_benchmark,
-    summarize_faithfulness_smoke,
+    run_retrieval_benchmarks,
     summarize_retrieval_mode,
 )
 
 __all__ = [
-    "COMPRESSION_10_TURN_QUERIES",
-    "DEFAULT_FALLBACK_PRICING",
     "DEFAULT_GOLDEN_SET_PATH",
-    "DEFAULT_MODEL_PRICING_USD",
     "NEGATIVE_ABSTENTION_MIN_RATE",
     "REQUIRED_BUCKETS",
     "ROOT_DIR",
     "SEARCH_MODES",
-    "SIMPLE_ROUTING_QUERIES",
-    "CallUsageRecord",
-    "FaithfulnessResult",
-    "FaithfulnessSample",
     "GoldenQuery",
-    "ModelPricing",
-    "SlidingWindowRpmPacer",
-    "TokenUsageCollectorCallback",
     "_BenchmarkEnvSettings",
-    "_run_graph_single_turn",
     "compute_all_expected_hit_at_k",
     "compute_hit_at_k",
     "compute_mrr",
     "compute_negative_abstention_rate",
-    "estimate_token_cost_usd",
-    "evaluate_citation_grounding",
     "evaluate_retrieval_gates",
-    "evaluate_routing_gates",
-    "extract_citation_references",
     "format_report_text",
     "is_abstained_response",
     "load_golden_set",
-    "load_pricing_table",
     "main",
     "normalize_doc_key",
-    "query_audit_log_counts",
-    "query_checkpoint_blob_bytes",
-    "resolve_benchmark_urls",
-    "resolve_host_ops_dsn",
-    "run_all_benchmarks",
-    "run_compression_benchmark",
+    "resolve_retrieval_url",
     "run_retrieval_benchmark",
-    "run_routing_benchmark",
-    "summarize_faithfulness_smoke",
+    "run_retrieval_benchmarks",
     "summarize_retrieval_mode",
 ]
 

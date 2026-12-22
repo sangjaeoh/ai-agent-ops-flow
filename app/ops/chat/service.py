@@ -9,7 +9,6 @@ from langgraph.types import Command
 
 from app.ops.chat.guards import (
     assert_thread_ownership_if_known,
-    extract_last_human_messages,
     extract_pending_interrupt,
     get_thread_snapshot,
     has_checkpointer,
@@ -125,7 +124,6 @@ class ChatService:
                 turn_id=turn_id,
                 trace_id=trace_id,
                 ops_session_factory=ops_session_factory,
-                user_messages=[human_msg],
             )
         except BaseException:
             await release_lock_bounded(thread_lock, lease)
@@ -210,7 +208,6 @@ class ChatService:
                 )
 
             snap_values = getattr(locked_snapshot, "values", None) or {}
-            initial_route = str(snap_values.get("route") or "ops_query")
             initial_iterations = int(snap_values.get("iteration_count") or 0)
             initial_sources = [dict(item) for item in (snap_values.get("sources") or []) if isinstance(item, dict)]
             raw_turn_id = str(snap_values.get("turn_id") or "").strip()
@@ -218,7 +215,6 @@ class ChatService:
                 async with ops_session_factory() as session:
                     raw_turn_id = await get_latest_pending_turn_id(session, payload.thread_id) or ""
             resume_turn_id = normalize_turn_uuid(raw_turn_id)
-            resume_user_messages = extract_last_human_messages(snap_values.get("messages"))
             trace_id = resolve_chat_trace_id(obs)
 
             return await create_sse_stream_response(
@@ -237,10 +233,8 @@ class ChatService:
                 turn_id=resume_turn_id,
                 trace_id=trace_id,
                 ops_session_factory=ops_session_factory,
-                initial_route=initial_route,
                 initial_iterations=initial_iterations,
                 initial_sources=initial_sources,
-                user_messages=resume_user_messages,
             )
         except BaseException:
             await release_lock_bounded(thread_lock, lease)

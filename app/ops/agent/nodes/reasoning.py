@@ -3,20 +3,16 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Literal
 
-from langchain_core.messages import AnyMessage, SystemMessage
+from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
 from langchain_core.tools import BaseTool
 from langgraph.runtime import Runtime
 
-from app.ops.agent.memory import load_profile_memories
 from app.ops.agent.nodes.streaming import to_clean_ai_message
 from app.ops.agent.prompts import (
     HITL_REJECTED_FALLBACK_SYSTEM_PROMPT,
     MAX_ITERATIONS_FALLBACK_SYSTEM_PROMPT,
     RAG_UNAVAILABLE_FALLBACK_SYSTEM_PROMPT,
-    ROUTER_SYSTEM_PROMPT,
-    RouteDecision,
     build_ops_system_prompt,
-    build_simple_system_prompt,
 )
 from app.ops.agent.state import (
     AgentContext,
@@ -31,7 +27,25 @@ from app.ops.agent.tools import (
     split_tool_calls,
 )
 from app.ops.llm import ModelRouter
-from app.ops.observability import observed_span
+
+
+def trim_conversation_window(
+    messages: Sequence[AnyMessage],
+    max_turns: int,
+) -> list[AnyMessage]:
+    """`HumanMessage` 경계 기준으로 최근 `max_turns`개 턴만 보존해 슬라이딩 윈도우를 적용한다."""
+    msg_list = list(messages)
+    if not msg_list:
+        return []
+
+    effective_turns = max(1, int(max_turns))
+    human_indices = [i for i, m in enumerate(msg_list) if isinstance(m, HumanMessage)]
+    if not human_indices or len(human_indices) <= effective_turns:
+        return msg_list
+
+    cut_idx = human_indices[-effective_turns]
+    leading_system = [m for m in msg_list[: human_indices[0]] if isinstance(m, SystemMessage)]
+    return [*leading_system, *msg_list[cut_idx:]]
 
 
 def _select_fallback_policy(
@@ -49,20 +63,8 @@ def _select_fallback_policy(
     return MAX_ITERATIONS_FALLBACK_SYSTEM_PROMPT, "max_iterations_exceeded"
 
 
-def _record_routing_bypass() -> None:
-    with observed_span(name="intent_router", as_type="span") as span:
-        span.set_result(
-            metadata={
-                "route": "ops_query",
-                "routing_enabled": False,
-                "bypassed": True,
-            },
-            output={"route": "ops_query", "routing_enabled": False},
-        )
-
-
 class ReasoningNodes:
-    """턴 준비, 의도 라우팅, 추론, 턴 마무리 LangGraph 노드 집합."""
+    """턴 준비, 추론, 턴 마무리 LangGraph 노드 집합."""
 
     def __init__(
         self,
@@ -80,125 +82,46 @@ class ReasoningNodes:
     ) -> dict[str, Any]:
         del state
         ctx = get_context(runtime)
-        profile_memories = await load_profile_memories(runtime.store, ctx.user_id)
         return {
             "turn_id": ctx.turn_id,
             "turn_messages": [],
             "sources": [],
-            "profile_memories": profile_memories,
             "pending_write_calls": [],
             "iteration_count": 0,
             "stop_reason": None,
         }
 
-    async def _classify_intent(
-        self,
-        messages: Sequence[AnyMessage],
-        *,
-        routing_enabled: bool,
-    ) -> Literal["simple", "ops_query"]:
-        with observed_span(name="intent_router", as_type="span") as span:
-            classifier = self._model_router.get_fast_model().with_structured_output(RouteDecision)
-            try:
-                decision = await classifier.ainvoke([SystemMessage(content=ROUTER_SYSTEM_PROMPT), *messages])
-            except Exception as exc:
-                span.set_error(
-                    metadata={
-                        "routing_enabled": routing_enabled,
-                        "error_type": type(exc).__name__,
-                        "latency_ms": span.elapsed_ms,
-                    },
-                    status_message=f"intent_router failed ({type(exc).__name__}): {exc}",
-                )
-                raise
-
-            route: Literal["simple", "ops_query"]
-            if isinstance(decision, RouteDecision):
-                route = decision.route
-            elif isinstance(decision, dict) and decision.get("route") in ("simple", "ops_query"):
-                route = decision["route"]
-            else:
-                route = "ops_query"
-
-            span.set_result(
-                metadata={
-                    "route": route,
-                    "routing_enabled": routing_enabled,
-                    "latency_ms": span.elapsed_ms,
-                },
-                output={"route": route, "routing_enabled": routing_enabled},
-            )
-            return route
-
-    def entry_selector(
-        self,
-        state: AgentState,
-        runtime: Runtime[AgentContext],
-    ) -> Literal["intent_router", "agent_reasoner"]:
-        del state
-        ctx = get_context(runtime)
-        if not ctx.routing_enabled:
-            _record_routing_bypass()
-            return "agent_reasoner"
-        return "intent_router"
-
-    async def intent_router(
+    async def agent_reasoner(
         self,
         state: AgentState,
         runtime: Runtime[AgentContext],
     ) -> dict[str, Any]:
         ctx = get_context(runtime)
-        route = await self._classify_intent(
-            list(state.get("messages") or []),
-            routing_enabled=ctx.routing_enabled,
-        )
-        return {"route": route}
-
-    def route_selector(self, state: AgentState) -> Literal["simple_answer", "agent_reasoner"]:
-        if state.get("route") == "simple":
-            return "simple_answer"
-        return "agent_reasoner"
-
-    async def simple_answer(self, state: AgentState) -> dict[str, Any]:
-        simple_prompt = build_simple_system_prompt(
-            running_summary=state.get("running_summary") or "",
-            profile_memories=list(state.get("profile_memories") or []),
-        )
-        response = await self._model_router.get_fast_model().ainvoke(
-            [SystemMessage(content=simple_prompt), *state.get("messages", [])]
-        )
-        return {
-            "messages": [to_clean_ai_message(response)],
-            "route": "simple",
-            "stop_reason": "completed",
-        }
-
-    async def agent_reasoner(self, state: AgentState) -> dict[str, Any]:
-        main_model = self._model_router.get_main_model()
+        chat_model = self._model_router.get_chat_model()
         turn_messages = list(state.get("turn_messages") or [])
         rag_unavailable = has_rag_unavailable_signal(turn_messages)
         already_rejected = state.get("stop_reason") == "hitl_rejected"
 
         if already_rejected:
-            callable_model = main_model
+            callable_model = chat_model
         else:
             tools = await self._tool_provider()
             if rag_unavailable:
                 tools = [t for t in tools if t.name != SEARCH_TOOL_NAME]
-            callable_model = main_model.bind_tools(tools) if tools else main_model
+            callable_model = chat_model.bind_tools(tools) if tools else chat_model
 
-        system_prompt = build_ops_system_prompt(
-            running_summary=state.get("running_summary") or "",
-            profile_memories=list(state.get("profile_memories") or []),
+        trimmed_history = trim_conversation_window(
+            state.get("messages") or [],
+            ctx.history_window_turns,
         )
+        system_prompt = build_ops_system_prompt()
         prompt_messages: list[AnyMessage] = [
             SystemMessage(content=system_prompt),
-            *(state.get("messages") or []),
+            *trimmed_history,
             *turn_messages,
         ]
         response = await callable_model.ainvoke(prompt_messages)
         return {
-            "route": "ops_query",
             "turn_messages": [*turn_messages, response],
         }
 
@@ -263,18 +186,15 @@ class ReasoningNodes:
                 max_iterations=ctx.max_iterations,
                 existing_stop_reason=existing_stop_reason,
             )
-            system_prompt = (
-                build_ops_system_prompt(
-                    running_summary=state.get("running_summary") or "",
-                    profile_memories=list(state.get("profile_memories") or []),
-                )
-                + "\n\n"
-                + fallback_prompt
+            trimmed_history = trim_conversation_window(
+                state.get("messages") or [],
+                ctx.history_window_turns,
             )
-            fallback_response = await self._model_router.get_main_model().ainvoke(
+            system_prompt = build_ops_system_prompt() + "\n\n" + fallback_prompt
+            fallback_response = await self._model_router.get_chat_model().ainvoke(
                 [
                     SystemMessage(content=system_prompt),
-                    *(state.get("messages") or []),
+                    *trimmed_history,
                     *safe_turn_messages,
                 ]
             )
@@ -284,9 +204,8 @@ class ReasoningNodes:
             "messages": [final_ai],
             "turn_messages": [],
             "pending_write_calls": [],
-            "route": "ops_query",
             "stop_reason": stop_reason,
         }
 
 
-__all__ = ["ReasoningNodes"]
+__all__ = ["ReasoningNodes", "trim_conversation_window"]

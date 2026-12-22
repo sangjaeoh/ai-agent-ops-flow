@@ -459,7 +459,6 @@ async def test_hitl_approve_reject_idor_403_and_conflict_409_e2e_with_postgres_s
     thread_approve = "thread-e2e-approve"
     expected_aid_approve = f"{thread_approve}:{hashlib.sha256(long_tc_id.encode('utf-8')).hexdigest()[:16]}"
 
-    fast_model = ScriptedChatModel(route_result="ops_query")
     main_model = ScriptedChatModel(
         scripted_responses=[
             # Thread 1 (Approve flow): parallel get_employee_profile (spoofed EMP-002!) + send_team_webhook
@@ -510,7 +509,7 @@ async def test_hitl_approve_reject_idor_403_and_conflict_409_e2e_with_postgres_s
     )
     app = create_app(
         settings=settings,
-        model_router=ModelRouter(settings, fast_model=fast_model, main_model=main_model),
+        model_router=ModelRouter(settings, chat_model=main_model),
         open_db_pool=True,
         open_redis=True,
     )

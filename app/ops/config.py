@@ -44,8 +44,7 @@ class OpsSettings(BaseServiceSettings):
     # LiteLLM Proxy (OpenAI 호환 /v1 엔드포인트)
     litellm_llm_base_url: str = "http://litellm:4000/v1"
     litellm_master_key: str = "dev-litellm-master-key"
-    llm_fast_alias: str = "ops-fast"
-    llm_main_alias: str = "ops-main"
+    llm_chat_alias: str = "ops-chat"
     llm_read_timeout_sec: float = 45.0
 
     # 내부 retrieval-service 클라이언트
@@ -55,20 +54,13 @@ class OpsSettings(BaseServiceSettings):
     retrieval_read_timeout_sec: float = 16.0
     retrieval_sync_status_read_timeout_sec: float = 5.0
 
-    # 에이전트 가드레일, 대화 압축, SSE keepalive, 락 TTL/하트비트, 90초 종료 예산(합계 83초 < 90초)
+    # 에이전트 가드레일, 슬라이딩 윈도우, SSE keepalive, 락 TTL, 90초 종료 예산(합계 73초 < 90초)
     max_iterations: int = 3
-    compression_enabled: bool = True
-    prune_trigger_messages: int = 6
-    prune_keep_messages: int = 4
-    simple_prune_threshold: int = 12
-    max_summary_tokens: int = 500
-    lock_ttl_ms: int = 30_000
-    lock_heartbeat_interval_sec: float = 10.0
-    lock_safety_margin_sec: float = 5.0
+    chat_history_window_turns: int = 8
+    lock_ttl_ms: int = 120_000
     sse_keepalive_interval_sec: float = 15.0
     lame_duck_timeout_sec: int = 5
     sse_drain_timeout_sec: int = 55
-    bg_drain_timeout_sec: int = 10
 
     # FastMCP 클라이언트
     mcp_enabled: bool = False
@@ -108,36 +100,20 @@ class OpsSettings(BaseServiceSettings):
             ("MCP_READ_TIMEOUT_SEC", self.mcp_read_timeout_sec),
             ("MCP_WRITE_TIMEOUT_SEC", self.mcp_write_timeout_sec),
             ("MCP_POOL_TIMEOUT_SEC", self.mcp_pool_timeout_sec),
-            ("LOCK_HEARTBEAT_INTERVAL_SEC", self.lock_heartbeat_interval_sec),
             ("SSE_KEEPALIVE_INTERVAL_SEC", self.sse_keepalive_interval_sec),
         ):
             _require_positive_finite(env_name, val)
 
         for env_name, val in (
-            ("LOCK_SAFETY_MARGIN_SEC", self.lock_safety_margin_sec),
             ("MCP_RETRY_COOLDOWN_SEC", self.mcp_retry_cooldown_sec),
             ("MCP_EMPTY_TOOLS_RETRY_SEC", self.mcp_empty_tools_retry_sec),
         ):
             _require_non_negative_finite(env_name, val)
 
-    def _validate_compression_and_shutdown(self) -> None:
-        if self.prune_keep_messages < 2:
-            raise RuntimeError("PRUNE_KEEP_MESSAGES must be at least 2.")
-        if self.prune_trigger_messages < self.prune_keep_messages:
-            raise RuntimeError("PRUNE_TRIGGER_MESSAGES must be greater than or equal to PRUNE_KEEP_MESSAGES.")
-        if self.simple_prune_threshold < self.prune_trigger_messages:
-            raise RuntimeError("SIMPLE_PRUNE_THRESHOLD must be greater than or equal to PRUNE_TRIGGER_MESSAGES.")
-        if self.max_summary_tokens < 64:
-            raise RuntimeError("MAX_SUMMARY_TOKENS must be at least 64.")
-
-        if self.lame_duck_timeout_sec < 0 or self.sse_drain_timeout_sec < 0 or self.bg_drain_timeout_sec < 0:
+    def _validate_shutdown_budget(self) -> None:
+        if self.lame_duck_timeout_sec < 0 or self.sse_drain_timeout_sec < 0:
             raise RuntimeError("Shutdown timeout budgets must be non-negative integers.")
-        total_shutdown_sec = (
-            self.lame_duck_timeout_sec
-            + self.sse_drain_timeout_sec
-            + self.bg_drain_timeout_sec
-            + _SHUTDOWN_FIXED_OVERHEAD_SEC
-        )
+        total_shutdown_sec = self.lame_duck_timeout_sec + self.sse_drain_timeout_sec + _SHUTDOWN_FIXED_OVERHEAD_SEC
         if total_shutdown_sec > _SHUTDOWN_TOTAL_BUDGET_CAP_SEC:
             raise RuntimeError(
                 f"Total shutdown budget ({total_shutdown_sec}s) exceeds "
@@ -153,20 +129,14 @@ class OpsSettings(BaseServiceSettings):
             raise RuntimeError("LANGGRAPH_POOL_MAX_SIZE must be at least 1.")
         if not (1 <= self.max_iterations <= 10):
             raise RuntimeError("MAX_ITERATIONS must be between 1 and 10.")
+        if self.chat_history_window_turns < 1:
+            raise RuntimeError("CHAT_HISTORY_WINDOW_TURNS must be at least 1.")
         if self.lock_ttl_ms <= 0:
             raise RuntimeError("LOCK_TTL_MS must be positive.")
 
         self._validate_service_urls()
         self._validate_client_timeouts()
-
-        ttl_sec = self.lock_ttl_ms / 1000.0
-        if ttl_sec <= (self.lock_heartbeat_interval_sec + self.lock_safety_margin_sec):
-            raise RuntimeError(
-                "LOCK_TTL_MS (in seconds) must be strictly greater than "
-                "LOCK_HEARTBEAT_INTERVAL_SEC + LOCK_SAFETY_MARGIN_SEC."
-            )
-
-        self._validate_compression_and_shutdown()
+        self._validate_shutdown_budget()
 
     def validate_production_startup(self) -> None:
         if self.default_user_id.strip():

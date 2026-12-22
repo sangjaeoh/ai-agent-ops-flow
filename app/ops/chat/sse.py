@@ -9,16 +9,13 @@ from typing import Any
 
 import anyio
 from fastapi.responses import StreamingResponse
-from langchain_core.messages import HumanMessage
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.ops.agent.graph import (
-    NODE_TIER_MAP,
     AgentContext,
     should_stream_chunk,
 )
-from app.ops.agent.memory import schedule_background_profile_extraction
 from app.ops.agent.prompts import PROMPT_VERSIONS
 from app.ops.chat.guards import (
     extract_final_ai_text,
@@ -41,10 +38,7 @@ from app.ops.domain.schemas import (
     TokenEventPayload,
 )
 from app.ops.errors import DB_POOL_TIMEOUT_ERRORS
-from app.ops.locks import (
-    LockLease,
-    run_lock_heartbeat,
-)
+from app.ops.locks import LockLease
 from app.ops.metrics import MetricsRegistry
 from app.ops.runtime import OpsRuntime
 from app.shared.logging import thread_id_var, trace_id_var
@@ -103,12 +97,12 @@ async def _persist_assistant_audit_log(
     turn_id: str,
     user_id: str,
     content: str,
-    route: str,
     trace_id: str,
     sources_json: list[dict[str, Any]],
     latency_ms: int,
     has_emitted_tokens: bool,
     metrics: MetricsRegistry | None,
+    route: str | None = None,
 ) -> str | None:
     """어시스턴트 응답 감사 로그를 저장하고 실패 시 SSE error 프레임을 반환한다."""
     try:
@@ -153,7 +147,6 @@ class GraphStreamTranslator:
         self,
         *,
         thread_id: str,
-        initial_route: str,
         initial_iterations: int,
         initial_sources: list[dict[str, Any]],
         ttft_route_path: str,
@@ -163,7 +156,6 @@ class GraphStreamTranslator:
         self._ttft_route_path = ttft_route_path
         self._metrics = metrics
 
-        self.route: str = initial_route
         self.iterations: int = initial_iterations
         self.latest_sources: list[dict[str, Any]] = [dict(item) for item in initial_sources if isinstance(item, dict)]
         self.stop_reason: str = "completed"
@@ -189,7 +181,6 @@ class GraphStreamTranslator:
             StatusEventPayload(
                 thread_id=self._thread_id,
                 node=node_name,
-                tier=NODE_TIER_MAP.get(node_name),
             ).model_dump(),
         )
 
@@ -234,8 +225,6 @@ class GraphStreamTranslator:
             if not isinstance(state_delta, dict):
                 continue
 
-            if state_delta.get("route"):
-                self.route = str(state_delta["route"])
             if state_delta.get("stop_reason"):
                 self.stop_reason = str(state_delta["stop_reason"])
             if state_delta.get("iteration_count") is not None:
@@ -271,7 +260,7 @@ def compute_recursion_limit(max_iterations: int) -> int:
 
 
 class GuardedSseStreamRunner:
-    """분산 락 하트비트, 드레인 취소, keepalive, Langfuse 스팬을 조율하는 SSE 스트림 실행기."""
+    """드레인 취소, keepalive, Langfuse 스팬을 조율하는 SSE 스트림 실행기."""
 
     def __init__(
         self,
@@ -285,10 +274,8 @@ class GuardedSseStreamRunner:
         turn_id: str,
         trace_id: str,
         ops_session_factory: async_sessionmaker[AsyncSession] | None = None,
-        initial_route: str = "ops_query",
         initial_iterations: int = 0,
         initial_sources: list[dict[str, Any]] | None = None,
-        user_messages: list[HumanMessage] | None = None,
     ) -> None:
         self._runtime = runtime
         self._thread_lock = runtime.require_thread_lock()
@@ -305,10 +292,8 @@ class GuardedSseStreamRunner:
         self._span_name = span_name
         self._turn_id = turn_id
         self._trace_id = trace_id
-        self._initial_route = initial_route
         self._initial_iterations = initial_iterations
         self._initial_sources = list(initial_sources or [])
-        self._user_messages = list(user_messages or [])
         self._ttft_route_path = "/api/v1/chat/resume" if span_name == "chat_resume" else "/api/v1/chat/stream"
 
     async def _produce_graph_stream(self, part_queue: asyncio.Queue[tuple[str, Any]]) -> None:
@@ -320,8 +305,7 @@ class GuardedSseStreamRunner:
                 user_id=self._user_id,
                 session_id=self._thread_id,
                 metadata={"version": APP_VERSION_SHORT, "prompt_versions": PROMPT_VERSIONS},
-            ):
-                cb = self._obs.create_callback_handler()
+            ) as cb:
                 run_config: dict[str, Any] = {
                     "configurable": {"thread_id": self._thread_id},
                     "recursion_limit": compute_recursion_limit(self._config.max_iterations),
@@ -340,12 +324,8 @@ class GuardedSseStreamRunner:
                     thread_id=self._thread_id,
                     turn_id=self._turn_id,
                     trace_id=self._trace_id,
-                    compression_enabled=self._config.compression_enabled,
                     max_iterations=self._config.max_iterations,
-                    prune_trigger_messages=self._config.prune_trigger_messages,
-                    prune_keep_messages=self._config.prune_keep_messages,
-                    simple_prune_threshold=self._config.simple_prune_threshold,
-                    max_summary_tokens=self._config.max_summary_tokens,
+                    history_window_turns=self._config.history_window_turns,
                 )
                 async for part in self._graph.astream(
                     self._graph_input,
@@ -364,22 +344,9 @@ class GuardedSseStreamRunner:
     async def _check_abort_frame(
         self,
         *,
-        lock_lost_event: asyncio.Event,
         stream_task: asyncio.Task[None] | None,
         has_emitted_tokens: bool,
     ) -> str | None:
-        if lock_lost_event.is_set():
-            await _cancel_task(stream_task)
-            self._metrics.lock_lost_total.inc()
-            return format_sse(
-                "error",
-                ErrorEventPayload(
-                    code="lock_lost",
-                    message="Distributed thread lock ownership was lost.",
-                    retryable=True,
-                    partial=has_emitted_tokens,
-                ).model_dump(),
-            )
         if self._runtime.sse_cancel_event.is_set():
             await _cancel_task(stream_task)
             return format_sse(
@@ -407,7 +374,7 @@ class GuardedSseStreamRunner:
                 turn_id=self._turn_id,
                 user_id=self._user_id,
                 content=translator.assistant_content,
-                route=translator.route,
+                route=None,
                 trace_id=self._trace_id,
                 sources_json=translator.latest_sources,
                 latency_ms=latency_ms,
@@ -417,22 +384,11 @@ class GuardedSseStreamRunner:
             if audit_err_frame is not None:
                 return audit_err_frame
 
-        if self._user_messages:
-            schedule_background_profile_extraction(
-                bg_tasks=self._runtime.bg_tasks,
-                store=self._runtime.store,
-                model_router=self._runtime.model_router,
-                user_id=self._user_id,
-                messages=self._user_messages,
-                trace_id=self._trace_id,
-            )
-
         return format_sse(
             "done",
             DoneEventPayload(
                 thread_id=self._thread_id,
                 trace_id=self._trace_id,
-                route=translator.route,
                 stop_reason=translator.stop_reason,
                 iterations=translator.iterations,
                 latency_ms=latency_ms,
@@ -468,9 +424,7 @@ class GuardedSseStreamRunner:
         *,
         part_queue: asyncio.Queue[tuple[str, Any]],
         stream_task: asyncio.Task[None],
-        lock_wait_task: asyncio.Task[bool],
         cancel_wait_task: asyncio.Task[bool],
-        lock_lost_event: asyncio.Event,
         has_emitted_tokens: bool,
         get_task: asyncio.Task[tuple[str, Any]] | None,
     ) -> tuple[str, Any, asyncio.Task[tuple[str, Any]] | None]:
@@ -486,7 +440,7 @@ class GuardedSseStreamRunner:
             return ("abort", frame, None)
 
         active_get = get_task or asyncio.create_task(part_queue.get(), name=f"queue-get-{self._thread_id}")
-        wait_set: set[asyncio.Task[Any]] = {active_get, lock_wait_task, stream_task, cancel_wait_task}
+        wait_set: set[asyncio.Task[Any]] = {active_get, stream_task, cancel_wait_task}
         done_tasks, _pending_tasks = await asyncio.wait(
             wait_set,
             timeout=self._config.keepalive_timeout,
@@ -494,7 +448,6 @@ class GuardedSseStreamRunner:
         )
 
         abort_frame = await self._check_abort_frame(
-            lock_lost_event=lock_lost_event,
             stream_task=stream_task,
             has_emitted_tokens=has_emitted_tokens,
         )
@@ -521,20 +474,15 @@ class GuardedSseStreamRunner:
 
         translator = GraphStreamTranslator(
             thread_id=self._thread_id,
-            initial_route=self._initial_route,
             initial_iterations=self._initial_iterations,
             initial_sources=self._initial_sources,
             ttft_route_path=self._ttft_route_path,
             metrics=self._metrics,
         )
 
-        lock_lost_event = asyncio.Event()
-        heartbeat_stop_event = asyncio.Event()
         part_queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue(maxsize=32)
 
-        heartbeat_task: asyncio.Task[None] | None = None
         stream_task: asyncio.Task[None] | None = None
-        lock_wait_task: asyncio.Task[bool] | None = None
         cancel_wait_task: asyncio.Task[bool] | None = None
         get_task: asyncio.Task[tuple[str, Any]] | None = None
 
@@ -543,23 +491,11 @@ class GuardedSseStreamRunner:
             if start_frame is not None:
                 yield start_frame
 
-            heartbeat_task = asyncio.create_task(
-                run_lock_heartbeat(
-                    self._thread_lock,
-                    self._lease,
-                    lock_lost_event=lock_lost_event,
-                    stop_event=heartbeat_stop_event,
-                    interval_sec=self._config.heartbeat_interval,
-                    safety_margin_sec=self._config.safety_margin,
-                ),
-                name=f"lock-heartbeat-{self._thread_id}",
-            )
             stream_task = asyncio.create_task(
                 self._produce_graph_stream(part_queue),
                 name=f"graph-stream-{self._thread_id}",
             )
             # 프레임 루프 밖에서 장기 중단 대기 태스크를 한 번만 생성한다.
-            lock_wait_task = asyncio.create_task(lock_lost_event.wait(), name=f"lock-wait-{self._thread_id}")
             cancel_wait_task = asyncio.create_task(
                 self._runtime.sse_cancel_event.wait(),
                 name=f"cancel-wait-{self._thread_id}",
@@ -567,7 +503,6 @@ class GuardedSseStreamRunner:
 
             while True:
                 abort_frame = await self._check_abort_frame(
-                    lock_lost_event=lock_lost_event,
                     stream_task=stream_task,
                     has_emitted_tokens=translator.has_emitted_tokens,
                 )
@@ -578,9 +513,7 @@ class GuardedSseStreamRunner:
                 outcome, payload, get_task = await self._poll_part_queue(
                     part_queue=part_queue,
                     stream_task=stream_task,
-                    lock_wait_task=lock_wait_task,
                     cancel_wait_task=cancel_wait_task,
-                    lock_lost_event=lock_lost_event,
                     has_emitted_tokens=translator.has_emitted_tokens,
                     get_task=get_task,
                 )
@@ -630,16 +563,13 @@ class GuardedSseStreamRunner:
                 ).model_dump(),
             )
         finally:
-            heartbeat_stop_event.set()
             # Starlette/anyio 레벨 트리거 취소 스코프 하에서도 프로듀서 태스크가 단 한 번만 취소되고
             # 락 해제 전에 정상 정리(DB 풀 반환·OTel trace_span 종료)를 마치도록 제한 시간 동안 보호한다.
             with anyio.move_on_after(2.0, shield=True):
                 # part_queue(maxsize=32) 포화 데드락을 방지하기 위해 프로듀서 태스크를 가장 먼저 취소한다.
                 await _cancel_task(stream_task)
                 await _cancel_task(get_task)
-                await _cancel_task(lock_wait_task)
                 await _cancel_task(cancel_wait_task)
-                await _cancel_task(heartbeat_task)
             with suppress(ValueError):
                 thread_id_var.reset(thread_token)
             if trace_token is not None:
@@ -672,10 +602,8 @@ async def create_sse_stream_response(
     turn_id: str,
     trace_id: str,
     ops_session_factory: async_sessionmaker[AsyncSession] | None = None,
-    initial_route: str = "ops_query",
     initial_iterations: int = 0,
     initial_sources: list[dict[str, Any]] | None = None,
-    user_messages: list[HumanMessage] | None = None,
 ) -> StreamingResponse:
     runner = GuardedSseStreamRunner(
         runtime=runtime,
@@ -687,9 +615,7 @@ async def create_sse_stream_response(
         turn_id=turn_id,
         trace_id=trace_id,
         ops_session_factory=ops_session_factory,
-        initial_route=initial_route,
         initial_iterations=initial_iterations,
         initial_sources=initial_sources,
-        user_messages=user_messages,
     )
     return runner.build_response()

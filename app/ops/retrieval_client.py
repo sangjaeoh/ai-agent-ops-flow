@@ -3,8 +3,7 @@ from __future__ import annotations
 import httpx
 from pydantic import ValidationError
 
-from app.ops.observability import observed_span
-from app.shared.enums import RetrievalSignal, SearchMode
+from app.shared.enums import SearchMode
 from app.shared.logging import trace_id_var
 from app.shared.retrieval_contracts import KnowledgeSyncStatusResponse, SearchResponse
 
@@ -106,60 +105,8 @@ class RetrievalClient:
         top_k: int = 5,
         mode: SearchMode = SearchMode.HYBRID_RERANK,
     ) -> SearchResponse:
-        """`hybrid_rag_search` 단일 관측 스팬 경계 아래에서 하이브리드 검색을 실행한다."""
-        with observed_span(name="hybrid_rag_search", as_type="retriever") as span:
-            try:
-                result = await self._execute_search(query, top_k=top_k, mode=mode)
-            except RetrievalServiceUnavailableError as exc:
-                span.set_error(
-                    metadata={
-                        "mode": str(mode),
-                        "top_k": top_k,
-                        "signal": RAG_SERVICE_UNAVAILABLE_SIGNAL,
-                        "abstained": True,
-                        "source_count": 0,
-                        "unavailable": True,
-                        "error_type": type(exc).__name__,
-                        "latency_ms": span.elapsed_ms,
-                    },
-                    status_message=f"{RAG_SERVICE_UNAVAILABLE_SIGNAL}: {exc}",
-                )
-                raise
-            except Exception as exc:
-                span.set_error(
-                    metadata={
-                        "mode": str(mode),
-                        "top_k": top_k,
-                        "signal": "ERROR",
-                        "abstained": True,
-                        "source_count": 0,
-                        "is_error": True,
-                        "error_type": type(exc).__name__,
-                        "latency_ms": span.elapsed_ms,
-                    },
-                    status_message=f"hybrid_rag_search failed ({type(exc).__name__}): {exc}",
-                )
-                raise
-
-            effective_abstained = (
-                result.abstained or result.signal == RetrievalSignal.NO_RELEVANT_DOCUMENTS or not result.items
-            )
-            effective_signal = (
-                RetrievalSignal.NO_RELEVANT_DOCUMENTS.value if effective_abstained else RetrievalSignal.OK.value
-            )
-            source_count = 0 if effective_abstained else len(result.items)
-            span.set_result(
-                metadata={
-                    "mode": str(mode),
-                    "top_k": top_k,
-                    "signal": effective_signal,
-                    "abstained": effective_abstained,
-                    "source_count": source_count,
-                    "latency_ms": span.elapsed_ms,
-                },
-                output={"signal": effective_signal, "source_count": source_count},
-            )
-            return result
+        """`retrieval-service` 하이브리드 검색을 실행한다."""
+        return await self._execute_search(query, top_k=top_k, mode=mode)
 
     async def get_sync_status(self, *, limit: int = 20) -> KnowledgeSyncStatusResponse:
         url = self._url("/v1/sync-status")

@@ -14,7 +14,6 @@ from langchain_mcp_adapters.sessions import Connection, StreamableHttpConnection
 from mcp.shared.exceptions import McpError
 from mcp.types import CallToolResult, TextContent
 
-from app.ops.observability import observed_span
 from app.shared.logging import inject_trace_id_header, trace_id_var
 
 logger = logging.getLogger(__name__)
@@ -57,67 +56,41 @@ async def mcp_transport_error_interceptor(
     `CallToolResult(isError=True, ...)`를 반환하면 `MultiServerMCPClient`
     (`handle_tool_errors=True`)가 원본 `tool_call_id`를 유지한 `ToolMessage(status="error")`로 감싼다.
     """
-    with observed_span(name="mcp_client_call", as_type="tool") as span:
-        try:
-            result = await handler(request)
-        except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
+    try:
+        return await handler(request)
+    except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException as exc:
+        leaves = _iter_leaf_exceptions(exc)
+        if any(isinstance(leaf, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)) for leaf in leaves):
             raise
-        except BaseException as exc:
-            leaves = _iter_leaf_exceptions(exc)
-            if any(isinstance(leaf, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)) for leaf in leaves):
-                raise
 
-            error_code, summary, retryable = _classify_mcp_exception(exc)
-            span.set_error(
-                metadata={
-                    "tool_name": request.name,
-                    "is_error": True,
-                    "error_code": error_code,
-                    "retryable": retryable,
-                    "latency_ms": span.elapsed_ms,
-                },
-                status_message=f"{error_code}: {summary}",
-            )
-            logger.warning(
-                "MCP 도구 호출 실패 (tool=%s, code=%s): %s",
-                request.name,
-                error_code,
-                summary,
-                extra={
-                    "event": "mcp_tool_transport_error",
-                    "tool_name": request.name,
-                    "error_code": error_code,
-                    "trace_id": trace_id_var.get(),
-                },
-            )
-            payload = json.dumps(
-                {
-                    "error_code": error_code,
-                    "tool_name": request.name,
-                    "message": f"MCP tool '{request.name}' failed: {summary}",
-                    "retryable": retryable,
-                },
-                ensure_ascii=False,
-            )
-            return CallToolResult(
-                isError=True,
-                content=[TextContent(type="text", text=payload)],
-            )
-
-        is_error = bool(getattr(result, "isError", False))
-        meta = {
-            "tool_name": request.name,
-            "is_error": is_error,
-            "latency_ms": span.elapsed_ms,
-        }
-        if is_error:
-            span.set_error(
-                metadata=meta,
-                status_message=f"MCP tool '{request.name}' returned isError=True",
-            )
-        else:
-            span.set_result(metadata=meta)
-        return result
+        error_code, summary, retryable = _classify_mcp_exception(exc)
+        logger.warning(
+            "MCP 도구 호출 실패 (tool=%s, code=%s): %s",
+            request.name,
+            error_code,
+            summary,
+            extra={
+                "event": "mcp_tool_transport_error",
+                "tool_name": request.name,
+                "error_code": error_code,
+                "trace_id": trace_id_var.get(),
+            },
+        )
+        payload = json.dumps(
+            {
+                "error_code": error_code,
+                "tool_name": request.name,
+                "message": f"MCP tool '{request.name}' failed: {summary}",
+                "retryable": retryable,
+            },
+            ensure_ascii=False,
+        )
+        return CallToolResult(
+            isError=True,
+            content=[TextContent(type="text", text=payload)],
+        )
 
 
 class McpClient:

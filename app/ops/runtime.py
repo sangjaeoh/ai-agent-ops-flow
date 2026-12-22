@@ -11,8 +11,6 @@ from typing import Any
 from fastapi import status
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from langgraph.store.memory import InMemoryStore
-from langgraph.store.postgres.aio import AsyncPostgresStore
 from psycopg_pool import AsyncConnectionPool
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -37,20 +35,6 @@ from app.shared.sqlalchemy import (
 logger = logging.getLogger(__name__)
 
 OBS_SHUTDOWN_TIMEOUT_SEC = 3.0
-
-
-async def drain_background_tasks(bg_tasks: set[asyncio.Task[Any]], timeout_sec: float) -> None:
-    """진행 중인 백그라운드 태스크를 제한 시간 내 대기하고 초과 시 안전하게 취소한다."""
-    if not bg_tasks:
-        return
-    pending = [task for task in list(bg_tasks) if not task.done()]
-    if not pending:
-        return
-    _done, still_pending = await asyncio.wait(pending, timeout=timeout_sec)
-    for task in still_pending:
-        task.cancel()
-    if still_pending:
-        await asyncio.gather(*still_pending, return_exceptions=True)
 
 
 async def run_bounded_obs_shutdown(
@@ -100,7 +84,6 @@ class OpsRuntime:
     is_draining: bool = False
     drain_event: asyncio.Event = field(default_factory=asyncio.Event)
     sse_cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
-    bg_tasks: set[asyncio.Task[Any]] = field(default_factory=set)
 
     # Lifespan-initialized handles
     ops_engine: AsyncEngine | None = None
@@ -112,7 +95,6 @@ class OpsRuntime:
     retrieval_client: RetrievalClient | None = None
     mcp_client: McpClient | None = None
     checkpointer: Any | None = None
-    store: Any | None = None
     graph: Any | None = None
     _drain_watcher: asyncio.Task[None] | None = None
 
@@ -121,7 +103,6 @@ class OpsRuntime:
     _owns_retrieval: bool = False
     _owns_mcp: bool = False
     _owns_lock: bool = False
-    _owns_store: bool = False
 
     async def startup(
         self,
@@ -131,7 +112,6 @@ class OpsRuntime:
         retrieval_client: RetrievalClient | None = None,
         mcp_client: McpClient | None = None,
         checkpointer: Any | None = None,
-        store: Any | None = None,
         extra_tools: Sequence[Any] | None = None,
         open_db_pool: bool = True,
         open_redis: bool = True,
@@ -173,7 +153,6 @@ class OpsRuntime:
         )
 
         self._owns_lock = thread_lock is None
-        self._owns_store = store is None
 
         if open_db_pool:
             self.ops_engine = create_async_pg_engine(
@@ -207,13 +186,6 @@ class OpsRuntime:
         else:
             self.checkpointer = MemorySaver()
 
-        if store is not None:
-            self.store = store
-        elif self.langgraph_pool is not None:
-            self.store = AsyncPostgresStore(self.langgraph_pool)
-        else:
-            self.store = InMemoryStore()
-
         if self.mcp_client.enabled:
             await self.mcp_client.load_tools()
 
@@ -224,7 +196,6 @@ class OpsRuntime:
             extra_tools=extra_tools,
             metrics=self.metrics,
             checkpointer=self.checkpointer,
-            store=self.store,
         )
 
         # 기동 중 조기 SIGTERM으로 이미 is_draining=True가 설정됐다면 즉시 drain_event를 반영한다.
@@ -249,17 +220,13 @@ class OpsRuntime:
                 loop.call_soon_threadsafe(self.drain_event.set)
 
     async def aclose(self) -> None:
-        """90초 종료 예산(83s < 90s) 내에서 드레인 워처·백그라운드 작업·Langfuse·소유 리소스를 정리한다."""
+        """90초 종료 예산(73s < 90s) 내에서 드레인 워처·Langfuse·소유 리소스를 정리한다."""
         if self._drain_watcher is not None:
             self._drain_watcher.cancel()
             with suppress(asyncio.CancelledError):
                 await self._drain_watcher
             self._drain_watcher = None
 
-        await drain_background_tasks(
-            self.bg_tasks,
-            timeout_sec=float(self.settings.bg_drain_timeout_sec),
-        )
         if self.observability is not None:
             await run_bounded_obs_shutdown(
                 self.observability,
@@ -279,16 +246,6 @@ class OpsRuntime:
             if self._owns_lock and self.thread_lock is not None:
                 with suppress(Exception):
                     await self.thread_lock.aclose()
-            if self._owns_store and self.store is not None:
-                stop_sweeper = getattr(self.store, "stop_ttl_sweeper", None)
-                if callable(stop_sweeper):
-                    with suppress(Exception):
-                        await stop_sweeper()
-                store_task = getattr(self.store, "_task", None)
-                if isinstance(store_task, asyncio.Task) and not store_task.done():
-                    store_task.cancel()
-                    with suppress(asyncio.CancelledError, Exception):
-                        await store_task
 
             db_teardowns: list[Any] = []
             if self.langgraph_pool is not None:
@@ -310,13 +267,11 @@ class OpsRuntime:
         self.retrieval_client = None
         self.mcp_client = None
         self.checkpointer = None
-        self.store = None
         self.graph = None
         self._owns_router = False
         self._owns_retrieval = False
         self._owns_mcp = False
         self._owns_lock = False
-        self._owns_store = False
 
     def require_thread_lock(self) -> ThreadLock:
         if self.thread_lock is None:

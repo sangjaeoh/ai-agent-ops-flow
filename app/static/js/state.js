@@ -25,5 +25,4 @@ export const state = {
   pollTimer: null,
   healthInFlight: false,
   syncInFlight: false,
-  metricsInFlight: false,
 };

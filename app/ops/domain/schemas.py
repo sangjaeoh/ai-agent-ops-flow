@@ -76,7 +76,6 @@ class ReadyResponse(BaseModel):
 class StatusEventPayload(BaseModel):
     thread_id: str
     node: str
-    tier: Literal["fast", "main"] | None = None
 
 
 class TokenEventPayload(BaseModel):
@@ -104,7 +103,6 @@ class ApprovalRequiredEventPayload(BaseModel):
 class DoneEventPayload(BaseModel):
     thread_id: str
     trace_id: str
-    route: str
     stop_reason: str
     iterations: int
     latency_ms: int
@@ -240,14 +238,3 @@ class ChatHistoryItem(BaseModel):
 class ChatHistoryResponse(BaseModel):
     thread_id: str
     items: list[ChatHistoryItem] = Field(default_factory=list)
-
-
-class MemoryProfileItem(BaseModel):
-    key: str
-    text: str
-    updated_at: str
-
-
-class MemoryProfileResponse(BaseModel):
-    user_id: str
-    items: list[MemoryProfileItem] = Field(default_factory=list)

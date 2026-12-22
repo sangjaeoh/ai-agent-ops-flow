@@ -280,7 +280,7 @@
   display: none;
 }
 
-/* Tabular RAG Citations Block (Flat 1px Hairline) */
+/* Collapsible Tabular RAG Citations Block (Flat 1px Hairline) */
 .citations-box {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -291,13 +291,43 @@
 .citations-head {
   padding: 0.45rem 0.75rem;
   background: var(--bg-rail);
-  border-block-end: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
   font-size: 0.75rem;
   font-weight: 600;
   color: var(--ink-muted);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.citations-head::-webkit-details-marker {
+  display: none;
+}
+
+.citations-head:hover {
+  background: var(--bg-subtle);
+  color: var(--ink);
+}
+
+.citations-box[open] > .citations-head {
+  border-block-end: 1px solid var(--border);
+}
+
+.citations-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.citations-box .chevron {
+  transition: transform var(--dur) var(--ease);
+}
+
+.citations-box[open] .chevron {
+  transform: rotate(90deg);
 }
 
 .citations-list {
@@ -357,62 +387,6 @@
   font-size: 0.75rem;
   color: var(--ink-muted);
   white-space: nowrap;
-}
-
-/* Collapsible Execution Details */
-.exec-details summary {
-  cursor: pointer;
-  list-style: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  color: var(--ink-faint);
-  padding: 0.15rem 0.3rem;
-  margin-inline-start: -0.3rem;
-  border-radius: 4px;
-}
-
-.exec-details summary::-webkit-details-marker {
-  display: none;
-}
-
-.exec-details summary:hover {
-  color: var(--ink);
-  background: var(--bg-subtle);
-}
-
-.exec-details .chevron {
-  transition: transform var(--dur) var(--ease);
-}
-
-.exec-details[open] .chevron {
-  transform: rotate(90deg);
-}
-
-.exec-dl {
-  margin: 0.45rem 0 0;
-  padding: 0.65rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-rail);
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 0.5rem 0.875rem;
-  font-size: 0.75rem;
-}
-
-.exec-dl dt {
-  color: var(--ink-faint);
-  margin-block-end: 0.1rem;
-}
-
-.exec-dl dd {
-  margin: 0;
-  font-family: var(--font-mono);
-  color: var(--ink);
-  word-break: break-all;
 }
 
 /* HITL Approval Block */
@@ -483,8 +457,8 @@
 }
 
 .hitl-action-row input {
-  flex: 1;
-  min-inline-size: 12rem;
+  flex: 1 1 11rem;
+  min-inline-size: 0;
   min-block-size: 2rem;
   padding: 0.3rem 0.6rem;
   font-size: 0.8125rem;

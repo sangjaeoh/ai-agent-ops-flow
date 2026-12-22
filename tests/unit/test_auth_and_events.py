@@ -1,16 +1,12 @@
 from __future__ import annotations
 
-from typing import Any
-
 import httpx
 import pytest
 from fastapi import FastAPI
-from langchain_core.messages import AIMessageChunk
 
 from app.ops.auth import get_current_user, require_admin_key, validate_auth_settings
 from app.ops.config import OpsSettings
 from app.ops.errors import ApiError
-from app.ops.llm import ModelRouter
 from app.ops.main import create_app
 from app.shared.content import (
     compute_content_hash,
@@ -27,7 +23,6 @@ from app.shared.events import (
     KnowledgeSyncEvent,
     serialize_event_checked,
 )
-from tests.conftest import FakeStreamingChatModel
 
 
 class TestSharedEventsAndContent:
@@ -215,96 +210,3 @@ class TestAuthAndFailClosed:
                 resp = await client.get(f"/api/v1/chat/history/{'t' * 65}")
         assert resp.status_code == 422
         assert resp.json()["code"] == "validation_error"
-
-
-class TestSmokeLitellmScript:
-    async def test_smoke_litellm_script_logic_with_mock_models(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from scripts import smoke_litellm
-
-        fake_settings = OpsSettings(
-            litellm_llm_base_url="http://localhost:4000/v1",
-            litellm_master_key="dev-litellm-master-key",
-            langfuse_public_key="",
-            langfuse_secret_key="",
-        )
-        fake_fast = FakeStreamingChatModel(
-            route_result="simple",
-            model_name="gemini/gemini-3.5-flash-lite",
-            chunks=[
-                AIMessageChunk(content=[{"type": "reasoning_content", "text": "HIDDEN_RC"}]),
-                AIMessageChunk(content=[{"type": "text", "text": "정상 응답입니다."}]),
-            ],
-        )
-        fake_main = FakeStreamingChatModel(
-            route_result="ops_query",
-            model_name="gemini/gemini-4-hydrogen",
-            tool_calls_to_emit=[
-                {
-                    "id": "call_1__thought__sig",
-                    "name": "lookup_expense_policy",
-                    "args": {"doc_code": "POL-EXPENSE"},
-                }
-            ],
-            chunks=[
-                AIMessageChunk(content=[{"type": "redacted_thinking", "text": "HIDDEN_RT"}]),
-                AIMessageChunk(content=[{"type": "text", "text": "팀 회식비 한도는 1인당 월 50,000원입니다."}]),
-            ],
-        )
-        fake_main_fallback = FakeStreamingChatModel(
-            route_result="ops_query",
-            model_name="gemini/gemini-3.1-flash-lite",
-            chunks=[
-                AIMessageChunk(content=[{"type": "redacted_thinking", "text": "HIDDEN_FB_RT"}]),
-                AIMessageChunk(
-                    content=[{"type": "text", "text": "POL-EXPENSE 회식비 한도는 1인당 월 50,000원입니다."}]
-                ),
-            ],
-        )
-        fake_fallback = FakeStreamingChatModel(
-            route_result="simple",
-            model_name="gemini/gemini-3.5-flash-lite",
-            chunks=[AIMessageChunk(content=[{"type": "text", "text": "OK"}])],
-        )
-
-        class FakeRouter(ModelRouter):
-            def get_model(self, alias: str) -> Any:
-                if alias == smoke_litellm.MAIN_FALLBACK_ALIAS:
-                    return fake_main_fallback
-                if alias == smoke_litellm.FALLBACK_TEST_ALIAS:
-                    return fake_fallback
-                return super().get_model(alias)
-
-        monkeypatch.setattr(smoke_litellm, "get_ops_settings", lambda: fake_settings)
-        monkeypatch.setattr(
-            smoke_litellm,
-            "ModelRouter",
-            lambda s: FakeRouter(s, fast_model=fake_fast, main_model=fake_main),
-        )
-        assert await smoke_litellm.run_smoke() == 0
-
-        # Step 5 must fail if fallback resolves only to the logical alias "ops-fast" (broken header attribution)
-        bad_alias_fallback = FakeStreamingChatModel(
-            route_result="simple",
-            model_name="ops-fast",
-            chunks=[AIMessageChunk(content=[{"type": "text", "text": "OK"}])],
-        )
-
-        class BrokenFallbackRouter(ModelRouter):
-            def get_model(self, alias: str) -> Any:
-                if alias == smoke_litellm.MAIN_FALLBACK_ALIAS:
-                    return fake_main_fallback
-                if alias == smoke_litellm.FALLBACK_TEST_ALIAS:
-                    return bad_alias_fallback
-                return super().get_model(alias)
-
-        monkeypatch.setattr(
-            smoke_litellm,
-            "ModelRouter",
-            lambda s: BrokenFallbackRouter(s, fast_model=fake_fast, main_model=fake_main),
-        )
-        with pytest.raises(RuntimeError, match="resolved fallback model name"):
-            await smoke_litellm.run_smoke()
-
-        empty_key_settings = OpsSettings(litellm_master_key="")
-        monkeypatch.setattr(smoke_litellm, "get_ops_settings", lambda: empty_key_settings)
-        assert await smoke_litellm.run_smoke() == 1

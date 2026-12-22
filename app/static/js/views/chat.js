@@ -1,6 +1,6 @@
 import { buildUserHeaders, extractApiError } from "../api.js";
 import { MAX_CHAT_CHARS, THREADS_SESSION_PREFIX } from "../config.js";
-import { createIcon, formatDateTimeSec, formatShortTime } from "../dom.js";
+import { createIcon, formatShortTime } from "../dom.js";
 import { renderMarkdownInto } from "../markdown.js";
 import { consumeSseStream } from "../sse.js";
 import { state } from "../state.js";
@@ -28,6 +28,20 @@ const charCounterEl = document.getElementById("char-counter");
 let getUserIdFn = () => "";
 let switchViewFn = () => {};
 let onCloseMobileDrawerFn = () => {};
+
+const NODE_STATUS_LABELS = Object.freeze({
+  start: "요청 준비 중…",
+  prepare_turn: "요청 준비 중…",
+  agent_reasoner: "답변 작성 중…",
+  execute_read_tools: "사내 규정·게시글 검색 중…",
+  execute_write_tool: "도구 실행 중…",
+  finalize_turn: "답변 정리 중…",
+});
+
+function formatNodeStatusLabel(node) {
+  const key = String(node || "").trim();
+  return NODE_STATUS_LABELS[key] || "처리 중…";
+}
 
 function showChatError(message) {
   chatBannerText.textContent = message;
@@ -234,12 +248,9 @@ function appendAssistantMessage(initialText = "") {
   const extras = document.createElement("div");
   extras.className = "msg-extras";
 
-  const footer = document.createElement("div");
-
   turn.appendChild(head);
   turn.appendChild(body);
   turn.appendChild(extras);
-  turn.appendChild(footer);
   messagesEl.appendChild(turn);
 
   const card = {
@@ -248,8 +259,6 @@ function appendAssistantMessage(initialText = "") {
     liveStatus,
     body,
     extras,
-    footer,
-    steps: [],
     rawText: initialText || "",
     renderTimer: null,
   };
@@ -311,13 +320,16 @@ function renderSources(card, items) {
     prev.remove();
   }
 
-  const box = document.createElement("div");
+  const box = document.createElement("details");
   box.className = "citations-box";
+  box.open = true;
 
-  const head = document.createElement("div");
+  const head = document.createElement("summary");
   head.className = "citations-head";
   const headLeft = document.createElement("span");
-  headLeft.textContent = `참조 출처 (${items.length}건)`;
+  headLeft.className = "citations-head-left";
+  headLeft.appendChild(createIcon("ico-chevron", "icon-xs chevron"));
+  headLeft.appendChild(document.createTextNode(`참조 출처 (${items.length}건)`));
   const headRight = document.createElement("span");
   headRight.className = "mono";
   headRight.textContent = "score";
@@ -368,56 +380,6 @@ function renderSources(card, items) {
   scrollChatToBottom();
 }
 
-function renderExecutionDetails(card, meta) {
-  card.footer.replaceChildren();
-  const details = document.createElement("details");
-  details.className = "exec-details";
-
-  const summary = document.createElement("summary");
-  summary.appendChild(createIcon("ico-chevron", "icon-xs chevron"));
-  const parts = ["실행 정보"];
-  if (meta.route) {
-    parts.push(String(meta.route));
-  }
-  if (typeof meta.latency_ms === "number") {
-    parts.push(`${meta.latency_ms}ms`);
-  }
-  summary.appendChild(document.createTextNode(parts.join(" · ")));
-
-  const dl = document.createElement("dl");
-  dl.className = "exec-dl";
-
-  const rows = [
-    ["route", meta.route],
-    ["stop_reason", meta.stop_reason],
-    ["iterations", meta.iterations !== undefined && meta.iterations !== null ? String(meta.iterations) : null],
-    ["latency_ms", typeof meta.latency_ms === "number" ? `${meta.latency_ms} ms` : null],
-    ["trace_id", meta.trace_id],
-    ["thread_id", meta.thread_id || state.currentThreadId],
-    ["turn_id", meta.turn_id],
-    ["created_at", meta.created_at ? formatDateTimeSec(meta.created_at) : null],
-    ["steps", Array.isArray(meta.steps) && meta.steps.length > 0 ? meta.steps.join(" -> ") : null],
-  ];
-
-  for (const [label, val] of rows) {
-    if (val === null || val === undefined || val === "") {
-      continue;
-    }
-    const cell = document.createElement("div");
-    const dt = document.createElement("dt");
-    dt.textContent = label;
-    const dd = document.createElement("dd");
-    dd.textContent = String(val);
-    cell.appendChild(dt);
-    cell.appendChild(dd);
-    dl.appendChild(cell);
-  }
-
-  details.appendChild(summary);
-  details.appendChild(dl);
-  card.footer.appendChild(details);
-}
-
 function handleSseEvent(parsed, card, streamState) {
   const { event: evt, data } = parsed;
 
@@ -426,11 +388,9 @@ function handleSseEvent(parsed, card, streamState) {
       state.currentThreadId = data.thread_id;
       updateThreadDisplay();
     }
-    const nodeName = String(data.node || "processing");
-    const tier = data.tier || null;
-    card.steps.push(tier ? `${nodeName}[${tier}]` : nodeName);
-    setAssistantLiveStatus(card, tier ? `${nodeName} · ${tier}` : nodeName, "dot-ok");
-    streamStatusEl.textContent = `진행 중: ${nodeName}${tier ? ` (${tier})` : ""}`;
+    const statusLabel = formatNodeStatusLabel(data.node);
+    setAssistantLiveStatus(card, statusLabel, "dot-ok");
+    streamStatusEl.textContent = statusLabel;
   } else if (evt === "token") {
     card.rawText += data.content || "";
     scheduleCardMarkdownRender(card);
@@ -457,16 +417,7 @@ function handleSseEvent(parsed, card, streamState) {
     }
     flushCardMarkdown(card);
     setAssistantLiveStatus(card, "");
-    renderExecutionDetails(card, {
-      route: data.route,
-      stop_reason: data.stop_reason,
-      iterations: data.iterations ?? 0,
-      latency_ms: data.latency_ms,
-      trace_id: data.trace_id,
-      thread_id: data.thread_id || state.currentThreadId,
-      steps: card.steps,
-    });
-    streamStatusEl.textContent = `완료 (${data.route}, ${data.latency_ms}ms)`;
+    streamStatusEl.textContent = typeof data.latency_ms === "number" ? `완료 (${data.latency_ms}ms)` : "완료";
   } else if (evt === "error") {
     streamState.receivedError = true;
     streamState.retryableError = Boolean(data.retryable);
@@ -700,14 +651,6 @@ async function loadThreadHistoryById(targetId) {
           if (Array.isArray(item.sources_json) && item.sources_json.length > 0) {
             renderSources(card, item.sources_json);
           }
-          renderExecutionDetails(card, {
-            route: item.route,
-            latency_ms: item.latency_ms,
-            trace_id: item.trace_id,
-            thread_id: state.currentThreadId,
-            turn_id: item.turn_id,
-            created_at: item.created_at,
-          });
         }
       }
     }

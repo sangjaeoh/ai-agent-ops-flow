@@ -95,10 +95,9 @@ class TestParallelReadWriteHitlAndSha256Approval:
                 AIMessage(content="연차 조회 및 두 건의 팀 알림 발송을 모두 완료했습니다."),
             ]
         )
-        fast = ScriptedChatModel(route_result="ops_query")
         settings = OpsSettings(mcp_enabled=False, max_iterations=4)
         graph = build_ops_graph(
-            ModelRouter(settings, fast_model=fast, main_model=main),
+            ModelRouter(settings, chat_model=main),
             extra_tools=[wrapped_emp, wrapped_webhook],
             checkpointer=MemorySaver(),
         )
@@ -195,10 +194,9 @@ class TestParallelReadWriteHitlAndSha256Approval:
                 AIMessage(content="요청하신 알림 발송이 거절되어 실행하지 않았습니다."),
             ]
         )
-        fast = ScriptedChatModel(route_result="ops_query")
         settings = OpsSettings(mcp_enabled=False)
         graph = build_ops_graph(
-            ModelRouter(settings, fast_model=fast, main_model=main),
+            ModelRouter(settings, chat_model=main),
             extra_tools=[wrapped_webhook],
             checkpointer=MemorySaver(),
         )
@@ -287,10 +285,9 @@ class TestParallelReadWriteHitlAndSha256Approval:
                 AIMessage(content="두 읽기 도구를 병렬로 조회했습니다."),
             ]
         )
-        fast = ScriptedChatModel(route_result="ops_query")
         settings = OpsSettings(mcp_enabled=False)
         graph = build_ops_graph(
-            ModelRouter(settings, fast_model=fast, main_model=main),
+            ModelRouter(settings, chat_model=main),
             extra_tools=[tool_a, tool_b],
             checkpointer=MemorySaver(),
         )

@@ -70,8 +70,9 @@ def _wait_for_container_healthy(service: str, *, timeout_sec: float = 90.0) -> N
 @pytest.mark.live_llm
 @pytest.mark.asyncio
 async def test_litellm_pre_stream_fallback_and_langfuse_real_model_attribution() -> None:
-    """Verify Pre-Stream fallback (`ops-fast-fallback-test` -> real Gemini model) and Langfuse OTel attribution."""
+    """Verify `ops-chat` real Gemini model attribution via Langfuse OTel trace_span."""
     settings = OpsSettings(
+        _env_file=None,
         app_env="local",
         litellm_llm_base_url=_litellm_base_url(),
         litellm_master_key=_litellm_master_key(),
@@ -91,15 +92,13 @@ async def test_litellm_pre_stream_fallback_and_langfuse_real_model_attribution()
 
     router = ModelRouter(settings)
     try:
-        cb = obs.create_callback_handler()
-        assert isinstance(cb, LiteLLMAwareCallbackHandler)
-
-        with obs.trace_span(trace_id=obs.create_trace_id(), name="live_llm_fallback_test", user_id="EMP-001"):
-            fallback_model = router.get_model("ops-fast-fallback-test")
+        with obs.trace_span(trace_id=obs.create_trace_id(), name="live_llm_chat_test", user_id="EMP-001") as cb:
+            assert isinstance(cb, LiteLLMAwareCallbackHandler)
+            chat_model = router.get_model("ops-chat")
             chunks = [
                 chunk
-                async for chunk in fallback_model.astream(
-                    [HumanMessage(content="폴백 테스트입니다. 'OK'라고 짧게 답해 주세요.")],
+                async for chunk in chat_model.astream(
+                    [HumanMessage(content="연결 테스트입니다. 'OK'라고 짧게 답해 주세요.")],
                     config={"callbacks": [cb]},
                 )
             ]
@@ -107,8 +106,7 @@ async def test_litellm_pre_stream_fallback_and_langfuse_real_model_attribution()
         text = "".join(str(c.content) for c in chunks if isinstance(c.content, str))
         assert text.strip()
         assert cb.last_resolved_model is not None
-        assert cb.last_resolved_model not in ("ops-fast-fallback-test", "ops-fast", "ops-main")
-        assert "invalid-model-for-fallback-smoke" not in cb.last_resolved_model
+        assert cb.last_resolved_model not in ("ops-chat", "ops-chat-fallback")
 
         obs.flush()
         gen_spans = [
@@ -119,7 +117,7 @@ async def test_litellm_pre_stream_fallback_and_langfuse_real_model_attribution()
         assert len(gen_spans) >= 1
         recorded_models = [s.attributes.get("langfuse.observation.model.name") for s in gen_spans]
         assert cb.last_resolved_model in recorded_models
-        assert "ops-fast-fallback-test" not in recorded_models
+        assert "ops-chat" not in recorded_models
     finally:
         await router.aclose()
         lf_client.shutdown()
@@ -175,6 +173,7 @@ async def test_infinity_outage_fail_closed_preserves_api_ready_simple_chat_and_m
 
         # 4. Simple chat path MUST remain fully operational during Infinity outage
         settings = OpsSettings(
+            _env_file=None,
             app_env="local",
             retrieval_service_url="http://127.0.0.1:8002",
             internal_api_token=_internal_api_token(),
@@ -182,13 +181,12 @@ async def test_infinity_outage_fail_closed_preserves_api_ready_simple_chat_and_m
             langfuse_public_key="",
             langfuse_secret_key="",
         )
-        simple_fast = FakeStreamingChatModel(
-            route_result="simple",
+        simple_chat = FakeStreamingChatModel(
             chunks=[AIMessageChunk(content=[{"type": "text", "text": "안녕하세요! 단순 대화는 정상입니다."}])],
         )
         simple_app = create_app(
             settings=settings,
-            model_router=ModelRouter(settings, fast_model=simple_fast, main_model=simple_fast),
+            model_router=ModelRouter(settings, chat_model=simple_chat),
             open_db_pool=False,
             open_redis=False,
         )
@@ -204,7 +202,7 @@ async def test_infinity_outage_fail_closed_preserves_api_ready_simple_chat_and_m
                 )
             assert simple_resp.status_code == 200
             simple_events = parse_sse_events(simple_resp.text)
-            assert any(name == "done" and data["route"] == "simple" for name, data in simple_events)
+            assert any(name == "done" and data["stop_reason"] == "completed" for name, data in simple_events)
 
         # 5. Agent RAG tool hitting live retrieval-service:8002 returns RAG_SERVICE_UNAVAILABLE (NOT NO_RELEVANT_DOCUMENTS)
         #    with api_rag_unavailable_total incremented and 0 search retries
@@ -224,8 +222,7 @@ async def test_infinity_outage_fail_closed_preserves_api_ready_simple_chat_and_m
 
             retrieval_client.search = _counting_search  # type: ignore[method-assign]
 
-            fast_ops = ScriptedChatModel(route_result="ops_query")
-            main_ops = ScriptedChatModel(
+            chat_ops = ScriptedChatModel(
                 scripted_responses=[
                     AIMessage(
                         content="",
@@ -246,7 +243,7 @@ async def test_infinity_outage_fail_closed_preserves_api_ready_simple_chat_and_m
                 ]
             )
             graph = build_ops_graph(
-                ModelRouter(settings, fast_model=fast_ops, main_model=main_ops),
+                ModelRouter(settings, chat_model=chat_ops),
                 retrieval_client=retrieval_client,
                 metrics=metrics,
             )

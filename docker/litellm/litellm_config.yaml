@@ -1,34 +1,18 @@
 model_list:
-  - model_name: ops-fast
-    litellm_params:
-      model: gemini/gemini-3.5-flash-lite
-      api_key: os.environ/GEMINI_API_KEY
-      reasoning_effort: disable
-      rpm: 60
-      tpm: 120000
-      timeout: 20
-  - model_name: ops-fast-fallback
-    litellm_params:
-      model: gemini/gemini-3.1-flash-lite
-      api_key: os.environ/GEMINI_API_KEY
-      reasoning_effort: disable
-      rpm: 60
-      tpm: 120000
-      timeout: 20
-  - model_name: ops-main
+  - model_name: ops-chat
     litellm_params:
       model: gemini/gemini-3.5-flash-lite
       api_key: os.environ/GEMINI_API_KEY
       reasoning_effort: low
-      rpm: 30
+      rpm: 60
       tpm: 120000
       timeout: 20
-  - model_name: ops-main-fallback
+  - model_name: ops-chat-fallback
     litellm_params:
       model: gemini/gemini-3.1-flash-lite
       api_key: os.environ/GEMINI_API_KEY
       reasoning_effort: low
-      rpm: 30
+      rpm: 60
       tpm: 120000
       timeout: 20
   - model_name: ops-embed
@@ -68,12 +52,12 @@ router_settings:
     TimeoutErrorAllowedFails: 5
   cooldown_time: 30 # Production litellm-ml Deployment applies disable_cooldowns: true
   fallbacks:
-    - ops-fast: ["ops-fast-fallback"]
-    - ops-main: ["ops-main-fallback"]
+    - ops-chat: ["ops-chat-fallback"]
 
 litellm_settings:
   cache: false
   callbacks: []
+  drop_params: true
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

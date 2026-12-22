@@ -23,15 +23,14 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.runnables import RunnableLambda
-from pydantic import BaseModel, Field
+from pydantic import Field
 from redis import asyncio as redis_asyncio
 
-from app.ops.agent.graph import RouteDecision
 from migrations.runner import apply_migrations
 
 EMBEDDING_DIMENSION = 1024
 
-_TRUNCATE_11_TABLES_SQL = """
+_TRUNCATE_10_TABLES_SQL = """
 TRUNCATE TABLE
     ops.employees,
     ops.board_posts,
@@ -41,7 +40,6 @@ TRUNCATE TABLE
     ops.checkpoints,
     ops.checkpoint_blobs,
     ops.checkpoint_writes,
-    ops.store,
     knowledge.source_sync_state,
     knowledge.rag_chunks
 RESTART IDENTITY CASCADE
@@ -222,9 +220,8 @@ def _ensure_rabbitmq_test_vhost(amqp_url: str) -> None:
 
 
 class FakeStreamingChatModel(BaseChatModel):
-    """Deterministic async streaming fake chat model supporting structured output, tool calls, and thinking blocks."""
+    """Deterministic async streaming fake chat model supporting tool calls and thinking blocks."""
 
-    route_result: str = "simple"
     chunks: list[Any] = Field(default_factory=list)
     chunk_delay: float = 0.0
     raise_on_call: Exception | None = None
@@ -363,27 +360,6 @@ class FakeStreamingChatModel(BaseChatModel):
                 afunc=_invoke_tool_call,
             )
         return self
-
-    def with_structured_output(self, schema: type[BaseModel], **kwargs: Any) -> Any:
-        del kwargs
-        route_val = self.route_result
-        raise_err = self.raise_on_call
-        model_name = self.model_name
-
-        async def _classify(messages: Any) -> BaseModel:
-            self.call_count += 1
-            if raise_err is not None:
-                raise raise_err
-            router_model = FakeStreamingChatModel(
-                chunks=[AIMessageChunk(content=f'{{"route": "{route_val}"}}')],
-                model_name=model_name,
-            )
-            await router_model.ainvoke(messages)
-            if schema is RouteDecision:
-                return RouteDecision(route=route_val)  # type: ignore[arg-type]
-            return schema.model_validate({"route": route_val})
-
-        return RunnableLambda(lambda _x: RouteDecision(route=route_val), afunc=_classify)
 
 
 _FEATURE_WORD_RE = re.compile(r"[A-Za-z0-9가-힣-]+")
@@ -567,7 +543,7 @@ async def migrated_test_db(migration_test_db_dsn: str, ops_test_db_dsn: str) -> 
         ) as conn,
         conn.cursor() as cur,
     ):
-        await cur.execute(_TRUNCATE_11_TABLES_SQL)
+        await cur.execute(_TRUNCATE_10_TABLES_SQL)
     return ops_test_db_dsn
 
 

@@ -1,4 +1,3 @@
-import { initMemoryDrawer, isMemoryDrawerOpen, loadUserMemory, openMemoryDrawer } from "./components/memory-drawer.js";
 import { ADMIN_KEY_SESSION, APP_VERSION, VIEW_TITLES } from "./config.js";
 import { installLightDismissFallback, setIconHref } from "./dom.js";
 import { state } from "./state.js";
@@ -33,7 +32,6 @@ const activeViewHeading = document.getElementById("active-view-heading");
 const topbarThreadCrumb = document.getElementById("topbar-thread-crumb");
 
 const userIdInput = document.getElementById("user-id-input");
-const openMemoryBtn = document.getElementById("open-memory-btn");
 const mobileHistoryBtn = document.getElementById("mobile-history-btn");
 const mobileKeyBtn = document.getElementById("mobile-key-btn");
 const mobileKeyLabel = document.getElementById("mobile-key-label");
@@ -163,14 +161,6 @@ function handleUserIdChanged(force = false) {
     statusText: nextUserId ? `사용자 전환됨 (${nextUserId})` : "기본 사용자로 전환됨",
   });
   loadSessionThreads();
-  if (isMemoryDrawerOpen()) {
-    void loadUserMemory();
-  }
-}
-
-function setUserIdFromDrawer(nextUserId) {
-  userIdInput.value = nextUserId;
-  handleUserIdChanged(true);
 }
 
 for (const btn of navButtons) {
@@ -232,8 +222,6 @@ clearAdminKeyBtn.addEventListener("click", () => {
   adminKeyInput.focus();
 });
 
-openMemoryBtn.addEventListener("click", openMemoryDrawer);
-
 function init() {
   if (brandVerEl) {
     brandVerEl.textContent = APP_VERSION;
@@ -273,10 +261,6 @@ function init() {
   initSyncView({
     switchView,
     focusChatInput,
-  });
-  initMemoryDrawer({
-    getUserId: getCurrentUserId,
-    setUserId: setUserIdFromDrawer,
   });
 
   syncAdminKeyUi();
