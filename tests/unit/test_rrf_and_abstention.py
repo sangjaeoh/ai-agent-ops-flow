@@ -549,6 +549,23 @@ class TestLiteLLMEmbeddings:
         finally:
             await client_conn.aclose()
 
+    @pytest.mark.parametrize("status_code", [302, 204])
+    async def test_ml_clients_fail_closed_with_http_status_on_non_200_responses(self, status_code: int) -> None:
+        def non_200_handler(_req: httpx.Request) -> httpx.Response:
+            headers = {"Location": "http://169.254.169.254/latest/meta-data/"} if status_code == 302 else {}
+            if status_code == 204:
+                return httpx.Response(status_code, headers=headers)
+            return httpx.Response(status_code, headers=headers, json={"data": [], "results": []})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(non_200_handler)) as client:
+            emb = LiteLLMEmbeddings(base_url="http://mock-litellm:4000", api_key="sk-test", http_async_client=client)
+            with pytest.raises(MLServiceUnavailableError, match=f"HTTP {status_code}"):
+                await emb.aembed_query("hello")
+
+            rr = LiteLLMReranker(base_url="http://mock-litellm:4000", api_key="sk-test", http_async_client=client)
+            with pytest.raises(MLServiceUnavailableError, match=f"HTTP {status_code}"):
+                await rr.ascore("hello", ["doc-1"])
+
     async def test_ml_clients_fail_closed_on_malformed_or_blank_url_and_empty_timeout_message(self) -> None:
         # Malformed URL triggers httpx.InvalidURL (not a subclass of httpx.HTTPError) -> must Fail-Closed.
         async with LiteLLMEmbeddings(base_url="http://[::1", api_key="sk-test") as emb:

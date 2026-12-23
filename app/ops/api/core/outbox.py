@@ -23,7 +23,7 @@ def resolve_trace_id() -> str:
 
 
 def precheck_body_size(body: str) -> None:
-    # DB 트랜잭션이나 락을 잡기 전에 200 KiB 초과 본문을 먼저 차단한다.
+    # WHY: DB 트랜잭션이나 락을 잡기 전에 MAX_EVENT_PAYLOAD_BYTES 초과 본문을 먼저 차단한다.
     body_bytes = len(body.encode("utf-8"))
     if body_bytes > MAX_EVENT_PAYLOAD_BYTES:
         raise EventPayloadTooLargeError(body_bytes, MAX_EVENT_PAYLOAD_BYTES)

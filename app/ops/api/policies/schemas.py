@@ -15,7 +15,7 @@ def _strip_non_blank(value: str, field_name: str) -> str:
 class PolicyCreateRequest(BaseModel):
     doc_code: str = Field(min_length=1, max_length=32)
     title: str = Field(min_length=1, max_length=200)
-    # 200 KiB UTF-8 초과 본문이 422 대신 serialize_event_checked()의 413으로 처리되도록 작은 max_length를 두지 않는다.
+    # WHY: 크기 상한 초과 본문이 422 대신 serialize_event_checked()의 413으로 처리되도록 max_length를 두지 않는다.
     content_md: str = Field(min_length=1)
     effective_date: date | None = None
 

@@ -17,7 +17,7 @@ def _strip_non_blank(value: str, field_name: str) -> str:
 
 class PostCreateRequest(BaseModel):
     title: str = Field(min_length=1, max_length=200)
-    # 200 KiB UTF-8 초과 본문이 422 대신 serialize_event_checked()의 413으로 처리되도록 작은 max_length를 두지 않는다.
+    # WHY: 크기 상한 초과 본문이 422 대신 serialize_event_checked()의 413으로 처리되도록 max_length를 두지 않는다.
     content: str = Field(min_length=1)
     category: PostCategory
     department: str = Field(default="총무팀", min_length=1, max_length=64)
@@ -40,7 +40,7 @@ class PostCreateRequest(BaseModel):
 
 class PostUpdateRequest(BaseModel):
     title: str = Field(min_length=1, max_length=200)
-    # 200 KiB UTF-8 초과 본문이 422 대신 serialize_event_checked()의 413으로 처리되도록 작은 max_length를 두지 않는다.
+    # WHY: 크기 상한 초과 본문이 422 대신 serialize_event_checked()의 413으로 처리되도록 max_length를 두지 않는다.
     content: str = Field(min_length=1)
     category: PostCategory
     department: str | None = Field(default=None, min_length=1, max_length=64)

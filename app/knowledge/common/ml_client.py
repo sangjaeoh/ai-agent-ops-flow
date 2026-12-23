@@ -239,7 +239,7 @@ class _LiteLLMHttpTransport:
         return self._http_client
 
     def _decode_response(self, response: httpx.Response) -> Any:
-        if response.status_code >= 400:
+        if response.status_code != 200:
             snippet = _extract_error_snippet(response)
             raise MLServiceUnavailableError(f"{self._label} service returned HTTP {response.status_code}: {snippet}")
         try:

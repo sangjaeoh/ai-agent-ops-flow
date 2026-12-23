@@ -227,7 +227,7 @@ async def release_lock_bounded(
     with anyio.move_on_after(timeout_sec, shield=True):
         try:
             await thread_lock.release(lease)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - 락 해제 실패를 정리 경계에서 격리
             logger.warning(
                 "스레드 락 해제 실패 (thread_id=%s): %s",
                 lease.thread_id,

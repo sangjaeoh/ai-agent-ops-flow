@@ -10,7 +10,7 @@ from app.ops.common.models import OpsBase
 
 class PolicyDoc(OpsBase):
     __tablename__ = "policy_docs"
-    __mapper_args__ = {"eager_defaults": True}  # noqa: RUF012
+    __mapper_args__ = {"eager_defaults": True}  # noqa: RUF012 - SQLAlchemy 스텁 제약으로 ClassVar 불가
     __table_args__ = (
         UniqueConstraint("doc_code", "version", name="policy_docs_doc_code_version_key"),
         Index(

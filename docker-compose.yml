@@ -337,6 +337,8 @@ services:
         condition: service_healthy
       migration:
         condition: service_completed_successfully
+      litellm:
+        condition: service_healthy
       infinity:
         condition: service_healthy
     environment:

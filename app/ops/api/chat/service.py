@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Literal, cast
 
 from fastapi import status
 from fastapi.responses import StreamingResponse
@@ -38,7 +39,7 @@ from app.shared.http.errors import ApiError
 def _to_chat_history_item(row: ChatAuditLog) -> ChatHistoryItem:
     return ChatHistoryItem(
         turn_id=str(row.turn_id),
-        role=row.role,  # type: ignore[arg-type]
+        role=cast(Literal["user", "assistant"], row.role),
         content=row.content,
         route=row.route,
         trace_id=row.trace_id,

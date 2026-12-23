@@ -243,7 +243,10 @@ class TestAuthAndFailClosed:
             "detail": "An internal server error occurred.",
         }
         assert "leak_secret_pw" not in resp.text
-        assert any("Unhandled exception" in rec.message for rec in caplog.records)
+        assert any(
+            "처리되지 않은 HTTP 예외 발생" in rec.message and getattr(rec, "event", None) == "unhandled_http_error"
+            for rec in caplog.records
+        )
 
     async def test_chat_history_rejects_overlong_thread_id_with_422(self) -> None:
         settings = OpsSettings(app_env="local", mcp_enabled=False, langfuse_public_key="", langfuse_secret_key="")

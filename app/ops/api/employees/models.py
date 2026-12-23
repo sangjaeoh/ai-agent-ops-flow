@@ -10,7 +10,7 @@ from app.ops.common.models import OpsBase
 
 class Employee(OpsBase):
     __tablename__ = "employees"
-    __mapper_args__ = {"eager_defaults": True}  # noqa: RUF012
+    __mapper_args__ = {"eager_defaults": True}  # noqa: RUF012 - SQLAlchemy 스텁 제약으로 ClassVar 불가
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     emp_code: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)

@@ -107,7 +107,7 @@ async def declare_knowledge_topology(
     delete_retry_ttl_ms: int = DELETE_RETRY_TTL_MS,
     delivery_limit: int = DELIVERY_LIMIT,
 ) -> dict[str, Any]:
-    """outbox-relay와 rag-worker가 공유하는 5개 Quorum 큐 토폴로지를 선언한다.
+    """outbox-relay와 rag-worker가 공유하는 Quorum 큐 토폴로지를 선언한다.
 
     기존 큐와 인자가 다르면 PRECONDITION_FAILED가 발생하므로 양쪽 기본값을 동일하게 유지해야 한다.
     """

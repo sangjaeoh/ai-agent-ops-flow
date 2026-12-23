@@ -14,7 +14,7 @@ from app.shared.runtime.config import (
     validate_production_secret,
 )
 
-# 90초 종료 예산 중 고정 오버헤드: Uvicorn SSE 버퍼 5s + Langfuse 종료 3s + DB/리소스 정리 5s = 13s
+# WHY: stop_grace_period 예산에서 고정 정리 시간(Uvicorn SSE 버퍼 + Langfuse 종료 + DB/리소스 정리)을 예약한다.
 _SHUTDOWN_FIXED_OVERHEAD_SEC = 5 + 3 + 5
 _SHUTDOWN_TOTAL_BUDGET_CAP_SEC = 85
 
@@ -51,7 +51,7 @@ class OpsSettings(BaseOpsSettings):
     chat_history_window_turns: int = 8
     lock_ttl_ms: int = 120_000
     sse_keepalive_interval_sec: float = 15.0
-    # 90초 stop_grace_period 예산 내에 맞추기 위한 종료 한도 (합계 73초)
+    # INVARIANT: 두 값과 고정 오버헤드의 합은 _SHUTDOWN_TOTAL_BUDGET_CAP_SEC 이하여야 한다.
     lame_duck_timeout_sec: int = 5
     sse_drain_timeout_sec: int = 55
 

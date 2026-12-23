@@ -4,6 +4,7 @@ import asyncio
 import signal
 import threading
 import time
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
@@ -18,6 +19,7 @@ from app.ops.api.infra.llm import ModelRouter
 from app.ops.api.main import create_app
 from app.ops.api.server import DrainingUvicornServer, create_server
 from app.ops.common.config import OpsSettings
+from app.shared.db.pool import check_db_health
 from app.shared.http.errors import ApiError
 from tests.helpers import FakeStreamingChatModel, parse_sse_events
 
@@ -193,3 +195,58 @@ class TestGracefulShutdownAndLifespan:
         assert completed is False
         assert (time.monotonic() - t0) < 0.5
         assert observed_daemon == [True]
+
+    async def test_check_db_health_times_out_when_query_stalls(self) -> None:
+        class _StalledCursor:
+            async def __aenter__(self) -> _StalledCursor:
+                return self
+
+            async def __aexit__(self, *_exc: object) -> None:
+                return None
+
+            async def execute(self, _sql: str) -> None:
+                await asyncio.sleep(1.0)
+
+            async def fetchone(self) -> tuple[int]:
+                return (1,)
+
+        class _HealthyCursor:
+            def __init__(self, row: Any) -> None:
+                self._row = row
+
+            async def __aenter__(self) -> _HealthyCursor:
+                return self
+
+            async def __aexit__(self, *_exc: object) -> None:
+                return None
+
+            async def execute(self, _sql: str) -> None:
+                return None
+
+            async def fetchone(self) -> Any:
+                return self._row
+
+        class _FakeConn:
+            def __init__(self, cursor: Any) -> None:
+                self._cursor = cursor
+
+            def cursor(self) -> Any:
+                return self._cursor
+
+        class _FakePool:
+            def __init__(self, cursor: Any) -> None:
+                self._cursor = cursor
+
+            @asynccontextmanager
+            async def connection(self, **_kwargs: Any) -> Any:
+                yield _FakeConn(self._cursor)
+
+        assert await check_db_health(None, timeout_sec=0.05) is False
+        assert await check_db_health(_FakePool(_HealthyCursor((1,))), timeout_sec=0.2) is True  # type: ignore[arg-type]
+        assert await check_db_health(_FakePool(_HealthyCursor({"ok": 1})), timeout_sec=0.2) is True  # type: ignore[arg-type]
+
+        started = time.monotonic()
+        healthy = await check_db_health(_FakePool(_StalledCursor()), timeout_sec=0.05)  # type: ignore[arg-type]
+        elapsed = time.monotonic() - started
+        assert healthy is False
+        assert elapsed < 0.5

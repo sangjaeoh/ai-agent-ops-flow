@@ -6,7 +6,7 @@ import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
-from typing import Any, Protocol, TypeVar
+from typing import Any, Protocol, TypeVar, cast
 
 from fastmcp import FastMCP
 from fastmcp.tools.function_tool import FunctionTool
@@ -77,7 +77,7 @@ def make_traced_tool_decorator(
                     with suppress(ValueError):
                         trace_id_var.reset(token)
 
-            return _wrapper  # type: ignore[return-value]
+            return cast(F, _wrapper)
 
         return _decorator
 

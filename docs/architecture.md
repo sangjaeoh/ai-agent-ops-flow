@@ -87,12 +87,12 @@ flowchart LR
 - **이유**: 의도 라우터는 오분류와 지연만 늘리고, LLM 요약은 사내 규정 금액·수치를 왜곡할 위험이 있습니다. 체크포인터와 감사 로그에는 전체 원문을 남기고 모델 호출 시점에만 최근 8턴을 자릅니다.
 
 ### ADR-3: 비침투 관측성 (`structlog` · Prometheus · Langfuse)
-- **결정**: 전 서비스는 `structlog` JSON 로깅과 `X-Trace-Id` 전파를 쓰고, Langfuse 추적은 `app/ops/api/chat/sse.py` 진입점 한 곳에만 둡니다.
+- **결정**: `app/` 기반 서비스는 `structlog` JSON 로깅을, 독립 이미지인 `mcp-server`는 의존성 최소화를 위해 동일 JSON 스키마·마스킹 계약의 자체 포맷터(`McpJsonFormatter`)를 쓰고 전 서비스가 `X-Trace-Id`를 전파합니다. Langfuse 추적은 `app/ops/api/chat/sse.py` 진입점 한 곳에만 둡니다.
 - **이유**: 비즈니스 노드가 관측 SDK에 묶이지 않게 하고, Langfuse 미설정·장애 시에도 채팅 응답이 멈추지 않도록 fail-open No-Op로 격리했습니다.
 
 ### ADR-4: 경량 인프라 어댑터 유지
 - **결정**: `sse-starlette`, `prometheus-fastapi-instrumentator`, `redis-py Lock`, `Celery`/`FastStream`, `tenacity` 대신 얇은 자체 어댑터를 유지합니다.
-- **이유**: 각 라이브러리가 단일 SSE 락 해제 소유권, 격리된 메트릭 레지스트리, 비블로킹 CAS 락, 서비스 간 import 격리, 외부 호출 무재시도(0회) 계약과 충돌합니다.
+- **이유**: 각 라이브러리가 단일 SSE 락 해제 소유권, 격리된 메트릭 레지스트리, 비블로킹 CAS 락, 서비스 간 import 격리, 앱 계층 외부 호출 무재시도(0회) 계약과 충돌합니다.
 
 ### ADR-5: `psycopg_pool` 공식 예외 2경계
 - **결정**: `retrieval-service`와 LangGraph 체크포인터만 SQLAlchemy 대신 `psycopg_pool`을 직접 씁니다.
@@ -103,7 +103,7 @@ flowchart LR
 ## 4. 보안과 장애 대응 원칙
 
 ### 보안 경계
-- 스레드 IDOR과 HITL 무단 승인을 막기 위해 락 획득 전후로 체크포인트와 감사 로그의 `user_id`를 두 번 확인합니다(`403`).
+- 스레드 IDOR과 HITL 무단 승인을 막기 위해 `POST /api/v1/chat/stream`은 신규 스레드 선점 경합까지 차단하도록 락 획득 전후로 체크포인트와 감사 로그의 `user_id`를 두 번 확인(`403`)하고, `POST /api/v1/chat/resume`은 락 전 소유권 검증(`403`, 미존재 스레드 차단) 후 락 안에서 대기 승인 상태와 `approval_id`를 재검증(`409`)합니다.
 - `get_employee_profile`은 LLM 인자에서 사번을 빼고 서버가 `user_id`를 직접 넣습니다. 검색 문서는 `<untrusted_retrieved_data>` 태그로 감싸 프롬프트 인젝션과 분리합니다.
 - 웹훅은 허용 채널 allowlist, `follow_redirects=False`, HITL 승인 필수, SHA-256 `X-Idempotency-Key`로 SSRF와 중복 전송을 막습니다.
 - 내부 서비스 호출은 Bearer 토큰, 쓰기 API는 `X-Admin-Key`로 보호합니다. JSON 로그는 민감 키와 DSN을 `"[REDACTED]"`로 가리고, `APP_ENV=production`에서는 기본 시크릿이나 무인증 Redis가 설정되면 기동을 막습니다.
@@ -112,7 +112,7 @@ flowchart LR
 
 | 장애 상황 | 영향 범위 | 격리 및 복구 동작 |
 | :--- | :--- | :--- |
-| **주 LLM 오류 / 스트림 중 끊김** | 단일 채팅 턴 | 스트림 시작 전은 LiteLLM 폴백 모델로 전환, 중간 끊김은 `stream_interrupted` 오류 이벤트 송신 |
+| **주 LLM 오류 / 스트림 중 끊김** | 단일 채팅 턴 | 스트림 시작 전 비-타임아웃 429/5xx는 LiteLLM에서 1회 재시도 후, 타임아웃은 즉시 폴백 모델로 전환; 중간 끊김은 `stream_interrupted` 오류 이벤트 송신 |
 | **`Infinity` · `retrieval-service` 장애** | RAG 검색만 중단 | 일반 채팅·MCP·CRUD 정상 유지; RAG는 `RAG_SERVICE_UNAVAILABLE` Fail-Closed(추측 답변 차단) |
 | **RabbitMQ 장애** | 색인 지연 (CRUD 정상) | `outbox-relay`가 남은 배치를 반납하고 지수 백오프로 재시도 |
 | **Redis 장애 / 동일 스레드 경합** | 채팅 진입만 제어 | 장애 시 `503`, 동시 요청 시 `409`; 비정상 종료 시 120초 TTL 만료로 회수 |

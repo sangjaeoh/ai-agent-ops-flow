@@ -119,7 +119,7 @@ async def _invoke_read_tool(
                 "type": "tool_call",
             }
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - 도구 예외를 ToolMessage 오류로 격리
         logger.warning(
             "읽기 도구 '%s' 실행 중 예기치 않은 오류 발생: %s",
             tool_name,
@@ -193,7 +193,7 @@ async def _execute_approved_write_tool(
                     "type": "tool_call",
                 }
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - 도구 예외를 ToolMessage 오류로 격리
             logger.warning(
                 "승인된 쓰기 도구 '%s' 실행 실패 (재시도 안 함): %s",
                 tool_name,

@@ -211,7 +211,7 @@ class KnowledgeIndexer:
         if event.payload is None:
             raise NonRetryableConsumerError(SyncErrorCode.INVALID_EVENT_PAYLOAD, "UPSERT event is missing payload.")
 
-        # 1. 임베딩 전 워터마크 확인 (content_hash만으로 건너뛰지 않는다)
+        # INVARIANT: content_hash만으로 건너뛰지 않고 커밋된 워터마크로 구버전 여부를 판정한다.
         if await self._is_stale_pre_embed(event):
             logger.info(
                 "오래되었거나 중복된 UPSERT 임베딩 전 건너뜀: %s:%s v%d (rank=%d)",
@@ -228,7 +228,6 @@ class KnowledgeIndexer:
             )
             return
 
-        # 2. 청킹과 Kiwi 토크나이징을 전용 CPU 스레드 풀로 오프로딩
         if self._shutdown_event is not None and self._shutdown_event.is_set():
             raise RequeueMessageError("Graceful shutdown signaled before CPU chunking/tokenization.")
         canonical_text, chunk_meta = self._build_canonical_and_metadata(event)
@@ -245,7 +244,7 @@ class KnowledgeIndexer:
             ),
         )
 
-        # 3. DB 트랜잭션 밖에서 마이크로 배치 임베딩 호출
+        # INVARIANT: 임베딩 I/O는 DB 트랜잭션 밖에서 수행해 락·커넥션 점유를 최소화한다.
         vectors = await self._embed_in_micro_batches([c.content for c in tokenized_chunks])
         chunk_rows: list[dict[str, Any]] = [
             {
@@ -265,7 +264,6 @@ class KnowledgeIndexer:
             for chunk, vec in zip(tokenized_chunks, vectors, strict=True)
         ]
 
-        # 4. 직렬 쓰기 트랜잭션에서 버전 확인 뒤 청크 교체
         async with self._session_factory() as session, session.begin():
             committed_order = await lock_and_fetch_sync_watermark(
                 session,

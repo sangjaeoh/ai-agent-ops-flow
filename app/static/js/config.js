@@ -24,7 +24,7 @@ export function utf8ByteLength(text) {
   return textEncoder.encode(text || "").length;
 }
 
-// app.shared.contracts.events.KnowledgeSyncEvent 직렬화 크기를 200 KiB 한도 기준으로 추정한다.
+// app.shared.contracts.events.KnowledgeSyncEvent 직렬화 크기를 MAX_PAYLOAD_BYTES 기준으로 추정한다.
 export function estimateEventEnvelopeBytes({
   sourceType = "BOARD_POST",
   title = "",

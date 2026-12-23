@@ -330,7 +330,7 @@ class GuardedSseStreamRunner:
             await part_queue.put(("eof", None))
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - 그래프 예외를 SSE 오류 프레임으로 전달
             await part_queue.put(("error", exc))
 
     async def _check_abort_frame(
@@ -567,7 +567,7 @@ class GuardedSseStreamRunner:
             # Starlette/anyio 취소 스코프 안에서도 프로듀서 태스크가 한 번만 취소되고
             # 락 해제 전에 DB 풀 반환과 OTel trace_span 종료를 마치도록 제한 시간 동안 보호한다.
             with anyio.move_on_after(2.0, shield=True):
-                # part_queue(maxsize=32) 포화 데드락을 막기 위해 프로듀서 태스크를 먼저 취소한다.
+                # INVARIANT: part_queue 포화 데드락을 막기 위해 프로듀서 태스크를 먼저 취소한다.
                 await _cancel_task(stream_task)
                 await _cancel_task(get_task)
                 await _cancel_task(cancel_wait_task)

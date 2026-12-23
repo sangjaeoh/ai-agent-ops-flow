@@ -86,7 +86,7 @@ def register_common_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
         logger.error(
-            "Unhandled exception during %s %s: %s",
+            "처리되지 않은 HTTP 예외 발생 (%s %s): %s",
             request.method,
             request.url.path,
             exc,

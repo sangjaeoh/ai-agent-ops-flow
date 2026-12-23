@@ -31,7 +31,7 @@ class OpsBase(DeclarativeBase):
 
 class DomainOutbox(OpsBase):
     __tablename__ = "domain_outbox"
-    __mapper_args__ = {"eager_defaults": True}  # noqa: RUF012
+    __mapper_args__ = {"eager_defaults": True}  # noqa: RUF012 - SQLAlchemy 스텁 제약으로 ClassVar 불가
     __table_args__ = (
         CheckConstraint("source_type IN ('BOARD_POST', 'POLICY_DOC')", name="domain_outbox_source_type_check"),
         CheckConstraint("op_type IN ('UPSERT', 'DELETE')", name="domain_outbox_op_type_check"),

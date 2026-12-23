@@ -75,7 +75,7 @@ async def run_relay(
             try:
                 await pub.connect()
                 break
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - 초기 브로커 연결 실패 백오프 재시도
                 logger.warning(
                     "outbox-relay RabbitMQ 초기 연결 실패; %.1f초 후 재시도: %s",
                     backoff_sec,

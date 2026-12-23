@@ -1,10 +1,11 @@
 """공용 psycopg_pool 팩토리.
 
-retrieval-service의 768m 메모리 한도를 위해 이 모듈에서는 sqlalchemy를 임포트하지 않는다.
+retrieval-service의 SQLAlchemy 비의존 격리 원칙(ADR-5)을 지키기 위해 sqlalchemy를 임포트하지 않는다.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Mapping
 from typing import Any
@@ -102,7 +103,8 @@ def create_knowledge_pool(
 async def check_db_health(pool: AsyncConnectionPool[Any] | None, *, timeout_sec: float = 3.0) -> bool:
     if pool is None:
         return False
-    try:
+
+    async def _ping() -> bool:
         async with pool.connection(timeout=timeout_sec) as conn, conn.cursor() as cur:
             await cur.execute("SELECT 1 AS ok")
             row = await cur.fetchone()
@@ -111,6 +113,16 @@ async def check_db_health(pool: AsyncConnectionPool[Any] | None, *, timeout_sec:
             if isinstance(row, Mapping):
                 return bool(row.get("ok") == 1)
             return bool(row[0] == 1)
-    except (PsycopgError, PoolTimeout, OSError, TimeoutError) as exc:
+
+    try:
+        return await asyncio.wait_for(_ping(), timeout=timeout_sec)
+    except TimeoutError:
+        logger.warning(
+            "DB 헬스체크 타임아웃 (%.1f초 초과)",
+            timeout_sec,
+            extra={"event": "db_healthcheck_timeout"},
+        )
+        return False
+    except (PsycopgError, PoolTimeout, OSError) as exc:
         logger.warning("DB 헬스체크 실패: %s", exc, extra={"event": "db_healthcheck_failed"})
         return False

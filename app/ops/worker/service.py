@@ -215,7 +215,7 @@ class OutboxRelay:
             )
             await self._mark_dead_letter(job, str(size_exc))
             return True
-        except Exception as pub_exc:  # noqa: BLE001
+        except Exception as pub_exc:  # noqa: BLE001 - 브로커 발행 실패를 아웃박스 재시도로 격리
             self.last_batch_had_broker_error = True
             logger.warning(
                 "브로커 발행 실패 (outbox_id=%d, event_id=%s, retry=%d/%d): %s",

@@ -14,7 +14,7 @@ from app.ops.common.models import OpsBase
 
 class ChatAuditLog(OpsBase):
     __tablename__ = "chat_audit_logs"
-    __mapper_args__ = {"eager_defaults": True}  # noqa: RUF012
+    __mapper_args__ = {"eager_defaults": True}  # noqa: RUF012 - SQLAlchemy 스텁 제약으로 ClassVar 불가
     __table_args__ = (
         CheckConstraint("role IN ('user', 'assistant')", name="chat_audit_logs_role_check"),
         UniqueConstraint("thread_id", "turn_id", "role", name="chat_audit_logs_thread_id_turn_id_role_key"),

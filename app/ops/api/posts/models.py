@@ -10,7 +10,7 @@ from app.ops.common.models import OpsBase
 
 class BoardPost(OpsBase):
     __tablename__ = "board_posts"
-    __mapper_args__ = {"eager_defaults": True}  # noqa: RUF012
+    __mapper_args__ = {"eager_defaults": True}  # noqa: RUF012 - SQLAlchemy 스텁 제약으로 ClassVar 불가
     __table_args__ = (CheckConstraint("category IN ('NOTICE', 'QNA', 'OPS')", name="board_posts_category_check"),)
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)

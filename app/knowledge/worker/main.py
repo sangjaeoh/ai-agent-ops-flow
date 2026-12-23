@@ -85,7 +85,7 @@ async def run_worker(settings: KnowledgeWorkerSettings | None = None) -> None:
     )
 
     # 독립 컨슈머와 채널로 DELETE가 UPSERT 적체에 막히지 않게 분리한다.
-    # 임베딩 배치 타임아웃(30s)과 Docker stop_grace_period(40s) 사이에 맞춰 드레인 한도를 33s로 둔다.
+    # WHY: 진행 중인 임베딩 배치를 마치면서도 Docker stop_grace_period 안에 종료되도록 worker_drain_timeout_sec를 그 사이로 둔다.
     upsert_consumer = RabbitMQEventConsumer(
         cfg.rabbitmq_url,
         max_retries=cfg.broker_max_retries,
@@ -109,7 +109,7 @@ async def run_worker(settings: KnowledgeWorkerSettings | None = None) -> None:
                 await upsert_consumer.start(QUEUE_UPSERT, indexer.handle_event, prefetch_count=1)
                 await delete_consumer.start(QUEUE_DELETE, indexer.handle_event, prefetch_count=8)
                 break
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - 초기 브로커 연결 실패 백오프 재시도
                 logger.warning(
                     "rag-worker RabbitMQ 초기 연결 실패; %.1f초 후 재시도: %s",
                     backoff_sec,

@@ -90,7 +90,7 @@ class ObservabilityManager:
                 tracer_provider=TracerProvider(shutdown_on_exit=False),
             )
             self._public_key, self._enabled = pk, True
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - Langfuse SDK 장애 fail-open 격리
             logger.warning(
                 "Langfuse 클라이언트 초기화 실패; No-Op 모드로 전환: %s",
                 exc,
@@ -104,7 +104,7 @@ class ObservabilityManager:
     def create_trace_id(self) -> str:
         try:
             return Langfuse.create_trace_id()
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - Langfuse SDK 장애 fail-open 격리
             return uuid.uuid4().hex
 
     @contextmanager
@@ -131,7 +131,7 @@ class ObservabilityManager:
                 propagate_attributes(user_id=user_id, session_id=session_id, metadata=metadata, trace_name=name)
             )
             entered = True
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - Langfuse SDK 장애 fail-open 격리
             logger.warning(
                 "Langfuse trace_span 시작 실패 (fail-open): %s",
                 exc,
@@ -146,7 +146,7 @@ class ObservabilityManager:
                     if self._public_key
                     else LiteLLMAwareCallbackHandler()
                 )
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - Langfuse SDK 장애 fail-open 격리
                 logger.warning(
                     "LiteLLMAwareCallbackHandler 생성 실패 (fail-open): %s",
                     exc,
@@ -157,7 +157,7 @@ class ObservabilityManager:
         finally:
             try:
                 stack.close()
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - Langfuse SDK 장애 fail-open 격리
                 logger.warning(
                     "Langfuse trace_span 종료 실패 (fail-open): %s",
                     exc,
@@ -168,7 +168,7 @@ class ObservabilityManager:
         if self._enabled and self._client is not None:
             try:
                 getattr(self._client, method)()
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - Langfuse SDK 장애 fail-open 격리
                 logger.warning(
                     "Langfuse %s 실패 (fail-open): %s",
                     method,

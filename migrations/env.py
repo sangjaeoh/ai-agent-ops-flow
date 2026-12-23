@@ -7,10 +7,10 @@ from alembic import context
 from sqlalchemy import create_engine, event
 from sqlalchemy.pool import NullPool
 
-from app.ops.api.chat.models import ChatAuditLog as _ChatAuditLog  # noqa: F401
-from app.ops.api.employees.models import Employee as _Employee  # noqa: F401
-from app.ops.api.policies.models import PolicyDoc as _PolicyDoc  # noqa: F401
-from app.ops.api.posts.models import BoardPost as _BoardPost  # noqa: F401
+from app.ops.api.chat.models import ChatAuditLog as _ChatAuditLog  # noqa: F401 - OpsBase.metadata 테이블 등록용
+from app.ops.api.employees.models import Employee as _Employee  # noqa: F401 - OpsBase.metadata 테이블 등록용
+from app.ops.api.policies.models import PolicyDoc as _PolicyDoc  # noqa: F401 - OpsBase.metadata 테이블 등록용
+from app.ops.api.posts.models import BoardPost as _BoardPost  # noqa: F401 - OpsBase.metadata 테이블 등록용
 from app.ops.common.models import OpsBase
 from app.shared.db.sqlalchemy import to_sqlalchemy_psycopg_dsn
 

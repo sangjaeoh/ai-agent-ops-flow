@@ -11,7 +11,7 @@ from app.shared.contracts.enums import OpType, SourceType
 
 ROUTING_KEY_UPSERT = "ops.knowledge.upsert"
 ROUTING_KEY_DELETE = "ops.knowledge.delete"
-MAX_EVENT_PAYLOAD_BYTES = 204_800  # 200 KiB
+MAX_EVENT_PAYLOAD_BYTES = 200 * 1024
 
 
 class EventPayloadTooLargeError(ValueError):

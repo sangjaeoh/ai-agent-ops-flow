@@ -61,7 +61,6 @@ def resolve_migration_dsn(cli_dsn: str | None = None) -> str:
 
 
 async def _setup_langgraph_tables(dsn: str) -> None:
-    """전용 `autocommit=True` 커넥션에서 LangGraph Saver 테이블을 멱등 초기화한다."""
     async with await psycopg.AsyncConnection.connect(
         dsn,
         autocommit=True,
@@ -78,11 +77,7 @@ def _run_alembic_sync(
     *,
     migrations_dir: Path,
 ) -> list[str]:
-    """Alembic upgrade를 동기 실행한다(`asyncio.to_thread`에서 호출).
-
-    테스트 conftest가 `migrations.runner`를 임포트할 때 `sys.modules`에 `alembic`이
-    미리 올라가지 않도록 여기서 지연 임포트한다.
-    """
+    # WHY: 테스트 conftest가 migrations.runner를 임포트할 때 alembic이 미리 로드되지 않도록 지연 임포트한다.
     from alembic import command
     from alembic.config import Config
 

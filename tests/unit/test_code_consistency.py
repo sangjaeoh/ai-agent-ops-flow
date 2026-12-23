@@ -25,11 +25,6 @@ _SETTINGS_ROOTS: tuple[str, ...] = ("app", "migrations")
 _LOG_METHODS: frozenset[str] = frozenset({"debug", "info", "warning", "error", "exception", "critical"})
 _SNAKE_CASE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _KOREAN_CHAR_RE = re.compile(r"[가-힣]")
-_ENGLISH_LOG_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("app/shared/http/errors.py", "Unhandled exception during %s %s: %s"),
-    }
-)
 _BASE_SETTINGS_ALLOWED: frozenset[tuple[str, str]] = frozenset(
     {
         ("app/shared/runtime/config.py", "BaseServiceSettings"),
@@ -208,7 +203,7 @@ def _validate_log_message(call: ast.Call, rel_path: str) -> list[str]:
     if not (isinstance(msg_arg, ast.Constant) and isinstance(msg_arg.value, str)):
         return [f"{rel_path}:{call.lineno} logger message must be a constant format string"]
     msg = msg_arg.value
-    if _KOREAN_CHAR_RE.search(msg) is None and (rel_path, msg) not in _ENGLISH_LOG_ALLOWLIST:
+    if _KOREAN_CHAR_RE.search(msg) is None:
         return [f"{rel_path}:{call.lineno} logger message must follow Korean principle: {msg!r}"]
     return []
 
