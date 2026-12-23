@@ -13,6 +13,8 @@ ensure_root_on_sys_path()
 
 from scripts.eval.config import (
     DEFAULT_GOLDEN_SET_PATH,
+    HYBRID_HIT_AT_5_MIN_RATE,
+    HYBRID_MRR_MIN_RATE,
     NEGATIVE_ABSTENTION_MIN_RATE,
     REQUIRED_BUCKETS,
     SEARCH_MODES,
@@ -39,6 +41,8 @@ from scripts.eval.runner import main, run_retrieval_benchmarks
 
 __all__ = [
     "DEFAULT_GOLDEN_SET_PATH",
+    "HYBRID_HIT_AT_5_MIN_RATE",
+    "HYBRID_MRR_MIN_RATE",
     "NEGATIVE_ABSTENTION_MIN_RATE",
     "REQUIRED_BUCKETS",
     "ROOT_DIR",

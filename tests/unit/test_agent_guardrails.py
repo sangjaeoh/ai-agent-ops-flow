@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -21,6 +24,8 @@ from app.ops.api.chat.agent.state import AgentContext, AgentNode
 from app.ops.api.chat.agent.tools import (
     NO_RELEVANT_DOCUMENTS_SIGNAL,
     RAG_SERVICE_UNAVAILABLE_SIGNAL,
+    WRITE_TOOL_NAMES,
+    adapt_mcp_tools,
     bind_tool_context,
     get_tool_context,
     wrap_employee_profile_tool,
@@ -36,9 +41,21 @@ from app.shared.contracts.enums import RetrievalSignal, SearchMode, SourceType
 from app.shared.contracts.retrieval import SearchItem, SearchResponse
 from tests.helpers import FakeRetrievalClient, ScriptedChatModel
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+MCP_PYTHON = REPO_ROOT / "mcp_server" / ".venv" / "bin" / "python"
+
 
 class _DummyReadArgs(BaseModel):
     q: str = "ping"
+
+
+def _extract_tool_schema_dict(tool: Any) -> dict[str, Any]:
+    args_schema = getattr(tool, "args_schema", None)
+    if isinstance(args_schema, dict):
+        return args_schema
+    if isinstance(args_schema, type) and issubclass(args_schema, BaseModel):
+        return args_schema.model_json_schema()
+    return {}
 
 
 class TestTrimConversationWindowBoundarySafety:
@@ -98,6 +115,82 @@ class TestAgentTopologyAndBoundedReAct:
             "finalize_turn",
         ]
         assert PROMPT_VERSIONS == {"ops": "v1"}
+
+        compiled = build_ops_graph(
+            ModelRouter(OpsSettings(_env_file=None, mcp_enabled=False), chat_model=ScriptedChatModel()),
+            checkpointer=MemorySaver(),
+        )
+        node_keys = [k for k in compiled.nodes if not (isinstance(k, str) and k.startswith("__"))]
+        assert set(node_keys) == {n.value for n in AgentNode}
+        assert all(type(k) is str for k in node_keys)
+
+    def test_real_mcp_server_tools_auth_and_adapt_mcp_tools_idor_contract(self) -> None:
+        assert MCP_PYTHON.exists(), f"Expected independent mcp_server venv at {MCP_PYTHON}. Run 'make setup' first."
+        probe_script = (
+            "import asyncio, json\n"
+            "from mcp_server.core.config import McpServerSettings\n"
+            "from mcp_server.server import create_mcp_server\n"
+            "cfg = McpServerSettings(\n"
+            "    _env_file=None,\n"
+            "    app_env='local',\n"
+            '    webhook_channels_json=\'{"general_affairs":"","ops_alert":""}\',\n'
+            "    local_holidays_path='',\n"
+            ")\n"
+            "mcp = create_mcp_server(cfg)\n"
+            "assert mcp.auth is not None, 'MCP server must configure Bearer auth'\n"
+            "tools = asyncio.run(mcp.list_tools())\n"
+            "payload = {\n"
+            "    t.name: t.to_mcp_tool(name=t.name).input_schema\n"
+            "    for t in tools\n"
+            "}\n"
+            "print(json.dumps(payload, sort_keys=True))\n"
+        )
+        clean_env = {k: os.environ[k] for k in ("PATH", "HOME", "SYSTEMROOT") if k in os.environ}
+        clean_env["PYTHONPATH"] = str(REPO_ROOT)
+        probe = subprocess.run(
+            [str(MCP_PYTHON), "-c", probe_script],
+            cwd=str(REPO_ROOT),
+            env=clean_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert probe.returncode == 0, f"MCP contract probe failed:\nSTDOUT:\n{probe.stdout}\nSTDERR:\n{probe.stderr}"
+        real_schemas: dict[str, dict[str, Any]] = json.loads(probe.stdout.strip().splitlines()[-1])
+
+        expected_tool_names = {
+            "get_employee_profile",
+            "get_board_stats",
+            "list_active_policies",
+            "get_kr_holidays_and_workdays",
+            "send_team_webhook",
+        }
+        assert set(real_schemas.keys()) == expected_tool_names
+        assert WRITE_TOOL_NAMES <= set(real_schemas.keys())
+
+        async def _noop_mcp_tool(**_kwargs: Any) -> str:
+            return "{}"
+
+        raw_tools = [
+            StructuredTool(
+                name=name,
+                description=f"real schema tool {name}",
+                args_schema=schema,
+                coroutine=_noop_mcp_tool,
+            )
+            for name, schema in sorted(real_schemas.items())
+        ]
+        adapted = adapt_mcp_tools(raw_tools)
+        adapted_by_name = {t.name: t for t in adapted}
+        assert set(adapted_by_name.keys()) == expected_tool_names
+
+        for name, tool in adapted_by_name.items():
+            props = _extract_tool_schema_dict(tool).get("properties", {})
+            assert "emp_code" not in props, f"LLM-visible schema for '{name}' must strip emp_code (IDOR)"
+            assert "idempotency_key" not in props, f"LLM-visible schema for '{name}' must strip idempotency_key"
+
+        webhook_props = _extract_tool_schema_dict(adapted_by_name["send_team_webhook"]).get("properties", {})
+        assert webhook_props["channel_key"]["enum"] == ["general_affairs", "ops_alert"]
 
     async def test_max_iterations_cap_stops_loop_and_runs_tools_empty_fallback(self) -> None:
         calls_seen: list[str] = []

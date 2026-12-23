@@ -1,10 +1,17 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+_INITIAL_MIGRATION_REL = "migrations/versions/0001_v0_1_0_initial.py"
+_INITIAL_MIGRATION_SHA256 = "f43dadcc3a06beab78c21d385d7d2e02a08e72ddf5ef92bbc1fbee98f373e75e"
+_FORBIDDEN_UNIT_SKIP_MARKERS: frozenset[str] = frozenset({"skip", "skipif", "xfail"})
+_FORBIDDEN_UNIT_SKIP_CALLS: frozenset[str] = frozenset({"skip", "xfail"})
 
 _FUTURE_ROOTS: tuple[str, ...] = ("app", "mcp_server", "migrations", "scripts")
 _LOG_ROOTS: tuple[str, ...] = ("app", "mcp_server", "migrations")
@@ -253,6 +260,47 @@ def _base_name(expr: ast.expr) -> str | None:
     return None
 
 
+def _scan_unit_test_skip_violations(py_file: Path) -> list[str]:
+    rel_path = py_file.relative_to(REPO_ROOT).as_posix()
+    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    imported_pytest_marks: set[str] = set()
+    imported_pytest_funcs: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "pytest":
+            for alias in node.names:
+                local = alias.asname or alias.name
+                if alias.name == "mark":
+                    imported_pytest_marks.add(local)
+                elif alias.name in _FORBIDDEN_UNIT_SKIP_CALLS:
+                    imported_pytest_funcs.add(local)
+
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in _FORBIDDEN_UNIT_SKIP_MARKERS:
+            recv = node.value
+            is_pytest_mark = (
+                isinstance(recv, ast.Attribute)
+                and recv.attr == "mark"
+                and isinstance(recv.value, ast.Name)
+                and recv.value.id == "pytest"
+            )
+            is_direct_mark = isinstance(recv, ast.Name) and recv.id in imported_pytest_marks
+            if is_pytest_mark or is_direct_mark:
+                violations.append(f"{rel_path}:{node.lineno} forbidden unit test marker .{node.attr}")
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if (
+                isinstance(func, ast.Attribute)
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "pytest"
+                and func.attr in _FORBIDDEN_UNIT_SKIP_CALLS
+            ):
+                violations.append(f"{rel_path}:{node.lineno} forbidden unit test call pytest.{func.attr}()")
+            elif isinstance(func, ast.Name) and func.id in imported_pytest_funcs:
+                violations.append(f"{rel_path}:{node.lineno} forbidden unit test call {func.id}()")
+    return violations
+
+
 class TestCodeConsistency:
     def test_all_python_modules_start_with_future_annotations(self) -> None:
         """`app/`, `mcp_server/`, `migrations/`, `scripts/` 내 모든 비-`__init__.py` 파일이 `from __future__ import annotations`로 시작하는지 검증한다."""
@@ -308,3 +356,44 @@ class TestCodeConsistency:
 
         assert hasattr(ops_deps, "OptionalOpsSessionFactoryDep")
         assert callable(getattr(ops_deps, "get_optional_ops_session_factory", None))
+
+    def test_initial_migration_file_is_immutable(self) -> None:
+        """`AGENTS.md` §1 절대 무변경 파일(`0001_v0_1_0_initial.py`)이 수정·삭제·이동되지 않았음을 SHA-256으로 검증한다."""
+        mig_path = REPO_ROOT / _INITIAL_MIGRATION_REL
+        assert mig_path.is_file(), f"Missing immutable migration file: {_INITIAL_MIGRATION_REL}"
+        actual_sha256 = hashlib.sha256(mig_path.read_bytes()).hexdigest()
+        assert actual_sha256 == _INITIAL_MIGRATION_SHA256, (
+            f"Immutable migration modified ({_INITIAL_MIGRATION_REL}): {actual_sha256}"
+        )
+
+    def test_dotenv_secret_files_are_not_git_tracked(self) -> None:
+        """`.env` 및 `.env.example`을 제외한 `.env.*` 시크릿 파일이 git에 추적되지 않음을 검증한다."""
+        if not (REPO_ROOT / ".git").exists():
+            return
+        git_exe = shutil.which("git")
+        assert git_exe is not None, "Expected 'git' executable in repository with .git directory"
+        result = subprocess.run(
+            [git_exe, "ls-files"],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, f"git ls-files failed: {result.stderr}"
+        tracked_secrets = [
+            rel
+            for rel in result.stdout.splitlines()
+            if (name := Path(rel).name) == ".env" or (name.startswith(".env.") and name != ".env.example")
+        ]
+        assert tracked_secrets == [], f"Tracked dotenv secret files forbidden: {tracked_secrets}"
+
+    def test_unit_tests_forbid_skip_skipif_and_xfail(self) -> None:
+        """`tests/unit/` 내 `@pytest.mark.skip`/`skipif`/`xfail` 및 `pytest.skip()`/`xfail()` 무음 우회를 AST로 차단한다."""
+        unit_files = sorted((REPO_ROOT / "tests" / "unit").rglob("*.py"))
+        assert unit_files
+        violations: list[str] = []
+        for py_file in unit_files:
+            if "__pycache__" in py_file.parts:
+                continue
+            violations.extend(_scan_unit_test_skip_violations(py_file))
+        assert violations == [], f"Forbidden skip/skipif/xfail usage in tests/unit: {violations}"

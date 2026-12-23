@@ -178,20 +178,20 @@ class TestServiceFailClosedMatrix:
         with pytest.raises(RuntimeError, match="MIGRATION_DB_DSN"):
             validate_migration_dsn(mig_prod, "postgresql://postgres:postgres@postgres:5432/ops_flow")
 
-        if MCP_PYTHON.exists():
-            res = subprocess.run(
-                [
-                    str(MCP_PYTHON),
-                    "-c",
-                    "from mcp_server.core.config import McpServerSettings, validate_mcp_settings; validate_mcp_settings(McpServerSettings(_env_file=None))",
-                ],
-                cwd=str(ROOT_DIR),
-                env={**os.environ, "APP_ENV": "prod"},
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            assert res.returncode != 0
+        assert MCP_PYTHON.exists(), f"Expected independent mcp_server venv at {MCP_PYTHON}. Run 'make setup' first."
+        res = subprocess.run(
+            [
+                str(MCP_PYTHON),
+                "-c",
+                "from mcp_server.core.config import McpServerSettings, validate_mcp_settings; validate_mcp_settings(McpServerSettings(_env_file=None))",
+            ],
+            cwd=str(ROOT_DIR),
+            env={**os.environ, "APP_ENV": "prod"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res.returncode != 0
 
 
 class TestRuntimeContractsComposeAndStaticHygiene:
@@ -372,17 +372,17 @@ class TestRuntimeContractsComposeAndStaticHygiene:
             for sink in forbidden_dom_sinks:
                 assert sink not in content, f"Forbidden DOM sink '{sink}' found in {file_path}"
 
-        if MCP_PYTHON.exists():
-            probe = subprocess.run(
-                [
-                    str(MCP_PYTHON),
-                    "-c",
-                    "import json; from mcp_server.tools.rdb import ALLOWED_BOARD_CATEGORIES; print(json.dumps(sorted(ALLOWED_BOARD_CATEGORIES)))",
-                ],
-                cwd=str(ROOT_DIR),
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            assert probe.returncode == 0
-            assert json.loads(probe.stdout) == sorted(get_args(PostCategory))
+        assert MCP_PYTHON.exists(), f"Expected independent mcp_server venv at {MCP_PYTHON}. Run 'make setup' first."
+        probe = subprocess.run(
+            [
+                str(MCP_PYTHON),
+                "-c",
+                "import json; from mcp_server.tools.rdb import ALLOWED_BOARD_CATEGORIES; print(json.dumps(sorted(ALLOWED_BOARD_CATEGORIES)))",
+            ],
+            cwd=str(ROOT_DIR),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert probe.returncode == 0
+        assert json.loads(probe.stdout) == sorted(get_args(PostCategory))

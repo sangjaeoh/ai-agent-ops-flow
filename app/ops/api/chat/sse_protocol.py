@@ -4,7 +4,7 @@ import json
 import logging
 from contextlib import suppress
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import anyio
 import httpx
@@ -34,7 +34,10 @@ _STREAM_INTERRUPTION_ERRORS = (
 _RETRYABLE_UPSTREAM_HTTP_STATUSES: frozenset[int] = frozenset({408, 429, 500, 502, 503, 504})
 
 
-def format_sse(event: str, payload: dict[str, Any]) -> str:
+SseEventName = Literal["status", "token", "sources", "approval_required", "done", "error"]
+
+
+def format_sse(event: SseEventName, payload: dict[str, Any]) -> str:
     # NaN이나 Infinity가 SSE JSON을 깨뜨리지 않도록 allow_nan=False를 유지한다.
     return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False, allow_nan=False)}\n\n"
 

@@ -6,13 +6,17 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   quality:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -28,26 +32,62 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Sync root virtual environment
-        run: uv sync --frozen
+      - name: Sync root and isolated mcp_server virtual environments
+        run: make setup
 
-      - name: Sync isolated mcp_server virtual environment
-        run: uv sync --directory mcp_server --frozen --no-install-project --no-dev
+      - name: Run lockfile parity and full static/unit/frontend checks
+        run: make lock-check && make check
 
-      - name: Verify lockfile parity
-        run: make lock-check
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Lint with Ruff
-        run: make lint
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
 
-      - name: Check formatting with Ruff
-        run: make format-check
+      - name: Sync root and isolated mcp_server virtual environments
+        run: make setup
 
-      - name: Static type check with mypy
-        run: make typecheck
+      - name: Start Postgres, Redis, and RabbitMQ via Docker Compose
+        env:
+          APP_ENV: local
+        run: docker compose up -d --build --wait postgres redis rabbitmq
 
-      - name: Run unit tests and import isolation probes
-        run: make test-unit
+      - name: Wait for Postgres ops_flow_test TCP readiness
+        run: |
+          uv run python -c "
+          import time, psycopg
+          dsn = 'postgresql://ops_api_rw:ops_rw_pass@127.0.0.1:5432/ops_flow_test'
+          deadline = time.monotonic() + 30.0
+          last_err = None
+          while time.monotonic() < deadline:
+              try:
+                  with psycopg.connect(dsn, connect_timeout=2) as conn:
+                      conn.execute('SELECT 1')
+                  print('ops_flow_test TCP readiness verified.')
+                  break
+              except Exception as exc:
+                  last_err = exc
+                  time.sleep(1.0)
+          else:
+              raise SystemExit(f'Postgres ops_flow_test not ready within 30s: {last_err}')
+          "
 
-      - name: Run frontend unit tests
-        run: make test-frontend
+      - name: Run integration test suite
+        env:
+          APP_ENV: local
+        run: make test-int
+
+      - name: Dump infrastructure container logs on failure
+        if: failure()
+        run: docker compose logs --tail=80 postgres redis rabbitmq
+
+      - name: Tear down Docker Compose infrastructure
+        if: always()
+        run: docker compose down -v

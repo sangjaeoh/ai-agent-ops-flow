@@ -40,7 +40,8 @@ def _format_retrieval_section(ret: dict[str, Any]) -> list[str]:
     g = ret["gates"]
     lines.append(
         f"  Gate => {'PASS' if g['pass'] else 'FAIL'} "
-        f"(Hit@5>={g['hybrid_hit_ge_vector']}, MRR>={g['hybrid_mrr_ge_vector']}, "
+        f"(Hit@5>=vec:{g['hybrid_hit_ge_vector']}, MRR>=vec:{g['hybrid_mrr_ge_vector']}, "
+        f"Hit@5>=floor:{g['hybrid_hit_ge_floor']}, MRR>=floor:{g['hybrid_mrr_ge_floor']}, "
         f"NegAbst>=80%:{g['negative_abstention_ge_80pct']})"
     )
     return lines

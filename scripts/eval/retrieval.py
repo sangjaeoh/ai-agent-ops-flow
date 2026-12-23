@@ -7,6 +7,8 @@ from typing import Any
 from app.ops.api.infra.retrieval_client import RetrievalClient
 from app.shared.contracts.retrieval import SearchResponse
 from scripts.eval.config import (
+    HYBRID_HIT_AT_5_MIN_RATE,
+    HYBRID_MRR_MIN_RATE,
     NEGATIVE_ABSTENTION_MIN_RATE,
     REQUIRED_BUCKETS,
     SEARCH_MODES,
@@ -119,14 +121,20 @@ def summarize_retrieval_mode(
 def evaluate_retrieval_gates(mode_summaries: dict[str, dict[str, Any]]) -> dict[str, Any]:
     vec = mode_summaries["vector"]
     hyb = mode_summaries["hybrid_rerank"]
-    hit_pass = float(hyb["hit_at_5"]) >= float(vec["hit_at_5"])
-    mrr_pass = float(hyb["mrr"]) >= float(vec["mrr"])
+    hyb_hit = float(hyb["hit_at_5"])
+    hyb_mrr = float(hyb["mrr"])
+    hit_pass = hyb_hit >= float(vec["hit_at_5"])
+    mrr_pass = hyb_mrr >= float(vec["mrr"])
+    hit_floor_pass = hyb_hit >= HYBRID_HIT_AT_5_MIN_RATE
+    mrr_floor_pass = hyb_mrr >= HYBRID_MRR_MIN_RATE
     neg_pass = float(hyb["negative_abstention"]) >= NEGATIVE_ABSTENTION_MIN_RATE
     return {
         "hybrid_hit_ge_vector": hit_pass,
         "hybrid_mrr_ge_vector": mrr_pass,
+        "hybrid_hit_ge_floor": hit_floor_pass,
+        "hybrid_mrr_ge_floor": mrr_floor_pass,
         "negative_abstention_ge_80pct": neg_pass,
-        "pass": hit_pass and mrr_pass and neg_pass,
+        "pass": hit_pass and mrr_pass and hit_floor_pass and mrr_floor_pass and neg_pass,
     }
 
 

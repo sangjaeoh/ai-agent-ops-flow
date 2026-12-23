@@ -278,7 +278,7 @@ async def test_mcp_readonly_views_3_tools_and_base_table_42501_isolation(
             "list_active_policies",
             "get_kr_holidays_and_workdays",
             "send_team_webhook",
-        }.issubset(by_name.keys())
+        } == set(by_name.keys())
 
         emp_raw = await by_name["get_employee_profile"].ainvoke({"emp_code": "EMP-001"})
         emp_data = json.loads(emp_raw[0]["text"])

@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+from typing import Any, get_args
+
 import httpx
 import pytest
 from fastapi import FastAPI
+from fastapi.routing import APIRoute
 
+from app.knowledge.api.main import create_retrieval_app
+from app.knowledge.common.config import RetrievalSettings
+from app.ops.api.chat.sse_protocol import SseEventName
 from app.ops.api.core.auth import get_current_user, require_admin_key, validate_auth_settings
 from app.ops.api.main import create_app
 from app.ops.common.config import OpsSettings
@@ -22,6 +28,44 @@ from app.shared.contracts.events import (
     serialize_event_checked,
 )
 from app.shared.http.errors import ApiError, register_common_error_handlers
+from app.shared.http.middleware import SecurityHeadersMiddleware
+
+
+def _collect_recursive_dep_names(dependant: Any) -> set[str]:
+    names: set[str] = set()
+    for dep in dependant.dependencies:
+        if dep.call is not None:
+            names.add(getattr(dep.call, "__name__", repr(dep.call)))
+        names.update(_collect_recursive_dep_names(dep))
+    return names
+
+
+def _collect_api_route_deps(app: FastAPI) -> dict[tuple[str, str], set[str]]:
+    found: dict[tuple[str, str], set[str]] = {}
+
+    def _register(route: APIRoute, path: str, dependant: Any) -> None:
+        deps = _collect_recursive_dep_names(dependant)
+        for method in sorted(route.methods or ()):
+            if method in {"HEAD", "OPTIONS"}:
+                continue
+            found[(method, path)] = deps
+
+    def _walk(routes: list[Any], prefix: str = "") -> None:
+        for route in routes:
+            if isinstance(route, APIRoute):
+                _register(route, prefix + route.path, route.dependant)
+            elif hasattr(route, "effective_candidates"):
+                for ctx in route.effective_candidates():
+                    orig = getattr(ctx, "original_route", None)
+                    if isinstance(orig, APIRoute):
+                        eff_dep = getattr(ctx, "dependant", None) or orig.dependant
+                        _register(orig, getattr(ctx, "path", prefix + orig.path), eff_dep)
+            elif hasattr(route, "original_router"):
+                sub_prefix = prefix + getattr(getattr(route, "include_context", None), "prefix", "")
+                _walk(list(route.original_router.routes), sub_prefix)
+
+    _walk(list(app.routes))
+    return found
 
 
 class TestSharedEventsAndContent:
@@ -209,3 +253,60 @@ class TestAuthAndFailClosed:
                 resp = await client.get(f"/api/v1/chat/history/{'t' * 65}")
         assert resp.status_code == 422
         assert resp.json()["code"] == "validation_error"
+
+    def test_all_api_routes_auth_dependencies_csp_middleware_and_sse_contract(self) -> None:
+        ops_app = create_app(
+            settings=OpsSettings(_env_file=None, app_env="local"),
+            open_db_pool=False,
+            open_redis=False,
+        )
+        ops_routes = _collect_api_route_deps(ops_app)
+        expected_ops_guards: dict[tuple[str, str], set[str]] = {
+            ("GET", "/"): set(),
+            ("GET", "/health"): set(),
+            ("GET", "/ready"): set(),
+            ("GET", "/metrics"): set(),
+            ("GET", "/api/v1/posts"): set(),
+            ("GET", "/api/v1/policies"): set(),
+            ("GET", "/api/v1/rag/sync-status"): set(),
+            ("POST", "/api/v1/chat/stream"): {"get_current_user", "require_not_draining"},
+            ("POST", "/api/v1/chat/resume"): {"get_current_user", "require_not_draining"},
+            ("GET", "/api/v1/chat/history/{thread_id}"): {"get_current_user"},
+            ("POST", "/api/v1/posts"): {"require_admin_key"},
+            ("PUT", "/api/v1/posts/{post_id}"): {"require_admin_key"},
+            ("DELETE", "/api/v1/posts/{post_id}"): {"require_admin_key"},
+            ("POST", "/api/v1/policies"): {"require_admin_key"},
+            ("DELETE", "/api/v1/policies/{doc_code}"): {"require_admin_key"},
+        }
+        assert set(ops_routes.keys()) == set(expected_ops_guards.keys())
+        for route_key, required_deps in expected_ops_guards.items():
+            assert required_deps <= ops_routes[route_key], (
+                f"Route {route_key} missing required dependencies {required_deps - ops_routes[route_key]}"
+            )
+        assert any(m.cls is SecurityHeadersMiddleware for m in ops_app.user_middleware)
+
+        ret_app = create_retrieval_app(
+            settings=RetrievalSettings(_env_file=None, app_env="local"),
+            open_db_pool=False,
+        )
+        ret_routes = _collect_api_route_deps(ret_app)
+        expected_ret_guards: dict[tuple[str, str], set[str]] = {
+            ("GET", "/health"): set(),
+            ("GET", "/ready"): set(),
+            ("POST", "/v1/search"): {"require_internal_token"},
+            ("GET", "/v1/sync-status"): {"require_internal_token"},
+        }
+        assert set(ret_routes.keys()) == set(expected_ret_guards.keys())
+        for route_key, required_deps in expected_ret_guards.items():
+            assert required_deps <= ret_routes[route_key], (
+                f"Retrieval route {route_key} missing required dependencies {required_deps - ret_routes[route_key]}"
+            )
+
+        assert set(get_args(SseEventName)) == {
+            "status",
+            "token",
+            "sources",
+            "approval_required",
+            "done",
+            "error",
+        }

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 from urllib.parse import quote, urlparse, urlunparse
@@ -171,6 +172,11 @@ def _resolve_rabbitmq_test_url() -> str:
     return f"amqp://{user}:{password}@localhost:{_default_rabbitmq_port()}/ops_flow_test"
 
 
+_RABBITMQ_MGMT_TRANSIENT_STATUSES: frozenset[int] = frozenset({500, 502, 503, 504})
+_RABBITMQ_MGMT_MAX_ATTEMPTS = 8
+_RABBITMQ_MGMT_DEADLINE_SEC = 20.0
+
+
 def _ensure_rabbitmq_test_vhost(amqp_url: str) -> None:
     """Idempotently create the isolated RabbitMQ test vhost via Management HTTP API (15672)."""
     parsed = urlparse(amqp_url)
@@ -183,22 +189,46 @@ def _ensure_rabbitmq_test_vhost(amqp_url: str) -> None:
     vhost_quoted = quote(vhost, safe="")
     user_quoted = quote(user, safe="")
 
+    deadline = time.monotonic() + _RABBITMQ_MGMT_DEADLINE_SEC
+    last_error: str | None = None
+
     with httpx.Client(auth=(user, password), timeout=5.0) as client:
-        vhost_resp = client.put(f"{mgmt_base}/vhosts/{vhost_quoted}")
-        if vhost_resp.status_code not in (200, 201, 204):
-            raise RuntimeError(
-                f"Failed to ensure RabbitMQ test vhost '{vhost}' via Management API: "
-                f"HTTP {vhost_resp.status_code} {vhost_resp.text}"
-            )
-        perm_resp = client.put(
-            f"{mgmt_base}/permissions/{vhost_quoted}/{user_quoted}",
-            json={"configure": ".*", "write": ".*", "read": ".*"},
-        )
-        if perm_resp.status_code not in (200, 201, 204):
-            raise RuntimeError(
-                f"Failed to grant RabbitMQ permissions on vhost '{vhost}' for '{user}': "
-                f"HTTP {perm_resp.status_code} {perm_resp.text}"
-            )
+        for attempt in range(_RABBITMQ_MGMT_MAX_ATTEMPTS):
+            try:
+                vhost_resp = client.put(f"{mgmt_base}/vhosts/{vhost_quoted}")
+                if vhost_resp.status_code not in (200, 201, 204):
+                    msg = (
+                        f"Failed to ensure RabbitMQ test vhost '{vhost}' via Management API: "
+                        f"HTTP {vhost_resp.status_code} {vhost_resp.text}"
+                    )
+                    if vhost_resp.status_code in _RABBITMQ_MGMT_TRANSIENT_STATUSES:
+                        last_error = msg
+                    else:
+                        raise RuntimeError(msg)
+                else:
+                    perm_resp = client.put(
+                        f"{mgmt_base}/permissions/{vhost_quoted}/{user_quoted}",
+                        json={"configure": ".*", "write": ".*", "read": ".*"},
+                    )
+                    if perm_resp.status_code in (200, 201, 204):
+                        return
+                    msg = (
+                        f"Failed to grant RabbitMQ permissions on vhost '{vhost}' for '{user}': "
+                        f"HTTP {perm_resp.status_code} {perm_resp.text}"
+                    )
+                    if perm_resp.status_code in _RABBITMQ_MGMT_TRANSIENT_STATUSES:
+                        last_error = msg
+                    else:
+                        raise RuntimeError(msg)
+            except httpx.HTTPError as exc:
+                last_error = f"RabbitMQ Management API request failed for vhost '{vhost}': {exc}"
+
+            remaining = deadline - time.monotonic()
+            if attempt + 1 >= _RABBITMQ_MGMT_MAX_ATTEMPTS or remaining <= 0:
+                break
+            time.sleep(min(0.5 * (1.5**attempt), 3.0, remaining))
+
+    raise RuntimeError(last_error or f"Failed to ensure RabbitMQ test vhost '{vhost}'")
 
 
 @pytest.fixture(scope="session")

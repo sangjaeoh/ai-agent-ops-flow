@@ -12,6 +12,8 @@ from app.shared.contracts.enums import RetrievalSignal, SearchMode, SourceType
 from app.shared.contracts.retrieval import SearchItem, SearchResponse
 from scripts.eval_benchmark import (
     DEFAULT_GOLDEN_SET_PATH,
+    HYBRID_HIT_AT_5_MIN_RATE,
+    HYBRID_MRR_MIN_RATE,
     NEGATIVE_ABSTENTION_MIN_RATE,
     REQUIRED_BUCKETS,
     SEARCH_MODES,
@@ -60,6 +62,8 @@ def _make_item(doc_key: str) -> SearchItem:
 class TestRagEvalBenchmark:
     def test_golden_set_and_url_resolution(self, monkeypatch: pytest.MonkeyPatch) -> None:
         assert NEGATIVE_ABSTENTION_MIN_RATE == 0.80
+        assert HYBRID_HIT_AT_5_MIN_RATE == 0.80
+        assert HYBRID_MRR_MIN_RATE == 0.70
         assert SEARCH_MODES == (SearchMode.VECTOR, SearchMode.LEXICAL, SearchMode.HYBRID_RERANK)
 
         queries = load_golden_set(DEFAULT_GOLDEN_SET_PATH)
@@ -131,6 +135,18 @@ class TestRagEvalBenchmark:
             }
         )
         assert fail_gates["pass"] is False
+
+        collapse_gates = evaluate_retrieval_gates(
+            {
+                "vector": {"hit_at_5": 0.0, "mrr": 0.0, "negative_abstention": 1.0},
+                "hybrid_rerank": {"hit_at_5": 0.0, "mrr": 0.0, "negative_abstention": 1.0},
+            }
+        )
+        assert collapse_gates["hybrid_hit_ge_vector"] is True
+        assert collapse_gates["hybrid_mrr_ge_vector"] is True
+        assert collapse_gates["hybrid_hit_ge_floor"] is False
+        assert collapse_gates["hybrid_mrr_ge_floor"] is False
+        assert collapse_gates["pass"] is False
 
     async def test_run_retrieval_benchmark_and_runner(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from scripts.eval import retrieval as retrieval_mod

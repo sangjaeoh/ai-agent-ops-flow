@@ -202,8 +202,8 @@ class TestTraceIdMiddlewareSecurityHeadersAndEightMetrics:
 
 
 class TestMcpServerLoggingAndDbParity:
-    @pytest.mark.skipif(not MCP_PYTHON.exists(), reason="mcp_server/.venv is not installed")
     def test_mcp_server_log_formatter_trace_id_and_db_parity(self) -> None:
+        assert MCP_PYTHON.exists(), f"Expected independent mcp_server venv at {MCP_PYTHON}. Run 'make setup' first."
         from app.shared.db import sqlalchemy as shared_sqlalchemy
         from app.shared.runtime import config as shared_config
         from app.shared.runtime import logging as shared_logging

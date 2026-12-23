@@ -30,6 +30,8 @@ REQUIRED_BUCKETS: tuple[str, ...] = (
 
 SEARCH_MODES: tuple[SearchMode, ...] = (SearchMode.VECTOR, SearchMode.LEXICAL, SearchMode.HYBRID_RERANK)
 NEGATIVE_ABSTENTION_MIN_RATE = 0.80
+HYBRID_HIT_AT_5_MIN_RATE = 0.80
+HYBRID_MRR_MIN_RATE = 0.70
 
 
 class GoldenQuery(BaseModel):

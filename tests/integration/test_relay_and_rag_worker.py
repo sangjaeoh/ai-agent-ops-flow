@@ -23,12 +23,15 @@ from app.ops.common.config import RelaySettings
 from app.ops.worker.main import run_relay
 from app.ops.worker.service import OutboxRelay
 from app.shared.broker.protocol import (
+    DELETE_RETRY_TTL_MS,
+    DELIVERY_LIMIT,
     EXCHANGE_KNOWLEDGE_EVENTS,
     QUEUE_DELETE,
     QUEUE_DELETE_RETRY,
     QUEUE_DLQ,
     QUEUE_UPSERT,
     QUEUE_UPSERT_RETRY,
+    UPSERT_RETRY_TTL_MS,
     DeliveryContext,
 )
 from app.shared.broker.rabbitmq import RabbitMQEventConsumer, RabbitMQEventPublisher, declare_knowledge_topology
@@ -638,15 +641,53 @@ async def test_rabbit_topology_delivery_limit_dlx_and_delete_retry_ttl(clean_rab
     user = parsed.username or os.environ.get("RABBITMQ_DEFAULT_USER", "ops_flow")
     password = parsed.password or os.environ.get("RABBITMQ_DEFAULT_PASS", "ops_flow_pass")
     vhost_q = quote(parsed.path.lstrip("/") or "ops_flow_test", safe="")
-    mgmt_base = f"http://{host}:{int(os.environ.get('RABBITMQ_MGMT_PORT', '15672'))}/api"
+    mgmt_port = int(os.environ.get("RABBITMQ_MGMT_HOST_PORT") or os.environ.get("RABBITMQ_MGMT_PORT") or "15672")
+    mgmt_base = f"http://{host}:{mgmt_port}/api"
+
+    expected_queue_args: dict[str, dict[str, Any]] = {
+        QUEUE_DLQ: {"x-queue-type": "quorum"},
+        QUEUE_UPSERT: {
+            "x-queue-type": "quorum",
+            "x-delivery-limit": DELIVERY_LIMIT,
+            "x-dead-letter-exchange": "",
+            "x-dead-letter-routing-key": QUEUE_DLQ,
+            "x-dead-letter-strategy": "at-least-once",
+            "x-overflow": "reject-publish",
+        },
+        QUEUE_DELETE: {
+            "x-queue-type": "quorum",
+            "x-delivery-limit": DELIVERY_LIMIT,
+            "x-dead-letter-exchange": "",
+            "x-dead-letter-routing-key": QUEUE_DLQ,
+            "x-dead-letter-strategy": "at-least-once",
+            "x-overflow": "reject-publish",
+        },
+        QUEUE_UPSERT_RETRY: {
+            "x-queue-type": "quorum",
+            "x-message-ttl": UPSERT_RETRY_TTL_MS,
+            "x-dead-letter-exchange": "",
+            "x-dead-letter-routing-key": QUEUE_UPSERT,
+            "x-dead-letter-strategy": "at-least-once",
+            "x-overflow": "reject-publish",
+        },
+        QUEUE_DELETE_RETRY: {
+            "x-queue-type": "quorum",
+            "x-message-ttl": DELETE_RETRY_TTL_MS,
+            "x-dead-letter-exchange": "",
+            "x-dead-letter-routing-key": QUEUE_DELETE,
+            "x-dead-letter-strategy": "at-least-once",
+            "x-overflow": "reject-publish",
+        },
+    }
 
     async with httpx.AsyncClient(auth=(user, password), timeout=5.0) as client:
         assert (await client.get(f"{mgmt_base}/exchanges/{vhost_q}/{EXCHANGE_KNOWLEDGE_EVENTS}")).json()[
             "type"
         ] == "topic"
-        for q_name in (QUEUE_DLQ, QUEUE_UPSERT, QUEUE_DELETE, QUEUE_UPSERT_RETRY, QUEUE_DELETE_RETRY):
+        for q_name, expected_args in expected_queue_args.items():
             q_data = (await client.get(f"{mgmt_base}/queues/{vhost_q}/{q_name}")).json()
             assert q_data["type"] == "quorum" and q_data["durable"] is True
+            assert q_data["arguments"] == expected_args
 
     conn = await aio_pika.connect_robust(clean_rabbitmq_test_vhost, timeout=5.0)
     try:
