@@ -1,14 +1,46 @@
+# Local caches, virtualenvs & bytecode
 .venv
+venv
 .cache
-.mypy_cache
-.pytest_cache
-.ruff_cache
-__pycache__
-*.py[cod]
-.DS_Store
-.env
-.env.*
+**/.mypy_cache
+**/.pytest_cache
+**/.ruff_cache
+**/__pycache__
+**/*.py[cod]
+**/*$py.class
+.coverage
+.coverage.*
+coverage.xml
+htmlcov
+build
+dist
+**/*.egg-info
+**/*.log
+
+# Environment & secrets
+**/.env
+**/.env.*
+
+# OS / IDE / Git / CI
+**/.DS_Store
+**/Thumbs.db
+**/*.swp
+**/*.swo
+**/*~
+.idea
+.vscode
 .git
+.gitignore
+.gitattributes
+.dockerignore
+.github
+
+# Non-runtime project files & other build contexts
+README.md
+AGENTS.md
+Makefile
+docker-compose*.yml
+docker-compose*.yaml
 docker
 docs
 data

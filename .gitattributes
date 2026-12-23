@@ -1,0 +1,5 @@
+# Ensure Linux-mounted shell scripts keep LF line endings across platforms
+*.sh text eol=lf
+
+# Binary font assets
+*.woff2 binary

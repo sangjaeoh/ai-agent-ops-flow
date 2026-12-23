@@ -9,13 +9,27 @@ __pycache__/
 *.py[cod]
 *$py.class
 .coverage
+.coverage.*
+coverage.xml
 htmlcov/
+build/
+dist/
+*.egg-info/
+*.log
 
 # Environment & secrets
 .env
-.env.local
+.env.*
+!.env.example
+docker-compose.override.yml
+docker-compose.override.yaml
 
-# OS / IDE
+# OS / IDE / local agent settings
 .DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
 .idea/
 .vscode/
+**/.claude/settings.local.json
