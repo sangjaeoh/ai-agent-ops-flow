@@ -52,7 +52,7 @@ flowchart LR
 1. **4+2 하이브리드 DB 계층 & PgBouncer 무분기 호환**: 업무·워커·뷰 조회 4개 서비스(`api`, `outbox-relay`, `rag-worker`, `mcp-server`)를 **SQLAlchemy 2.0 Async (`postgresql+psycopg://`)**로 표준화하고, 3채널 Hybrid RAG RRF CTE(`retrieval-service`)와 LangGraph Checkpointer 풀 2곳만 공식 `psycopg_pool` 예외로 유지합니다. 전 서비스 `prepare_threshold=None`으로 PgBouncer Transaction Pooling과 코드 분기 없이 호환됩니다.
 2. **Alembic + LangGraph + 3-Role 공존 부트스트랩**: `python -m migrations.runner` 단일 진입점이 `pg_advisory_lock` 하에 레거시 v4.0 자동 스탬프 → Alembic `upgrade("head")` (`SET LOCAL lock_timeout='5s'`) → `AsyncPostgresSaver.setup()` → 3-Role `GRANT` 및 `ops.alembic_version` `REVOKE ALL`(`SQLSTATE 42501`)을 원자적으로 조율합니다.
 3. **5노드 Bounded ReAct + 경계 안전 슬라이딩 윈도우 + 단일 `ops-chat`**: `prepare_turn` → `agent_reasoner` ↔ `execute_read_tools` / `execute_write_tool(HITL)` → `finalize_turn` 5노드 단일 ReAct + Native Tool Calling 구조로 통합했습니다. 세션 원문은 `AsyncPostgresSaver`와 `ops.chat_audit_logs`에 보존하되, 모델 호출 시 `trim_conversation_window(messages, max_turns=8)`로 `HumanMessage` 경계·`AIMessage(tool_calls)`+`ToolMessage` 쌍·진행 중 HITL 턴을 무손실 유지합니다.
-4. **전 서비스 100% JSON 구조화 로깅 · Prometheus 8종 지표 · 비침투 Langfuse v5 어댑터**: `structlog.stdlib.ProcessorFormatter` 어댑터와 `mcp_server/core/logging.py`(`McpJsonFormatter`)가 전 5개 앱 서비스 부팅 첫 줄부터 민감 키·DSN 마스킹된 JSON 로그를 출력합니다. `api`는 REST·SSE·TTFT 3종 Histogram(`GET /metrics`, 총 8종 지표)을 제공하고, `app/ops/api/infra/observability.py`(~166줄)는 `app/ops/api/chat/sse.py` 진입점 1곳에서만 `obs.trace_span(...)`으로 호출되는 비침투 Langfuse v5 어댑터로 동작합니다(비즈니스 코드 내 `observed_span` `0건`).
+4. **전 서비스 100% JSON 구조화 로깅 · Prometheus 8종 지표 · 비침투 Langfuse v5 어댑터**: `structlog.stdlib.ProcessorFormatter` 어댑터와 `mcp_server/core/logging.py`(`McpJsonFormatter`)가 전 5개 앱 서비스 부팅 첫 줄부터 민감 키·DSN 마스킹된 JSON 로그를 출력합니다. `api`는 REST·SSE·TTFT 3종 Histogram(`GET /metrics`, 총 8종 지표)을 제공하고, `app/ops/api/infra/observability.py`는 `app/ops/api/chat/sse.py` 진입점 1곳에서만 `obs.trace_span(...)`으로 호출되는 비침투 Langfuse v5 어댑터로 동작합니다(비즈니스 코드 내 `observed_span` `0건`).
 5. **명확한 격리 경계 & 예측 가능한 종료(`73s < 90s`)**: 5개 서비스(`api`, `outbox-relay`, `retrieval-service`, `rag-worker`, `mcp-server`) 런타임 import 격리(`tests/unit/test_import_isolation.py`), `RedisThreadLock` Lua CAS(`LOCK_TTL_MS=120000`, `release_lock_bounded`), `DrainingUvicornServer`(`/ready` 503 전환 + `73s < 90s` Graceful Shutdown), `Infinity` 장애 시 `RAG_SERVICE_UNAVAILABLE` Fail-Closed 및 `/ready 200` 유지를 강제합니다.
 
 ---
@@ -108,8 +108,8 @@ ai-agent-ops-flow/
 ├── docker/            # postgres/, rabbitmq/, litellm/litellm_config.yaml
 ├── mcp_server/        # 완전 독립 Docker 이미지 (server.py[/health·/ready], core/{config,database,logging,runtime,views}, tools/{external,rdb,registry})
 ├── migrations/        # Alembic env/versions + runner.py 단일 부트스트랩 진입점
-├── scripts/           # 11파일 1,767줄: _common, prepare_infinity_onnx, seed_data, eval_benchmark, eval/{__init__,config,metrics,retrieval,report,runner}
-└── tests/             # helpers.py, unit/(14개 모듈, 149 passed, 0 warnings), integration/(helpers.py + 8개 모듈, 30 default + 2 special), frontend/(3개 *.test.mjs, 15 passed)
+├── scripts/           # 11개 파일: _common, prepare_infinity_onnx, seed_data, eval_benchmark, eval/{__init__,config,metrics,retrieval,report,runner}
+└── tests/             # helpers.py, unit/(15개 모듈, 155 passed, 0 warnings), integration/(helpers.py + 8개 모듈, 30 default + 2 special), frontend/(4개 *.test.mjs, 19 passed)
 ```
 
 ---
@@ -131,9 +131,9 @@ make check             # lint + format-check + typecheck + test-unit + test-fron
 make lint              # uv run ruff check . (C901<=15 & 보안 린트 포함)
 make format-check      # uv run ruff format --check .
 make lock-check        # uv lock --check && uv lock --directory mcp_server --check
-make typecheck         # uv run mypy app mcp_server migrations scripts
-make test-unit         # uv run pytest tests/unit (149 passed, 0 warnings)
-make test-frontend     # node --test tests/frontend/*.test.mjs (15 passed)
+make typecheck         # 루트(app, migrations, scripts) + 독립 mcp_server/.venv mypy
+make test-unit         # uv run pytest tests/unit (155 passed, 0 warnings)
+make test-frontend     # node --test tests/frontend/*.test.mjs (19 passed)
 POSTGRES_HOST_PORT=5433 LITELLM_HOST_PORT=4001 make test-int  # 기본 통합 테스트 (30 passed; live_llm/infra_chaos 제외)
 ```
 

@@ -52,7 +52,8 @@ lock-check:
 	uv lock --directory mcp_server --check
 
 typecheck:
-	uv run mypy app mcp_server migrations scripts
+	uv run mypy app migrations scripts
+	uv run mypy --python-executable mcp_server/.venv/bin/python mcp_server
 
 test-unit:
 	uv run pytest tests/unit

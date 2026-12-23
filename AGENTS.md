@@ -14,7 +14,7 @@
 | 서비스 / 패키지 | 허용 범위 | 절대 금지 Import |
 | :--- | :--- | :--- |
 | **`api`** (`app.ops.api`) | `app.ops.{api,common}`, `app.shared` | `kiwipiepy`, `aio_pika`, `alembic`, `pgvector`, `torch`, `onnxruntime`, `app.ops.worker`, `app.knowledge` |
-| **`outbox-relay`** (`app.ops.worker`) | `app.ops.{worker,common}`, `app.shared`(비-HTTP) | `fastapi`, `langgraph`, `alembic`, `pgvector`, `kiwipiepy`, `app.ops.api`, `app.knowledge`, `app.shared.http` |
+| **`outbox-relay`** (`app.ops.worker`) | `app.ops.{worker,common}`, `app.shared`(비-HTTP) | `fastapi`, `httpx`, `langgraph`, `alembic`, `pgvector`, `kiwipiepy`, `app.ops.api`, `app.knowledge`, `app.shared.http` |
 | **`retrieval-service`** (`app.knowledge.api`) | `app.knowledge.{api,common}`, `app.shared` | `sqlalchemy`, `alembic`, `langchain_core`, `langgraph`, `app.ops`, `app.knowledge.worker` |
 | **`rag-worker`** (`app.knowledge.worker`) | `app.knowledge.{worker,common}`, `app.shared`(비-HTTP) | `fastapi`, `langgraph`, `langchain_core`, `alembic`, `torch`, `onnxruntime`, `app.ops`, `app.knowledge.api`, `app.shared.http` |
 | **`mcp-server`** (`mcp_server`) | `mcp_server.*` (독립 `.venv`) | `app.shared`, `app.ops`, `app.knowledge`, `pgvector`, `langgraph`, `alembic` |
@@ -30,7 +30,7 @@
 - **3계층 SRP**: `router`(HTTP/DI) → `service`(트랜잭션·도메인 규칙·Outbox) → `repository`(SQL/DB) 순서를 지킵니다.
 - **모듈 경계**: `schemas.py`는 DB·웹 프레임워크를, `models.py`는 HTTP·Pydantic·`aio_pika`를 import하지 않습니다.
 - **`core/` 슬라이스 비의존**: `core/{auth,dependencies,errors,metrics,outbox}.py`는 도메인 슬라이스와 `infra/`를 import하지 않습니다(`core/runtime.py` 조립 루트와 `ops/api/core/errors.py`의 `ThreadLockUnavailableError`만 예외).
-- **트랜잭션·인자 소유권**: CRUD는 `session: AsyncSession`, 외부 I/O 분리는 `session_factory`, `retrieval-service`는 `pool: AsyncConnectionPool[Any]`, 워커/MCP는 `engine: AsyncEngine`을 받습니다. **`repository.py`에서 `.begin()`/`commit()` 호출은 절대 금지입니다.**
+- **트랜잭션·인자 소유권**: CRUD는 `session: AsyncSession`, 외부 I/O 분리(`rag`, `chat`)·워커(`outbox-relay`, `rag-worker`)는 `session_factory`(리포지토리는 `session`), `retrieval-service`는 `pool: AsyncConnectionPool[Any]`, `mcp-server`는 `engine: AsyncEngine`을 받습니다. **`repository.py`에서 `.begin()`/`commit()` 호출은 절대 금지입니다.**
 - **예외·Fail-Closed**: CRUD/검색 `service.py`는 도메인 예외를 발생시키고 `core/errors.py`에서 HTTP `{"code", "detail"}`로 매핑합니다(`ApiError` 직접 raise는 `chat/service.py`·`guards.py`만 허용). RAG 장애는 `RAG_SERVICE_UNAVAILABLE`로 Fail-Closed 처리하고 LLM/ML/Webhook 재시도는 `0`회를 유지합니다.
 - **로깅 규약**: `app/`·`mcp_server/`·`migrations/`의 모든 `logger.*` 호출은 lazy `%s` 포맷(f-string 금지), 한국어 메시지 원칙(계약 문자열 제외), `extra={"event": "<snake_case>"}` 필수이며 런타임/테스트 내 `print()`는 금지합니다.
 - **설정·타입·복잡도**: 비-`__init__.py` 파일 상단 `from __future__ import annotations` 필수, 열거형은 `StrEnum`, 설정은 `BaseServiceSettings` 상속 및 `app/shared/runtime/config.py` 공통 검증기 재사용, Ruff(`C901 <= 15`)·strict Mypy를 준수합니다.
@@ -39,9 +39,9 @@
 - **프론트엔드(`app/static/`)**: 무번들러 ES Modules + 엄격 CSP. `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write`/`eval(`/new `Function`/인라인 스크립트·`on*=` 핸들러 0건 유지, `views/*` 간 cross-import 금지(`main.js` 콜백 연결).
 - **테스트(`tests/`)**: `tests/conftest.py`는 앱 모듈을 지연 import해야 하며, 순수 유닛/더블은 `tests/helpers.py`, 통합 헬퍼는 `tests/integration/helpers.py`에 둡니다.
 - **새 슬라이스 추가**:
-  - `app/ops/api/<slice>/`: 0바이트 `__init__.py` + `OpsBase` 상속 + `migrations/env.py` 등록 + 새 Alembic 리비전 + `app/ops/api/main.py` 라우터 등록.
-  - `app/knowledge/api/<slice>/`: `sqlalchemy`/`alembic` 금지 + `KnowledgePoolDep` + `SET LOCAL statement_timeout='3s'` + `app/shared/contracts/` DTO + `require_internal_token`.
-  - `mcp_server/tools/`: `app.*` 금지 + `ops.v_*` VIEW & `migrations/runner.py` 권한 동기화 + `rdb`/`external` 분리 + 쓰기 도구는 `WRITE_TOOL_NAMES` 등록.
+  - `app/ops/api/<slice>/`: 0바이트 `__init__.py` + `OpsBase` 상속 + `migrations/env.py`·새 리비전 + `app/ops/api/main.py`·`test_import_isolation.py`(`EXPECTED_*`) 등록.
+  - `app/knowledge/api/<slice>/`: `sqlalchemy`/`alembic` 금지 + `KnowledgePoolDep` + `statement_timeout` + `app/shared/contracts/` DTO + `require_internal_token` + `test_import_isolation.py`(`EXPECTED_*`) 등록.
+  - `mcp_server/tools/`: `app.*` 금지 + `ops.v_*` VIEW·`migrations/runner.py`·`migrations/env.py` 3-way 동기화 + `rdb`/`external` 분리 + 쓰기 도구는 `WRITE_TOOL_NAMES`(서버 인자 주입 시 `adapt_mcp_tools()`) 등록.
 
 ## 5. 작업 완료 전 필수 검증 명령
 변경 완료를 보고하기 전에 반드시 아래 명령을 실행해 종료 코드 `0`을 확인하십시오(런타임·DB·통합 경로 영향 시 통합 테스트 포함):

@@ -8,10 +8,12 @@ import sys
 from collections.abc import Mapping
 from contextvars import ContextVar
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
-import httpx
 import structlog
+
+if TYPE_CHECKING:
+    import httpx
 
 trace_id_var: ContextVar[str | None] = ContextVar("trace_id", default=None)
 thread_id_var: ContextVar[str | None] = ContextVar("thread_id", default=None)

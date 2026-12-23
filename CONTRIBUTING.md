@@ -36,7 +36,7 @@ POSTGRES_HOST_PORT=5433 LITELLM_HOST_PORT=4001 make test-int  # 기본 통합 �
 | 실행 단위 | 고유 진입/패키지 | 금지 모듈 (`test_import_isolation.py`) |
 | :--- | :--- | :--- |
 | **`api`** (`ops`) | `app.ops.api.*`, `app.ops.common.*` | `kiwipiepy`, `aio_pika`, `alembic`, `pgvector`, `torch`, `onnxruntime`, `app.ops.worker`, `app.knowledge` |
-| **`outbox-relay`** | `app.ops.worker.*`, `app.ops.common.*` | `fastapi`, `langgraph`, `alembic`, `pgvector`, `kiwipiepy`, `app.ops.api`, `app.knowledge`, `app.shared.http` |
+| **`outbox-relay`** | `app.ops.worker.*`, `app.ops.common.*` | `fastapi`, `httpx`, `langgraph`, `alembic`, `pgvector`, `kiwipiepy`, `app.ops.api`, `app.knowledge`, `app.shared.http` |
 | **`retrieval-service`** | `app.knowledge.api.*`, `app.knowledge.common.*` | `sqlalchemy`, `alembic`, `langchain_core`, `langgraph`, `app.ops`, `app.knowledge.worker` |
 | **`rag-worker`** | `app.knowledge.worker.*`, `app.knowledge.common.*` | `fastapi`, `langgraph`, `langchain_core`, `alembic`, `torch`, `onnxruntime`, `app.ops`, `app.knowledge.api`, `app.shared.http` |
 | **`mcp-server`** | `mcp_server.*` | `app.shared`, `app.ops`, `app.knowledge`, `pgvector`, `langgraph`, `alembic` |
@@ -79,15 +79,15 @@ POSTGRES_HOST_PORT=5433 LITELLM_HOST_PORT=4001 make test-int  # 기본 통합 �
 - **Case A — `app/ops/api/<slice>/` 추가**
   - `__init__.py`를 0바이트로 생성하고 `router.py`, `service.py`, `repository.py`, `schemas.py`, `models.py` 3계층으로 구성합니다.
   - 모델은 `OpsBase`를 상속하고 `migrations/env.py`에 import 등록 후 `alembic revision`으로 새 리비전을 생성합니다(`0001_v4_0_baseline.py` 수정 금지).
-  - `app/ops/api/main.py`에 라우터를 등록하고 `test_import_isolation.py` 통과를 확인합니다.
+  - `app/ops/api/main.py`에 라우터를 등록하고 `tests/unit/test_import_isolation.py`의 `EXPECTED_*` 목록(슬라이스·라우터·리포지토리·Ops 테이블)을 동기화합니다.
 - **Case B — `app/knowledge/api/<slice>/` 추가**
   - `__init__.py`를 0바이트로 두고 `sqlalchemy`/`alembic` import를 금지합니다.
   - `KnowledgePoolDep`(`psycopg_pool.AsyncConnectionPool[Any]`)를 주입받아 트랜잭션 내 `SET LOCAL statement_timeout = '3s'`를 강제합니다.
-  - 서비스 간 공유 DTO는 `app/shared/contracts/`에 두고, 내부 엔드포인트는 `require_internal_token`으로 보호한 뒤 `app/knowledge/api/main.py`에 등록합니다.
+  - 공유 DTO는 `app/shared/contracts/`에 두고 `require_internal_token`으로 보호한 뒤 `app/knowledge/api/main.py`와 `test_import_isolation.py`의 `EXPECTED_*` 목록에 등록합니다.
 - **Case C — `mcp_server/tools/` 도구 추가**
-  - `app.*` import를 금지하고, DB 조회는 반드시 `ops.v_*` VIEW(`mcp_server/core/views.py`) + `migrations/runner.py` `GRANT SELECT`와 동기화합니다.
+  - `app.*` import를 금지하고, DB 조회는 `ops.v_*` VIEW(`mcp_server/core/views.py`) + `migrations/runner.py` `GRANT SELECT` + `migrations/env.py` `EXCLUDED_OPS_TABLES`를 3-way 동기화합니다.
   - 순수 비즈니스 로직(`rdb.py`/`external.py` — `fastmcp`/`starlette` import 금지)과 MCP 어댑터(`registry.py`)를 분리합니다.
-  - 상태 변경 쓰기 도구는 `app/ops/api/chat/agent/tools.py`의 `WRITE_TOOL_NAMES`에 등록해 HITL(`interrupt()`) 승인을 거치게 합니다.
+  - 쓰기 도구는 `app/ops/api/chat/agent/tools.py`의 `WRITE_TOOL_NAMES`에 등록하고, 서버 주입 인자(`user_id`/`idempotency_key`)가 필요하면 `adapt_mcp_tools()`에 래퍼를 추가합니다.
 
 ---
 
@@ -99,8 +99,8 @@ POSTGRES_HOST_PORT=5433 LITELLM_HOST_PORT=4001 make test-int  # 기본 통합 �
   - `core/{auth,dependencies,errors,metrics,outbox}.py`는 도메인 슬라이스와 `infra/`에 의존하지 않습니다(조립 루트 `core/runtime.py`와 `ops/api/core/errors.py`의 `ThreadLockUnavailableError`만 예외).
 - **인자 & 트랜잭션 소유권**
   - 일반 CRUD 서비스는 `session: AsyncSession`(`OpsSessionDep`)을 받고 `service`가 `async with session.begin():`으로 원자 커밋합니다.
-  - 외부 I/O 전후 세션 분리가 필요하면 `session_factory: async_sessionmaker[AsyncSession]`을 받아 짧은 트랜잭션을 분리합니다.
-  - `retrieval-service`는 `pool: AsyncConnectionPool[Any]`, 워커/MCP는 `engine: AsyncEngine`을 사용하며 **`repository.py`는 절대 `.begin()`/`commit()`을 호출하지 않습니다.**
+  - 외부 I/O 분리 서비스(`rag`, `chat`)와 워커(`outbox-relay`, `rag-worker`)는 `session_factory: async_sessionmaker[AsyncSession]`(내부 `repository.py`는 `session: AsyncSession`)으로 짧은 트랜잭션을 분리합니다.
+  - `retrieval-service`는 `pool: AsyncConnectionPool[Any]`, `mcp-server`(SQLAlchemy Core)는 `engine: AsyncEngine`을 사용하며 **`repository.py`는 절대 `.begin()`/`commit()`을 호출하지 않습니다.**
 - **예외 변환 & Fail-Closed**
   - CRUD/검색 `service.py`는 도메인 예외(`RepositoryNotFoundError`, `OptimisticLockConflictError`, `EvalSearchModeDisabledError` 등)를 발생시키고 `core/errors.py`에서 HTTP `{"code", "detail"}`로 변환합니다(`ApiError` 직접 raise는 `chat/service.py`·`guards.py`만 허용).
   - RAG 검색 장애 시 `RAG_SERVICE_UNAVAILABLE`로 Fail-Closed 처리해 `NO_RELEVANT_DOCUMENTS`와 절대 혼동하지 않습니다.

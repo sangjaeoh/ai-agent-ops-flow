@@ -138,7 +138,6 @@ module = [
     "aio_pika.*",
     "langfuse.*",
     "langchain_mcp_adapters.*",
-    "fastmcp.*",
     "mcp.*",
     "opentelemetry.*",
     "prometheus_client.*",

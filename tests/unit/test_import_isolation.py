@@ -56,6 +56,7 @@ FORBIDDEN_RELAY_MODULES: frozenset[str] = frozenset(
         "kiwipiepy",
         "alembic",
         "fastapi",
+        "httpx",
         "langgraph",
         "app.ops.api",
         "app.knowledge",
