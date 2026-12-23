@@ -7,6 +7,20 @@
     "file": "policy_leave.md"
   },
   {
+    "doc_code": "POL-WORK",
+    "title": "근무시간 및 유연·원격근무 규정",
+    "version": 1,
+    "effective_date": "2026-01-01",
+    "file": "policy_work.md"
+  },
+  {
+    "doc_code": "POL-ONBOARD",
+    "title": "수습 평가 및 입·퇴사 인수인계 규정",
+    "version": 1,
+    "effective_date": "2026-01-01",
+    "file": "policy_onboard.md"
+  },
+  {
     "doc_code": "POL-EXPENSE",
     "title": "사내 경비 집행 및 정산 규정",
     "version": 1,
@@ -14,10 +28,45 @@
     "file": "policy_expense.md"
   },
   {
+    "doc_code": "POL-TRAVEL",
+    "title": "국내외 출장 여비 및 정산 규정",
+    "version": 1,
+    "effective_date": "2026-01-01",
+    "file": "policy_travel.md"
+  },
+  {
+    "doc_code": "POL-WELFARE",
+    "title": "복리후생 및 경조사 지원 규정",
+    "version": 1,
+    "effective_date": "2026-01-01",
+    "file": "policy_welfare.md"
+  },
+  {
     "doc_code": "POL-SECURITY",
-    "title": "사내 정보보안 및 외부 연동 규정",
+    "title": "사내 정보보안 및 외부 알림 연동 규정",
     "version": 1,
     "effective_date": "2026-01-01",
     "file": "policy_security.md"
+  },
+  {
+    "doc_code": "POL-ASSET",
+    "title": "업무용 IT 장비 및 소프트웨어 관리 규정",
+    "version": 1,
+    "effective_date": "2026-01-01",
+    "file": "policy_asset.md"
+  },
+  {
+    "doc_code": "POL-INCIDENT",
+    "title": "서비스 장애 대응 및 배포 운영 규정",
+    "version": 1,
+    "effective_date": "2026-01-01",
+    "file": "policy_incident.md"
+  },
+  {
+    "doc_code": "POL-FACILITY",
+    "title": "사무공간 이용 및 출입·비품 관리 규정",
+    "version": 1,
+    "effective_date": "2026-01-01",
+    "file": "policy_facility.md"
   }
 ]

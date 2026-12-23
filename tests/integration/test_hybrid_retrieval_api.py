@@ -26,19 +26,19 @@ async def test_seed_explain_analyze_three_partial_indexes_and_hybrid_search_scen
     clean_rabbitmq_test_vhost: str,
 ) -> None:
     del migrated_test_db
-    # 1. Idempotent seed_database() populates ops.* and ops.domain_outbox (18 docs)
+    # 1. Idempotent seed_database() populates ops.* and ops.domain_outbox (25 docs)
     first_seed = await seed_database(ops_test_db_dsn)
-    assert first_seed["policies_inserted"] == 3
+    assert first_seed["policies_inserted"] == 10
     assert first_seed["posts_inserted"] == 15
-    assert first_seed["outbox_inserted"] == 18
-    assert first_seed["expected_doc_count"] == 18
+    assert first_seed["outbox_inserted"] == 25
+    assert first_seed["expected_doc_count"] == 25
 
     second_seed = await seed_database(ops_test_db_dsn)
     assert second_seed["policies_inserted"] == 0
     assert second_seed["posts_inserted"] == 0
     assert second_seed["outbox_inserted"] == 0
 
-    # 2. Relay & index all 18 docs via RabbitMQ into knowledge.*
+    # 2. Relay & index all 25 docs via RabbitMQ into knowledge.*
     relay_engine = create_async_pg_engine(ops_test_db_dsn, pool_size=1, max_overflow=1)
     worker_engine = create_async_pg_engine(knowledge_test_db_dsn, pool_size=2, max_overflow=2)
     knowledge_pool = create_knowledge_pool(knowledge_test_db_dsn, min_size=1, max_size=4)
@@ -59,14 +59,14 @@ async def test_seed_explain_analyze_three_partial_indexes_and_hybrid_search_scen
             heartbeat_path=None,
         )
         relayed = await relay.drain_until_empty()
-        assert relayed == 18
+        assert relayed == 25
 
-        async def _all_18_synced() -> bool:
+        async def _all_25_synced() -> bool:
             async with knowledge_pool.connection() as conn, conn.cursor() as cur:
                 await cur.execute("SELECT COUNT(*) FROM knowledge.source_sync_state WHERE last_status = 'SYNCED'")
-                return (await cur.fetchone())[0] == 18
+                return (await cur.fetchone())[0] == 25
 
-        await wait_until(_all_18_synced, timeout_sec=10.0, description="18 seeded docs synced")
+        await wait_until(_all_25_synced, timeout_sec=10.0, description="25 seeded docs synced")
 
         # 3. ANALYZE knowledge.rag_chunks + EXPLAIN ANALYZE all 3 partial indexes
         async with knowledge_pool.connection() as conn:

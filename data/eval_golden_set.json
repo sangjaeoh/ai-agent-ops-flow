@@ -26,9 +26,9 @@
   {
     "id": "Q04",
     "bucket": "exact_clause_code",
-    "query": "mcp_readonly v_employee_ops_profile 뷰 권한 안내 찾아줘.",
+    "query": "POL-INCIDENT 제2조 1항 장애 등급과 대응 시간 기준 알려줘.",
     "expected_doc_keys": [
-      "post:seed_db_readonly_guide"
+      "policy:POL-INCIDENT"
     ]
   },
   {
@@ -92,7 +92,7 @@
     "bucket": "pure_semantic",
     "query": "지방 출장 갈 때 하룻밤 호텔 숙소 요금과 하루 식사 비용 실비 지원 한도가 궁금합니다.",
     "expected_doc_keys": [
-      "policy:POL-EXPENSE"
+      "policy:POL-TRAVEL"
     ]
   },
   {

@@ -175,7 +175,7 @@ cp .env.example .env   # GEMINI_API_KEY 설정 (포트 충돌 시 POSTGRES_HOST_
 make setup             # 루트(.venv)와 mcp_server(.venv) 가상환경 동기화
 make prepare-onnx      # .cache/infinity_onnx/{bge-m3,bge-reranker-v2-m3} INT8 ONNX 모델 준비
 make up                # ONNX 캐시 확인 후 docker compose up -d --build
-make seed              # 샘플 게시글·규정 18건 시드 및 RAG 색인 완료 대기
+make seed              # 샘플 규정 10건·게시글 15건(총 25건) 시드 및 RAG 색인 완료 대기
 ```
 
 - 웹 콘솔 / Swagger UI: `http://localhost:8000` · `http://localhost:8000/docs`
