@@ -146,81 +146,14 @@ async def test_fresh_db_alembic_apply_idempotent_and_zero_diff_check(
 
 
 @pytest.mark.asyncio
-async def test_legacy_v4_0_db_seamless_stamp_and_3role_revoke_on_both_version_tables(
-    migration_test_db_dsn: str,
-    ops_test_db_dsn: str,
-    knowledge_test_db_dsn: str,
-    mcp_readonly_test_dsn: str,
-) -> None:
+async def test_initial_revision_blocks_destructive_downgrade() -> None:
     import importlib
 
-    baseline_mod = importlib.import_module("migrations.versions.0001_v4_0_baseline")
-    db_name = "ops_flow_alembic_legacy_test"
-    target_dsn = await _create_ephemeral_db(migration_test_db_dsn, db_name)
-    try:
-        # Simulate pre-v4.1 database: v4.0 baseline DDL + ops.schema_migrations('001_init.sql'), NO ops.alembic_version
-        async with await psycopg.AsyncConnection.connect(target_dsn, autocommit=False, prepare_threshold=None) as conn:
-            async with conn.transaction(), conn.cursor() as cur:
-                await cur.execute("SET search_path TO ops, knowledge, extensions")
-                await cur.execute(
-                    """
-                    CREATE TABLE ops.schema_migrations (
-                        version VARCHAR(64) PRIMARY KEY,
-                        applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                    )
-                    """
-                )
-                for stmt in baseline_mod._BASELINE_DDL_STATEMENTS:
-                    await cur.execute(stmt)
-                await cur.execute("INSERT INTO ops.schema_migrations (version) VALUES ('001_init.sql')")
-                # Simulate v4.0 leaked privilege on schema_migrations before v4.1 runner fixes it
-                await cur.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ops TO ops_api_rw")
-
-        # Must stamp 0001_v4_0_baseline and reach head with zero DuplicateTable errors
-        applied = await apply_migrations(target_dsn)
-        assert applied == []
-
-        # Verify both ops.alembic_version (stamped) and ops.schema_migrations (preserved) exist
-        async with await psycopg.AsyncConnection.connect(target_dsn, prepare_threshold=None) as conn:
-            async with conn.cursor() as cur:
-                await cur.execute("SELECT version_num FROM ops.alembic_version")
-                assert await cur.fetchall() == [(BASELINE_REVISION,)]
-                await cur.execute("SELECT version FROM ops.schema_migrations")
-                assert await cur.fetchall() == [("001_init.sql",)]
-
-        # Verify all 3 runtime roles are denied BOTH ops.alembic_version AND ops.schema_migrations (SQLSTATE 42501)
-        ops_pw = urlparse(ops_test_db_dsn).password or "ops_rw_pass"
-        kn_pw = urlparse(knowledge_test_db_dsn).password or "knowledge_rw_pass"
-        mcp_pw = urlparse(mcp_readonly_test_dsn).password or "mcp_ro_pass"
-        role_dsns = [
-            _replace_db_name(target_dsn, db_name, user="ops_api_rw", password=ops_pw),
-            _replace_db_name(target_dsn, db_name, user="knowledge_rw", password=kn_pw),
-            _replace_db_name(target_dsn, db_name, user="mcp_readonly", password=mcp_pw),
-        ]
-        for role_dsn in role_dsns:
-            async with await psycopg.AsyncConnection.connect(role_dsn, prepare_threshold=None) as conn:
-                for table in ("ops.alembic_version", "ops.schema_migrations"):
-                    with pytest.raises(errors.InsufficientPrivilege) as exc_info:
-                        async with conn.cursor() as cur:
-                            await cur.execute(f"SELECT 1 FROM {table} LIMIT 1")
-                    assert exc_info.value.sqlstate == "42501"
-                    await conn.rollback()
-
-        # Confirm `alembic check` is also exit 0 on the legacy-upgraded DB (ignores preserved ops.schema_migrations)
-        env = dict(os.environ)
-        env["MIGRATION_DB_DSN"] = target_dsn
-        proc = await asyncio.to_thread(
-            subprocess.run,
-            [sys.executable, "-m", "alembic", "check"],
-            cwd=REPO_ROOT,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert proc.returncode == 0, f"alembic check failed on legacy DB:\n{proc.stdout}\n{proc.stderr}"
-    finally:
-        await _drop_ephemeral_db(migration_test_db_dsn, db_name)
+    initial_mod = importlib.import_module(f"migrations.versions.{BASELINE_REVISION}")
+    assert initial_mod.revision == BASELINE_REVISION
+    assert initial_mod.down_revision is None
+    with pytest.raises(NotImplementedError):
+        initial_mod.downgrade()
 
 
 @pytest.mark.asyncio
@@ -321,7 +254,7 @@ async def test_alembic_begin_hook_enforces_5s_lock_timeout_and_releases_advisory
                     "from alembic import op\n"
                     "import sqlalchemy as sa\n\n"
                     "revision = '0002_lock_timeout_probe'\n"
-                    "down_revision = '0001_v4_0_baseline'\n"
+                    f"down_revision = {BASELINE_REVISION!r}\n"
                     "branch_labels = None\n"
                     "depends_on = None\n\n"
                     "def upgrade() -> None:\n"

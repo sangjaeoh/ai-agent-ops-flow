@@ -3,9 +3,9 @@
 > 본 문서의 모든 규칙은 정본 [`CONTRIBUTING.md`](CONTRIBUTING.md)에서 파생되며, 모순 시 `CONTRIBUTING.md` 및 [`docs/architecture.md`](docs/architecture.md)가 우선합니다.
 
 ## 1. 절대 무변경 경계 (Non-Negotiable Boundaries)
-- **수정 절대 금지 파일**: `migrations/versions/0001_v4_0_baseline.py`, `.env`, `docs/` 전체 (`docs/architecture.md`, `docs/designs/*` 등).
+- **수정 절대 금지 파일**: `migrations/versions/0001_v0_1_0_initial.py`, `.env`, `docs/architecture.md` (명시적 문서/버저닝 요청 시 제외).
 - **동작 무변경 원칙**: 명시적 요청 없이 REST API 엔드포인트·응답, SSE 프레임·이벤트명, MCP 도구 스키마·기존 JSON 에러 키(`"message"`/`"detail"`/`"error"`), DB 스키마, Docker 진입점 동작을 변경하지 마십시오.
-- **계약 보존 심볼**: `app/ops/api/core/dependencies.py`의 `OptionalOpsSessionFactoryDep` / `get_optional_ops_session_factory`는 문서 정합을 위해 삭제하지 마십시오.
+- **계약 보존 심볼**: `app/ops/api/core/dependencies.py`의 `OptionalOpsSessionFactoryDep` / `get_optional_ops_session_factory`는 계약 테스트 호환을 위해 삭제하지 마십시오.
 - **대규모 이동·커밋 금지**: 임의의 대규모 디렉터리/파일 이동을 실행하지 마십시오(필요 시 별도 구조 개선 제안으로 보고). 사용자 요청 없이 `git commit`을 실행하지 마십시오.
 - **0바이트 `__init__.py`**: `app/`, `mcp_server/`, `migrations/`, `scripts/` 내 모든 `__init__.py`는 반드시 **0바이트**를 유지하고, 구체 모듈 경로로 직접 import하십시오.
 

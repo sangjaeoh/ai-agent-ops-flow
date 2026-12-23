@@ -1,11 +1,11 @@
-"""초기 베이스라인 스키마(`ops`, `knowledge` DDL).
+"""v0.1.0 초기 스키마(`ops`, `knowledge` DDL).
 
 권한 중복 적용이나 일시적 권한 누출 구간을 없애기 위해 역할 GRANT·REVOKE는
 여기서 실행하지 않고 `migrations/runner.py`에서 일괄 적용한다.
 
-Revision ID: 0001_v4_0_baseline
+Revision ID: 0001_v0_1_0_initial
 Revises:
-Create Date: 2026-12-21
+Create Date: 2026-12-23
 """
 
 from __future__ import annotations
@@ -14,12 +14,12 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0001_v4_0_baseline"
+revision: str = "0001_v0_1_0_initial"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-_BASELINE_DDL_STATEMENTS: tuple[str, ...] = (
+_INITIAL_DDL_STATEMENTS: tuple[str, ...] = (
     # Ops 도메인 스키마 (ops_api_rw 전체 DML, mcp_readonly는 활성 VIEW만 조회)
     """
     CREATE TABLE ops.employees (
@@ -200,11 +200,11 @@ _BASELINE_DDL_STATEMENTS: tuple[str, ...] = (
 
 
 def upgrade() -> None:
-    for statement in _BASELINE_DDL_STATEMENTS:
+    for statement in _INITIAL_DDL_STATEMENTS:
         op.execute(statement)
 
 
 def downgrade() -> None:
     raise NotImplementedError(
-        "Downgrading baseline revision '0001_v4_0_baseline' is disabled to prevent destructive data loss."
+        "Downgrading initial revision '0001_v0_1_0_initial' is disabled to prevent destructive data loss."
     )

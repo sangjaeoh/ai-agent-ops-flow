@@ -20,7 +20,6 @@ target_metadata = OpsBase.metadata
 EXCLUDED_OPS_TABLES: frozenset[str] = frozenset(
     {
         "alembic_version",
-        "schema_migrations",
         "checkpoints",
         "checkpoint_blobs",
         "checkpoint_writes",

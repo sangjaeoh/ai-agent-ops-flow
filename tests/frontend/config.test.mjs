@@ -11,7 +11,7 @@ import {
   utf8ByteLength,
 } from "../../app/static/js/config.js";
 
-test("centralized config constants match expected Phase 2 values", () => {
+test("centralized config constants match expected v0.1.0 defaults", () => {
   assert.equal(APP_VERSION, "v0.1.0");
   assert.equal(DEFAULT_DEPARTMENT, "총무팀");
   assert.equal(MAX_PAYLOAD_BYTES, 204_800);

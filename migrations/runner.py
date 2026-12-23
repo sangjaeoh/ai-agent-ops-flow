@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 MIGRATIONS_DIR = Path(__file__).resolve().parent
 ALEMBIC_INI_PATH = MIGRATIONS_DIR.parent / "alembic.ini"
 ADVISORY_LOCK_KEY = "ai_agent_ops_flow:migrations"
-BASELINE_REVISION = "0001_v4_0_baseline"
+BASELINE_REVISION = "0001_v0_1_0_initial"
 
 POST_MIGRATION_GRANTS_SQL = """
 GRANT USAGE ON SCHEMA ops TO ops_api_rw, mcp_readonly;
@@ -31,10 +31,6 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA knowledge TO knowledge_rw;
 REVOKE ALL ON ALL TABLES IN SCHEMA ops FROM mcp_readonly;
 GRANT SELECT ON ops.v_active_board_posts, ops.v_active_policies, ops.v_employee_ops_profile TO mcp_readonly;
 REVOKE ALL ON TABLE ops.alembic_version FROM ops_api_rw, mcp_readonly, knowledge_rw, PUBLIC;
-"""
-
-REVOKE_LEGACY_MIGRATIONS_SQL = """
-REVOKE ALL ON TABLE ops.schema_migrations FROM ops_api_rw, mcp_readonly, knowledge_rw, PUBLIC;
 """
 
 
@@ -81,9 +77,8 @@ def _run_alembic_sync(
     dsn: str,
     *,
     migrations_dir: Path,
-    should_stamp_baseline: bool,
 ) -> list[str]:
-    """Alembic stamp·upgrade를 동기 실행한다(`asyncio.to_thread`에서 호출).
+    """Alembic upgrade를 동기 실행한다(`asyncio.to_thread`에서 호출).
 
     테스트 conftest가 `migrations.runner`를 임포트할 때 `sys.modules`에 `alembic`이
     미리 올라가지 않도록 여기서 지연 임포트한다.
@@ -97,46 +92,8 @@ def _run_alembic_sync(
     cfg.attributes["migration_dsn"] = dsn
     cfg.attributes["applied_revisions"] = applied_revisions
 
-    if should_stamp_baseline:
-        logger.info(
-            "ops.alembic_version 없이 기존 ops.schema_migrations를 감지해 %s 리비전으로 스탬프함",
-            BASELINE_REVISION,
-            extra={"event": "migration_legacy_stamp", "revision": BASELINE_REVISION},
-        )
-        command.stamp(cfg, BASELINE_REVISION)
-
     command.upgrade(cfg, "head")
     return applied_revisions
-
-
-async def _detect_migration_state(conn: psycopg.AsyncConnection) -> tuple[bool, bool]:
-    """`(should_stamp_baseline, has_legacy_schema_migrations)` 상태를 판별한다."""
-    async with conn.transaction(), conn.cursor() as cur:
-        await cur.execute(
-            """
-            SELECT to_regclass('ops.alembic_version') IS NOT NULL AS has_alembic,
-                   to_regclass('ops.schema_migrations') IS NOT NULL AS has_legacy
-            """
-        )
-        row = await cur.fetchone()
-        has_alembic = bool(row[0]) if row else False
-        has_legacy = bool(row[1]) if row else False
-
-        alembic_has_rows = False
-        if has_alembic:
-            await cur.execute("SELECT 1 FROM ops.alembic_version LIMIT 1")
-            alembic_has_rows = (await cur.fetchone()) is not None
-
-        legacy_has_init = False
-        if has_legacy:
-            await cur.execute(
-                "SELECT 1 FROM ops.schema_migrations WHERE version = %s LIMIT 1",
-                ("001_init.sql",),
-            )
-            legacy_has_init = (await cur.fetchone()) is not None
-
-    should_stamp_baseline = legacy_has_init and not alembic_has_rows
-    return should_stamp_baseline, has_legacy
 
 
 async def apply_migrations(dsn: str, migrations_dir: Path = MIGRATIONS_DIR) -> list[str]:
@@ -154,21 +111,16 @@ async def apply_migrations(dsn: str, migrations_dir: Path = MIGRATIONS_DIR) -> l
             await cur.execute("SELECT pg_advisory_lock(hashtext(%s))", (ADVISORY_LOCK_KEY,))
 
         try:
-            should_stamp_baseline, has_legacy = await _detect_migration_state(conn)
-
             applied_now = await asyncio.to_thread(
                 _run_alembic_sync,
                 dsn,
                 migrations_dir=migrations_dir,
-                should_stamp_baseline=should_stamp_baseline,
             )
 
             await _setup_langgraph_tables(dsn)
 
             async with conn.transaction(), conn.cursor() as cur:
                 await cur.execute(POST_MIGRATION_GRANTS_SQL)
-                if has_legacy:
-                    await cur.execute(REVOKE_LEGACY_MIGRATIONS_SQL)
         finally:
             if not conn.closed:
                 with suppress(Exception):
