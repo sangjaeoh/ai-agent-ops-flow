@@ -19,6 +19,7 @@
 | :--- | :--- | :--- |
 | 패키지 생성 · 파일 배치 · 새 기능 확장 | [`docs/package-structure.md`](docs/package-structure.md) | 패키지 경계, 프로세스·도메인 격리, 표준 파일명별 코드 책임 |
 | 비즈니스 로직 · DB · 예외 · 로깅 · UI 작성 | [`docs/coding-conventions.md`](docs/coding-conventions.md) | 트랜잭션 소유권, Fail-Closed·무재시도, 로깅·타입·CSP |
+| 주석 · Docstring 작성 · 코드-문서 동기화 | [`docs/comment-conventions.md`](docs/comment-conventions.md) | 대체 우선 원칙, `Why`·경계 계약, 금지 주석, 부패·충돌 해소 |
 | 테스트 작성 · 완료 검증 · 적대적 리뷰 | [`docs/verification-and-review.md`](docs/verification-and-review.md) | 테스트 계층 원칙, 필수 검증 게이트, 고위험 변경 적대적 리뷰 |
 | 시스템 구조 · ADR · 보안 위협 모델 | [`docs/architecture.md`](docs/architecture.md) | 서비스 토폴로지, 공식 예외 ADR, DB Role, 장애·확장 기준 |
 
