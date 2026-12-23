@@ -1,21 +1,38 @@
-import { ADMIN_KEY_SESSION, APP_VERSION, VIEW_TITLES } from "./config.js";
-import { installLightDismissFallback, setIconHref } from "./dom.js";
+import { initAdminAuthDialog } from "./components/admin-auth-dialog.js";
+import {
+  getSelectedUserId,
+  initProfileSwitcher,
+  setProfileSwitcherDisabled,
+} from "./components/profile-switcher.js";
+import { APP_VERSION, VIEW_TITLES } from "./config.js";
+import { installLightDismissFallback } from "./dom.js";
 import { state } from "./state.js";
 import {
-  focusChatInput,
+  confirmLeavePendingHitl,
   initChatView,
   loadSessionThreads,
   resetChatStage,
   updateCharCounter,
   updateThreadDisplay,
 } from "./views/chat.js";
-import { fetchPolicies, initPoliciesView, syncPoliciesAuthUi } from "./views/policies.js";
-import { fetchPosts, initPostsView, syncPostsAuthUi } from "./views/posts.js";
+import {
+  confirmDiscardPoliciesDraft,
+  fetchPolicies,
+  initPoliciesView,
+  selectPolicyByCode,
+} from "./views/policies.js";
+import {
+  confirmDiscardPostsDraft,
+  fetchPosts,
+  initPostsView,
+  selectPostById,
+} from "./views/posts.js";
 import {
   initSyncView,
   pollRagSyncStatus,
   pollReady,
   refreshAllTelemetry,
+  rerenderSyncTableTitles,
   restartPollingLoop,
 } from "./views/sync.js";
 
@@ -29,96 +46,72 @@ const viewPanels = {
   sync: document.getElementById("view-sync"),
 };
 const activeViewHeading = document.getElementById("active-view-heading");
+const activeViewCount = document.getElementById("active-view-count");
 const topbarThreadCrumb = document.getElementById("topbar-thread-crumb");
-
-const userIdInput = document.getElementById("user-id-input");
+const historySection = document.getElementById("history-section");
+const historyCollapseBtn = document.getElementById("history-collapse-btn");
 const mobileHistoryBtn = document.getElementById("mobile-history-btn");
-const mobileKeyBtn = document.getElementById("mobile-key-btn");
-const mobileKeyLabel = document.getElementById("mobile-key-label");
 
-const adminKeyInput = document.getElementById("admin-key-input");
-const adminKeyStatus = document.getElementById("admin-key-status");
-const adminKeyPersistCheckbox = document.getElementById("admin-key-persist");
-const toggleAdminKeyBtn = document.getElementById("toggle-admin-key-btn");
-const toggleAdminKeyIcon = document.getElementById("toggle-admin-key-icon");
-const clearAdminKeyBtn = document.getElementById("clear-admin-key-btn");
-
-const postsKeyNotice = document.getElementById("posts-key-notice");
-const policiesKeyNotice = document.getElementById("policies-key-notice");
-
-function getCurrentUserId() {
-  return userIdInput.value.trim();
-}
-
-function getAdminKey() {
-  return state.adminKeyMemory || adminKeyInput.value.trim();
-}
-
-function readOptInSessionAdminKey() {
-  try {
-    return window.sessionStorage.getItem(ADMIN_KEY_SESSION) || "";
-  } catch {
-    return "";
-  }
-}
-
-function syncAdminKeyPersistence(value) {
-  state.adminKeyMemory = value;
-  try {
-    if (state.persistAdminKeySession && value) {
-      window.sessionStorage.setItem(ADMIN_KEY_SESSION, value);
-    } else {
-      window.sessionStorage.removeItem(ADMIN_KEY_SESSION);
-    }
-  } catch {
-    // sessionStorage를 쓸 수 없는 환경은 무시
-  }
-}
-
-function syncAdminKeyUi() {
-  const hasKey = Boolean(getAdminKey());
-  adminKeyStatus.dataset.set = hasKey ? "true" : "false";
-  adminKeyStatus.textContent = hasKey ? "설정됨" : "미설정";
-  clearAdminKeyBtn.hidden = !hasKey;
-  mobileKeyLabel.textContent = hasKey ? "키 설정됨" : "키";
-  postsKeyNotice.hidden = hasKey;
-  policiesKeyNotice.hidden = hasKey;
-  syncPostsAuthUi();
-  syncPoliciesAuthUi();
-}
-
-function setMobileDrawer(mode) {
-  const next = sidebarEl.dataset.mobileDrawer === mode ? "" : mode;
-  sidebarEl.dataset.mobileDrawer = next;
-  mobileHistoryBtn.setAttribute("aria-expanded", String(next === "history"));
-  mobileKeyBtn.setAttribute("aria-expanded", String(next === "key"));
+function setHistoryCollapsed(collapsed) {
+  historySection.dataset.collapsed = String(Boolean(collapsed));
+  historyCollapseBtn.setAttribute("aria-expanded", String(!collapsed));
 }
 
 function closeMobileDrawer() {
   if (window.matchMedia("(max-width: 960px)").matches) {
     sidebarEl.dataset.mobileDrawer = "";
     mobileHistoryBtn.setAttribute("aria-expanded", "false");
-    mobileKeyBtn.setAttribute("aria-expanded", "false");
   }
 }
 
-function focusAdminKeyInput() {
-  if (window.matchMedia("(max-width: 960px)").matches) {
-    sidebarEl.dataset.mobileDrawer = "key";
-    mobileKeyBtn.setAttribute("aria-expanded", "true");
-    mobileHistoryBtn.setAttribute("aria-expanded", "false");
+function syncTopbarHeader() {
+  if (state.activeView === "chat") {
+    activeViewHeading.textContent = state.currentThreadTitle || VIEW_TITLES.chat;
+    activeViewCount.hidden = true;
+    topbarThreadCrumb.hidden = !state.currentThreadId;
+  } else if (state.activeView === "posts") {
+    activeViewHeading.textContent = VIEW_TITLES.posts;
+    activeViewCount.textContent = state.postsLoadedOnce ? String(state.posts.length) : "";
+    activeViewCount.hidden = !state.postsLoadedOnce;
+    topbarThreadCrumb.hidden = true;
+  } else if (state.activeView === "policies") {
+    activeViewHeading.textContent = VIEW_TITLES.policies;
+    activeViewCount.textContent = state.policiesLoadedOnce ? String(state.policies.length) : "";
+    activeViewCount.hidden = !state.policiesLoadedOnce;
+    topbarThreadCrumb.hidden = true;
+  } else {
+    activeViewHeading.textContent = VIEW_TITLES.sync;
+    activeViewCount.hidden = true;
+    topbarThreadCrumb.hidden = true;
   }
-  adminKeyInput.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  adminKeyInput.focus();
 }
 
-function switchView(viewName) {
+async function confirmLeaveCurrentView(targetView) {
+  if (targetView === state.activeView) {
+    return true;
+  }
+  if (state.activeView === "posts") {
+    return confirmDiscardPostsDraft();
+  }
+  if (state.activeView === "policies") {
+    return confirmDiscardPoliciesDraft();
+  }
+  return true;
+}
+
+async function switchView(viewName, { skipGuard = false } = {}) {
   if (!viewPanels[viewName]) {
     return;
   }
+  if (!skipGuard) {
+    const ok = await confirmLeaveCurrentView(viewName);
+    if (!ok) {
+      return;
+    }
+  }
+
   state.activeView = viewName;
-  activeViewHeading.textContent = VIEW_TITLES[viewName];
-  topbarThreadCrumb.hidden = viewName !== "chat";
+  closeMobileDrawer();
 
   for (const btn of navButtons) {
     if (btn.dataset.view === viewName) {
@@ -131,8 +124,17 @@ function switchView(viewName) {
 
   for (const [key, panel] of Object.entries(viewPanels)) {
     panel.hidden = key !== viewName;
+    if (key === viewName) {
+      panel.scrollTop = 0;
+    }
+  }
+  window.scrollTo(0, 0);
+
+  if (state.historyCollapsedManually === null) {
+    setHistoryCollapsed(viewName !== "chat");
   }
 
+  syncTopbarHeader();
   restartPollingLoop();
 
   if (viewName === "posts" && !state.postsLoadedOnce) {
@@ -141,85 +143,61 @@ function switchView(viewName) {
     void fetchPolicies();
   } else if (viewName === "sync") {
     void refreshAllTelemetry(true);
+    // 문서 제목 매핑을 위해 미로드된 게시글·규정 목록을 백그라운드로 보강한다.
+    const loaders = [];
+    if (!state.postsLoadedOnce) {
+      loaders.push(fetchPosts({ preserveSelection: true }));
+    }
+    if (!state.policiesLoadedOnce) {
+      loaders.push(fetchPolicies({ preserveSelection: true }));
+    }
+    if (loaders.length > 0) {
+      void Promise.allSettled(loaders).then(() => rerenderSyncTableTitles());
+    }
   }
 }
 
-let lastAppliedUserId = "";
-let userIdDebounceTimer = null;
+function resolveDocumentTitle(sourceType, sourceKey) {
+  if (sourceType === "POLICY_DOC") {
+    const found = state.policies.find((p) => p.doc_code === sourceKey);
+    return found ? found.title : "";
+  }
+  if (sourceType === "BOARD_POST") {
+    const idNum = Number(sourceKey);
+    const found = state.posts.find((p) => p.id === idNum);
+    return found ? found.title : "";
+  }
+  return "";
+}
 
-function handleUserIdChanged(force = false) {
-  const nextUserId = getCurrentUserId();
-  if (!force && nextUserId === lastAppliedUserId) {
-    return;
+async function openDocumentReference(sourceType, key, fallbackTitle = "") {
+  if (sourceType === "POLICY_DOC") {
+    await switchView("policies");
+    if (state.activeView === "policies") {
+      await selectPolicyByCode(String(key || ""), fallbackTitle);
+    }
+  } else if (sourceType === "BOARD_POST") {
+    await switchView("posts");
+    if (state.activeView === "posts") {
+      await selectPostById(Number(key), fallbackTitle);
+    }
   }
-  if (state.isStreaming) {
-    return;
-  }
-  lastAppliedUserId = nextUserId;
-  resetChatStage({
-    focusComposer: false,
-    statusText: nextUserId ? `사용자 전환됨 (${nextUserId})` : "기본 사용자로 전환됨",
-  });
-  loadSessionThreads();
 }
 
 for (const btn of navButtons) {
-  btn.addEventListener("click", () => switchView(btn.dataset.view));
+  btn.addEventListener("click", () => void switchView(btn.dataset.view));
 }
 
-document.querySelectorAll(".js-focus-admin-key").forEach((btn) => {
-  btn.addEventListener("click", focusAdminKeyInput);
+historyCollapseBtn.addEventListener("click", () => {
+  const nextCollapsed = historySection.dataset.collapsed !== "true";
+  state.historyCollapsedManually = nextCollapsed;
+  setHistoryCollapsed(nextCollapsed);
 });
 
-mobileHistoryBtn.addEventListener("click", () => setMobileDrawer("history"));
-mobileKeyBtn.addEventListener("click", () => {
-  setMobileDrawer("key");
-  if (sidebarEl.dataset.mobileDrawer === "key") {
-    adminKeyInput.focus();
-  }
-});
-
-userIdInput.addEventListener("change", () => {
-  if (userIdDebounceTimer !== null) {
-    window.clearTimeout(userIdDebounceTimer);
-    userIdDebounceTimer = null;
-  }
-  handleUserIdChanged();
-});
-
-userIdInput.addEventListener("input", () => {
-  if (userIdDebounceTimer !== null) {
-    window.clearTimeout(userIdDebounceTimer);
-  }
-  userIdDebounceTimer = window.setTimeout(() => {
-    userIdDebounceTimer = null;
-    handleUserIdChanged();
-  }, 300);
-});
-
-adminKeyInput.addEventListener("input", () => {
-  syncAdminKeyPersistence(adminKeyInput.value.trim());
-  syncAdminKeyUi();
-});
-
-adminKeyPersistCheckbox.addEventListener("change", () => {
-  state.persistAdminKeySession = adminKeyPersistCheckbox.checked;
-  syncAdminKeyPersistence(getAdminKey());
-});
-
-toggleAdminKeyBtn.addEventListener("click", () => {
-  const isShown = adminKeyInput.type === "text";
-  adminKeyInput.type = isShown ? "password" : "text";
-  toggleAdminKeyBtn.setAttribute("aria-pressed", String(!isShown));
-  toggleAdminKeyBtn.setAttribute("aria-label", isShown ? "관리자 키 표시" : "관리자 키 숨기기");
-  setIconHref(toggleAdminKeyIcon, isShown ? "ico-eye" : "ico-eye-off");
-});
-
-clearAdminKeyBtn.addEventListener("click", () => {
-  adminKeyInput.value = "";
-  syncAdminKeyPersistence("");
-  syncAdminKeyUi();
-  adminKeyInput.focus();
+mobileHistoryBtn.addEventListener("click", () => {
+  const next = sidebarEl.dataset.mobileDrawer === "history" ? "" : "history";
+  sidebarEl.dataset.mobileDrawer = next;
+  mobileHistoryBtn.setAttribute("aria-expanded", String(next === "history"));
 });
 
 function init() {
@@ -228,46 +206,76 @@ function init() {
   }
 
   installLightDismissFallback(document);
+  initAdminAuthDialog();
 
-  const restoredKey = readOptInSessionAdminKey();
-  if (restoredKey) {
-    state.persistAdminKeySession = true;
-    state.adminKeyMemory = restoredKey;
-    adminKeyPersistCheckbox.checked = true;
-    adminKeyInput.value = restoredKey;
-  } else {
-    state.persistAdminKeySession = false;
-    state.adminKeyMemory = "";
-    adminKeyPersistCheckbox.checked = false;
-  }
+  initProfileSwitcher({
+    onSelectUser: async (nextUserId, emp) => {
+      if (state.isStreaming) {
+        return false;
+      }
+      const ok = await confirmLeavePendingHitl("프로필을 바꿀까요?");
+      if (!ok) {
+        return false;
+      }
+      state.selectedUserId = nextUserId;
+      state.selectedEmployee = emp;
+      resetChatStage({
+        focusComposer: false,
+        statusText: emp
+          ? `${emp.name}(${emp.department}) 프로필로 전환했습니다`
+          : nextUserId
+            ? `${nextUserId} 프로필로 전환했습니다`
+            : "기본 사용자로 전환했습니다",
+      });
+      loadSessionThreads();
+      return true;
+    },
+  });
 
   initChatView({
-    getUserId: getCurrentUserId,
-    switchView,
+    getUserId: getSelectedUserId,
+    switchView: (view) => void switchView(view),
+    onOpenCitation: (target) => {
+      if (target) {
+        void openDocumentReference(target.type, target.key, target.title);
+      }
+    },
+    onStreamingChange: (streaming) => {
+      setProfileSwitcherDisabled(streaming, "답변을 생성하는 중에는 프로필을 바꿀 수 없습니다.");
+    },
     onCloseMobileDrawer: closeMobileDrawer,
-  });
-  initPostsView({
-    getAdminKey,
-    focusAdminKey: focusAdminKeyInput,
-    switchView,
-    onSyncRefresh: () => void pollRagSyncStatus(true),
-  });
-  initPoliciesView({
-    getAdminKey,
-    focusAdminKey: focusAdminKeyInput,
-    switchView,
-    onSyncRefresh: () => void pollRagSyncStatus(true),
-  });
-  initSyncView({
-    switchView,
-    focusChatInput,
+    onHeaderUpdate: syncTopbarHeader,
   });
 
-  syncAdminKeyUi();
-  lastAppliedUserId = getCurrentUserId();
+  initPostsView({
+    switchView: (view) => void switchView(view),
+    onSyncRefresh: () => void pollRagSyncStatus(true),
+    onCountChange: () => {
+      if (state.activeView === "posts") {
+        syncTopbarHeader();
+      }
+    },
+  });
+
+  initPoliciesView({
+    switchView: (view) => void switchView(view),
+    onSyncRefresh: () => void pollRagSyncStatus(true),
+    onCountChange: () => {
+      if (state.activeView === "policies") {
+        syncTopbarHeader();
+      }
+    },
+  });
+
+  initSyncView({
+    resolveDocumentTitle,
+    openDocument: (sourceType, sourceKey, title) => void openDocumentReference(sourceType, sourceKey, title),
+  });
+
   loadSessionThreads();
   updateCharCounter();
   updateThreadDisplay();
+  syncTopbarHeader();
 
   void pollReady(true);
   void pollRagSyncStatus(true);

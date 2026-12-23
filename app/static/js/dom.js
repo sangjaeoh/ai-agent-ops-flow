@@ -15,6 +15,40 @@ export function setIconHref(svgEl, symbolId) {
   }
 }
 
+export function formatIsoDate(value) {
+  if (!value) {
+    return "-";
+  }
+  const str = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    return str;
+  }
+  const date = new Date(str);
+  if (Number.isNaN(date.getTime())) {
+    return str;
+  }
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const dd = String(date.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function formatDateTimeMin(value) {
+  if (!value) {
+    return "-";
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return String(value);
+  }
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const dd = String(date.getDate()).padStart(2, "0");
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mi = String(date.getMinutes()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd} ${hh}:${mi}`;
+}
+
 export function formatShortTime(value) {
   if (!value) {
     return "-";
@@ -50,14 +84,16 @@ export function formatDateTimeSec(value) {
 export function showScopedBanner(container, dotEl, textEl, actionsEl, tone, message, buttons = []) {
   container.className = `strip-banner tone-${tone}`;
   container.setAttribute("role", tone === "error" || tone === "warn" ? "alert" : "status");
-  dotEl.className =
-    tone === "ok"
-      ? "dot dot-ok"
-      : tone === "warn"
-        ? "dot dot-warn"
-        : tone === "error"
-          ? "dot dot-danger"
-          : "dot";
+  if (dotEl) {
+    dotEl.className =
+      tone === "ok"
+        ? "dot dot-ok"
+        : tone === "warn"
+          ? "dot dot-warn"
+          : tone === "error"
+            ? "dot dot-danger"
+            : "dot";
+  }
   textEl.textContent = message;
   actionsEl.replaceChildren();
 

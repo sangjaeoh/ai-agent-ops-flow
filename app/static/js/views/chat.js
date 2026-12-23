@@ -1,12 +1,18 @@
 import { buildUserHeaders, extractApiError } from "../api.js";
+import { openConfirmDialog } from "../components/confirm-dialog.js";
 import {
+  CHAT_COUNTER_VISIBLE_CHARS,
   CHAT_WARN_CHARS,
   MAX_CHAT_CHARS,
   MAX_SESSION_THREADS,
+  PENDING_HITL_SESSION_PREFIX,
   THREADS_SESSION_PREFIX,
   THREAD_TITLE_MAX_CHARS,
+  formatHitlArgEntry,
+  groupCitationsByDocument,
+  sortHitlArgEntries,
 } from "../config.js";
-import { createIcon, formatShortTime } from "../dom.js";
+import { createIcon, formatShortTime, setIconHref, showScopedBanner } from "../dom.js";
 import { renderMarkdownInto } from "../markdown.js";
 import { consumeSseStream } from "../sse.js";
 import { state } from "../state.js";
@@ -14,34 +20,42 @@ import { state } from "../state.js";
 const threadIdDisplay = document.getElementById("thread-id-display");
 const copyThreadBtn = document.getElementById("copy-thread-btn");
 const resetThreadBtn = document.getElementById("reset-thread-btn");
+const toggleThreadLookupBtn = document.getElementById("toggle-thread-lookup-btn");
 const loadThreadForm = document.getElementById("load-thread-form");
 const threadLoadInput = document.getElementById("thread-load-input");
 const loadThreadBtn = document.getElementById("load-thread-btn");
 const threadHistoryList = document.getElementById("thread-history-list");
+const historyCountText = document.getElementById("history-count-text");
 
 const chatScrollEl = document.getElementById("chat-scroll");
 const chatBanner = document.getElementById("chat-banner");
+const chatBannerDot = document.getElementById("chat-banner-dot");
 const chatBannerText = document.getElementById("chat-banner-text");
-const chatBannerClose = document.getElementById("chat-banner-close");
+const chatBannerActions = document.getElementById("chat-banner-actions");
 const emptyStateEl = document.getElementById("empty-state");
 const messagesEl = document.getElementById("messages");
 const chatForm = document.getElementById("chat-form");
 const messageInput = document.getElementById("message-input");
+const composerLockNotice = document.getElementById("composer-lock-notice");
 const sendBtn = document.getElementById("send-btn");
+const sendBtnIcon = document.getElementById("send-btn-icon");
 const streamStatusEl = document.getElementById("stream-status");
 const charCounterEl = document.getElementById("char-counter");
 
 let getUserIdFn = () => "";
 let switchViewFn = () => {};
+let onOpenCitationFn = () => {};
+let onStreamingChangeFn = () => {};
 let onCloseMobileDrawerFn = () => {};
+let onHeaderUpdateFn = () => {};
 
 const NODE_STATUS_LABELS = Object.freeze({
-  start: "요청 준비 중…",
-  prepare_turn: "요청 준비 중…",
-  agent_reasoner: "답변 작성 중…",
-  execute_read_tools: "사내 규정·게시글 검색 중…",
-  execute_write_tool: "도구 실행 중…",
-  finalize_turn: "답변 정리 중…",
+  start: "질문을 확인하고 있습니다…",
+  prepare_turn: "질문을 확인하고 있습니다…",
+  agent_reasoner: "답변을 작성하고 있습니다…",
+  execute_read_tools: "사내 규정과 정보를 확인하고 있습니다…",
+  execute_write_tool: "승인된 작업을 실행하고 있습니다…",
+  finalize_turn: "답변을 정리하고 있습니다…",
 });
 
 function formatNodeStatusLabel(node) {
@@ -49,14 +63,78 @@ function formatNodeStatusLabel(node) {
   return NODE_STATUS_LABELS[key] || "처리 중…";
 }
 
-function showChatError(message) {
-  chatBannerText.textContent = message;
-  chatBanner.hidden = false;
+function showChatBanner(tone, message, buttons = []) {
+  showScopedBanner(chatBanner, chatBannerDot, chatBannerText, chatBannerActions, tone, message, buttons);
 }
 
 function clearChatError() {
   chatBannerText.textContent = "";
+  chatBannerActions.replaceChildren();
   chatBanner.hidden = true;
+}
+
+function pendingHitlStorageKey(threadId) {
+  return `${PENDING_HITL_SESSION_PREFIX}${getUserIdFn() || "default"}:${threadId}`;
+}
+
+function savePendingHitl(approvalData) {
+  const tid = approvalData?.thread_id || state.currentThreadId;
+  state.pendingHitl = approvalData ? { ...approvalData, thread_id: tid } : null;
+  if (tid) {
+    try {
+      if (state.pendingHitl) {
+        window.sessionStorage.setItem(pendingHitlStorageKey(tid), JSON.stringify(state.pendingHitl));
+      } else {
+        window.sessionStorage.removeItem(pendingHitlStorageKey(tid));
+      }
+    } catch {
+      // sessionStorage를 쓸 수 없는 환경은 무시
+    }
+  }
+  syncComposerLockUi();
+}
+
+function readCachedPendingHitl(threadId) {
+  if (!threadId) {
+    return null;
+  }
+  try {
+    const raw = window.sessionStorage.getItem(pendingHitlStorageKey(threadId));
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === "object" && parsed.approval_id ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearPendingHitlForThread(threadId = state.currentThreadId) {
+  state.pendingHitl = null;
+  if (threadId) {
+    try {
+      window.sessionStorage.removeItem(pendingHitlStorageKey(threadId));
+    } catch {
+      // 무시
+    }
+  }
+  syncComposerLockUi();
+}
+
+export function hasPendingHitl() {
+  return Boolean(state.pendingHitl);
+}
+
+export async function confirmLeavePendingHitl(questionText = "다른 대화로 이동할까요?") {
+  if (!state.pendingHitl) {
+    return true;
+  }
+  const { confirmed } = await openConfirmDialog({
+    title: "승인 대기 중인 요청이 있습니다",
+    message: questionText,
+    sub: "이 탭을 닫지 않으면 나중에 이 대화로 돌아와 다시 승인할 수 있습니다.",
+    confirmLabel: "이동",
+    tone: "primary",
+  });
+  return confirmed;
 }
 
 export function abortActiveStream() {
@@ -65,25 +143,49 @@ export function abortActiveStream() {
   }
 }
 
+function syncComposerLockUi() {
+  const locked = Boolean(state.pendingHitl) && !state.isStreaming;
+  chatForm.dataset.locked = String(locked);
+  messageInput.disabled = locked;
+  messageInput.hidden = locked;
+  if (composerLockNotice) {
+    composerLockNotice.hidden = !locked;
+  }
+  if (locked) {
+    sendBtn.disabled = true;
+    streamStatusEl.textContent = "승인 대기 중";
+  } else if (!state.isStreaming) {
+    messageInput.placeholder = "무엇이든 물어보세요...";
+    sendBtn.disabled = !messageInput.value.trim();
+    if (streamStatusEl.textContent === "승인 대기 중") {
+      streamStatusEl.textContent = "Enter로 전송";
+    }
+  }
+}
+
 function setComposerStreamingState(streaming, { abortable = false } = {}) {
   state.isStreaming = streaming;
   resetThreadBtn.disabled = streaming;
   loadThreadBtn.disabled = streaming;
+  onStreamingChangeFn(streaming);
 
   if (streaming && abortable) {
     sendBtn.disabled = false;
     sendBtn.type = "button";
-    sendBtn.textContent = "중단";
-    sendBtn.setAttribute("aria-label", "스트리밍 중단");
-    sendBtn.className = "btn btn-danger-text btn-xs";
+    sendBtn.setAttribute("aria-label", "응답 생성 중단");
+    sendBtn.title = "응답 생성 중단";
     sendBtn.dataset.mode = "abort";
+    setIconHref(sendBtnIcon, "ico-stop");
   } else {
-    sendBtn.disabled = streaming;
     sendBtn.type = "submit";
-    sendBtn.textContent = "전송";
     sendBtn.setAttribute("aria-label", "메시지 전송");
-    sendBtn.className = "btn btn-primary btn-xs";
+    sendBtn.title = "메시지 전송";
     delete sendBtn.dataset.mode;
+    setIconHref(sendBtnIcon, "ico-arrow-up");
+    sendBtn.disabled = streaming || Boolean(state.pendingHitl) || !messageInput.value.trim();
+  }
+  if (!streaming) {
+    syncComposerLockUi();
   }
 }
 
@@ -91,6 +193,10 @@ export function updateCharCounter() {
   const len = messageInput.value.length;
   charCounterEl.textContent = `${len.toLocaleString("ko-KR")} / ${MAX_CHAT_CHARS.toLocaleString("ko-KR")}`;
   charCounterEl.dataset.warn = String(len >= CHAT_WARN_CHARS);
+  charCounterEl.hidden = len < CHAT_COUNTER_VISIBLE_CHARS;
+  if (!state.isStreaming && !state.pendingHitl) {
+    sendBtn.disabled = !messageInput.value.trim();
+  }
 }
 
 function scrollChatToBottom() {
@@ -130,30 +236,37 @@ function upsertThreadHistoryEntry(threadId, titleCandidate = "") {
 
   if (existingIndex >= 0) {
     const prev = state.threads[existingIndex];
+    const resolvedTitle = cleanTitle || prev.title || threadId;
     const updated = {
       thread_id: threadId,
-      title: cleanTitle || prev.title || threadId,
+      title: resolvedTitle,
       updated_at: nowIso,
     };
     state.threads.splice(existingIndex, 1);
     state.threads.unshift(updated);
+    state.currentThreadTitle = resolvedTitle;
   } else {
+    const resolvedTitle = cleanTitle || state.pendingThreadTitle || threadId;
     state.threads.unshift({
       thread_id: threadId,
-      title: cleanTitle || state.pendingThreadTitle || threadId,
+      title: resolvedTitle,
       updated_at: nowIso,
     });
+    state.currentThreadTitle = resolvedTitle;
   }
   saveSessionThreads();
   renderThreadHistoryList();
 }
 
 function renderThreadHistoryList() {
+  if (historyCountText) {
+    historyCountText.textContent = state.threads.length > 0 ? `(${state.threads.length})` : "";
+  }
   threadHistoryList.replaceChildren();
   if (state.threads.length === 0) {
     const li = document.createElement("li");
     li.className = "thread-empty-note";
-    li.textContent = "대화를 시작하거나 thread_id를 불러오면 여기에 기록됩니다.";
+    li.textContent = "최근 대화가 없습니다.";
     threadHistoryList.appendChild(li);
     return;
   }
@@ -173,14 +286,19 @@ function renderThreadHistoryList() {
 
     const metaEl = document.createElement("span");
     metaEl.className = "thread-item-meta";
-    const shortId = item.thread_id.length > 14 ? `${item.thread_id.slice(0, 14)}...` : item.thread_id;
-    metaEl.textContent = `${shortId} · ${formatShortTime(item.updated_at)}`;
+    metaEl.textContent = formatShortTime(item.updated_at);
 
     btn.appendChild(titleEl);
     btn.appendChild(metaEl);
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", async () => {
       if (state.isStreaming) {
         return;
+      }
+      if (item.thread_id !== state.currentThreadId) {
+        const ok = await confirmLeavePendingHitl("다른 대화로 이동할까요?");
+        if (!ok) {
+          return;
+        }
       }
       switchViewFn("chat");
       onCloseMobileDrawerFn();
@@ -195,26 +313,33 @@ function renderThreadHistoryList() {
 
 export function updateThreadDisplay() {
   if (state.currentThreadId) {
-    threadIdDisplay.textContent = state.currentThreadId;
+    const shortId =
+      state.currentThreadId.length > 14 ? state.currentThreadId.slice(0, 12) : state.currentThreadId;
+    threadIdDisplay.textContent = shortId;
     threadIdDisplay.title = state.currentThreadId;
     copyThreadBtn.hidden = false;
     upsertThreadHistoryEntry(state.currentThreadId);
   } else {
-    threadIdDisplay.textContent = "새 대화";
+    state.currentThreadTitle = "";
+    threadIdDisplay.textContent = "";
     threadIdDisplay.title = "";
     copyThreadBtn.hidden = true;
     renderThreadHistoryList();
   }
+  onHeaderUpdateFn();
 }
 
-export function resetChatStage({ focusComposer = false, statusText = "새 대화가 준비되었습니다." } = {}) {
+export function resetChatStage({ focusComposer = false, statusText = "Enter로 전송" } = {}) {
   state.currentThreadId = null;
+  state.currentThreadTitle = "";
   state.pendingThreadTitle = "";
+  state.pendingHitl = null;
   updateThreadDisplay();
   clearChatError();
   messagesEl.replaceChildren();
   emptyStateEl.hidden = false;
   streamStatusEl.textContent = statusText;
+  syncComposerLockUi();
   if (focusComposer) {
     messageInput.focus();
   }
@@ -318,7 +443,8 @@ function setAssistantLiveStatus(card, text, dotClass = "") {
 }
 
 function renderSources(card, items) {
-  if (!Array.isArray(items) || items.length === 0) {
+  const docs = groupCitationsByDocument(items);
+  if (docs.length === 0) {
     return;
   }
   const prev = card.extras.querySelector(".citations-box");
@@ -332,51 +458,69 @@ function renderSources(card, items) {
 
   const head = document.createElement("summary");
   head.className = "citations-head";
-  const headLeft = document.createElement("span");
-  headLeft.className = "citations-head-left";
-  headLeft.appendChild(createIcon("ico-chevron", "icon-xs chevron"));
-  headLeft.appendChild(document.createTextNode(`참조 출처 (${items.length}건)`));
-  const headRight = document.createElement("span");
-  headRight.className = "mono";
-  headRight.textContent = "score";
-  head.appendChild(headLeft);
-  head.appendChild(headRight);
+  head.appendChild(createIcon("ico-policy", "icon-xs"));
+  head.appendChild(document.createTextNode(`참조 문서 ${docs.length}건`));
+  head.appendChild(createIcon("ico-chevron", "icon-xs chevron"));
 
   const list = document.createElement("ul");
   list.className = "citations-list";
 
-  for (const item of items) {
-    if (!item || typeof item !== "object") {
-      continue;
-    }
+  for (const doc of docs) {
     const li = document.createElement("li");
-    li.className = "citation-row";
+    li.className = "citation-item";
 
-    const left = document.createElement("div");
-    left.className = "citation-left";
+    const kindLabel = doc.sourceType === "POLICY_DOC" ? "규정" : "게시글";
 
-    const idTag = document.createElement("code");
-    idTag.className = "mono-tag";
-    idTag.textContent = String(item.source_id ?? "");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "citation-link-btn";
+    btn.title = "문서 열기";
+
+    const kindSpan = document.createElement("span");
+    kindSpan.className = "citation-kind";
+    kindSpan.textContent = kindLabel;
+
+    const sep1 = document.createElement("span");
+    sep1.className = "citation-sep";
+    sep1.setAttribute("aria-hidden", "true");
+    sep1.textContent = "·";
 
     const titleSpan = document.createElement("span");
     titleSpan.className = "citation-title";
-    titleSpan.textContent = String(item.title ?? "(제목 없음)");
+    titleSpan.textContent = doc.title;
 
-    const typeSpan = document.createElement("span");
-    typeSpan.className = "citation-type";
-    typeSpan.textContent = String(item.source_type ?? "");
+    btn.appendChild(kindSpan);
+    btn.appendChild(sep1);
+    btn.appendChild(titleSpan);
 
-    left.appendChild(idTag);
-    left.appendChild(titleSpan);
-    left.appendChild(typeSpan);
+    if (doc.displayCode) {
+      const sep2 = document.createElement("span");
+      sep2.className = "citation-sep";
+      sep2.setAttribute("aria-hidden", "true");
+      sep2.textContent = "·";
+      const codeSpan = document.createElement("span");
+      codeSpan.className = "citation-code";
+      codeSpan.textContent =
+        doc.chunkCount > 1 ? `${doc.displayCode} (${doc.chunkCount}곳)` : doc.displayCode;
+      btn.appendChild(sep2);
+      btn.appendChild(codeSpan);
+    }
+
+    btn.appendChild(createIcon("ico-arrow-up-right", "icon-xs"));
+    btn.addEventListener("click", () => {
+      if (doc.target) {
+        onOpenCitationFn(doc.target);
+      }
+    });
 
     const scoreSpan = document.createElement("span");
     scoreSpan.className = "citation-score";
-    scoreSpan.textContent = typeof item.score === "number" ? item.score.toFixed(3) : String(item.score ?? "-");
+    scoreSpan.textContent = typeof doc.score === "number" ? doc.score.toFixed(2) : "";
 
-    li.appendChild(left);
-    li.appendChild(scoreSpan);
+    li.appendChild(btn);
+    if (scoreSpan.textContent) {
+      li.appendChild(scoreSpan);
+    }
     list.appendChild(li);
   }
 
@@ -408,13 +552,13 @@ function handleSseEvent(parsed, card, streamState) {
       state.currentThreadId = data.thread_id;
       updateThreadDisplay();
     }
-    setAssistantLiveStatus(card, `승인 대기 · ${data.tool_name || "tool"}`, "dot-warn");
+    setAssistantLiveStatus(card, "");
     if (!card.rawText) {
-      card.rawText = "쓰기 작업 실행 전 사용자 승인이 필요합니다.";
+      card.rawText = "아래 작업을 진행하기 전에 확인이 필요합니다.";
     }
     flushCardMarkdown(card);
+    savePendingHitl(data);
     renderHitlApprovalPanel(card, data);
-    streamStatusEl.textContent = `승인 대기 중: ${data.tool_name}`;
   } else if (evt === "done") {
     streamState.receivedDone = true;
     if (data.thread_id) {
@@ -423,15 +567,22 @@ function handleSseEvent(parsed, card, streamState) {
     }
     flushCardMarkdown(card);
     setAssistantLiveStatus(card, "");
-    streamStatusEl.textContent = typeof data.latency_ms === "number" ? `완료 (${data.latency_ms}ms)` : "완료";
+    streamStatusEl.textContent = "Enter로 전송";
   } else if (evt === "error") {
     streamState.receivedError = true;
     streamState.retryableError = Boolean(data.retryable);
-    setAssistantLiveStatus(card, `오류 · ${data.code}`, "dot-danger");
-    showChatError(`스트림 오류 (${data.code}): ${data.message}`);
-    streamStatusEl.textContent = `오류: ${data.code}`;
-    flushCardMarkdown(card, `(오류: ${data.code})`);
+    setAssistantLiveStatus(card, `오류 (${data.code})`, "dot-danger");
+    showChatBanner("error", `응답 생성 중 오류가 발생했습니다 (${data.code}): ${data.message}`);
+    streamStatusEl.textContent = "오류 발생";
+    flushCardMarkdown(card, "(응답을 완료하지 못했습니다)");
   }
+}
+
+function formatHitlTitle(toolName) {
+  if (toolName === "send_team_webhook") {
+    return "알림 발송 승인";
+  }
+  return "작업 실행 승인";
 }
 
 function renderHitlApprovalPanel(card, approvalData) {
@@ -451,19 +602,76 @@ function renderHitlApprovalPanel(card, approvalData) {
   const heading = document.createElement("h3");
   heading.id = titleId;
   heading.className = "hitl-title";
-  heading.appendChild(createIcon("ico-alert", "hitl-warn-icon"));
-  heading.appendChild(document.createTextNode(`승인 필요 · ${approvalData.tool_name || "write_tool"}`));
+  heading.appendChild(createIcon("ico-shield", "icon-sm"));
+  heading.appendChild(document.createTextNode(formatHitlTitle(approvalData.tool_name)));
 
-  const idMeta = document.createElement("span");
-  idMeta.className = "hitl-id";
-  idMeta.textContent = String(approvalData.approval_id || "");
+  const stateBadge = document.createElement("span");
+  stateBadge.className = "hitl-state-badge";
+  stateBadge.dataset.state = "pending";
+  const badgeDot = document.createElement("span");
+  badgeDot.className = "dot dot-warn";
+  badgeDot.setAttribute("aria-hidden", "true");
+  const badgeText = document.createElement("span");
+  badgeText.textContent = "승인 대기";
+  stateBadge.appendChild(badgeDot);
+  stateBadge.appendChild(badgeText);
 
   head.appendChild(heading);
-  head.appendChild(idMeta);
+  head.appendChild(stateBadge);
 
+  // Structured human-readable Key-Value summary (channel_key -> title -> message)
+  const dl = document.createElement("dl");
+  dl.className = "hitl-kv-list";
+  const argsObj =
+    approvalData.arguments && typeof approvalData.arguments === "object" ? approvalData.arguments : {};
+  const argEntries = sortHitlArgEntries(argsObj);
+  if (argEntries.length === 0) {
+    const row = document.createElement("div");
+    row.className = "hitl-kv-row";
+    const dt = document.createElement("dt");
+    dt.className = "hitl-kv-label";
+    dt.textContent = "요청 내용";
+    const dd = document.createElement("dd");
+    dd.className = "hitl-kv-value";
+    dd.textContent = "(없음)";
+    row.appendChild(dt);
+    row.appendChild(dd);
+    dl.appendChild(row);
+  } else {
+    for (const [k, v] of argEntries) {
+      const formatted = formatHitlArgEntry(k, v);
+      const row = document.createElement("div");
+      row.className = "hitl-kv-row";
+      const dt = document.createElement("dt");
+      dt.className = "hitl-kv-label";
+      dt.textContent = formatted.label;
+      const dd = document.createElement("dd");
+      dd.className = "hitl-kv-value";
+      dd.textContent = formatted.value;
+      row.appendChild(dt);
+      row.appendChild(dd);
+      dl.appendChild(row);
+    }
+  }
+
+  // Collapsible Raw JSON & Technical Metadata
+  const rawDetails = document.createElement("details");
+  rawDetails.className = "hitl-raw-details";
+  const rawSummary = document.createElement("summary");
+  rawSummary.appendChild(document.createTextNode("요청 데이터 보기"));
+  rawSummary.appendChild(createIcon("ico-chevron", "icon-xs"));
+  const rawMeta = document.createElement("div");
+  rawMeta.className = "hitl-raw-meta";
+  rawMeta.textContent = `도구: ${approvalData.tool_name || "unknown"} · ID: ${approvalData.approval_id || "-"}`;
   const argsPre = document.createElement("pre");
   argsPre.className = "hitl-args";
-  argsPre.textContent = JSON.stringify(approvalData.arguments || {}, null, 2);
+  argsPre.textContent = JSON.stringify(argsObj, null, 2);
+  rawDetails.appendChild(rawSummary);
+  rawDetails.appendChild(rawMeta);
+  rawDetails.appendChild(argsPre);
+
+  const foot = document.createElement("div");
+  foot.className = "hitl-foot";
 
   const actionRow = document.createElement("div");
   actionRow.className = "hitl-action-row";
@@ -471,18 +679,21 @@ function renderHitlApprovalPanel(card, approvalData) {
   const commentLabel = document.createElement("label");
   commentLabel.setAttribute("for", commentId);
   commentLabel.className = "visually-hidden";
-  commentLabel.textContent = "검토 메모 (선택)";
+  commentLabel.textContent = "사유 메모 (선택)";
 
   const commentInput = document.createElement("input");
   commentInput.id = commentId;
   commentInput.name = "comment";
   commentInput.type = "text";
   commentInput.maxLength = 500;
-  commentInput.placeholder = "검토 메모 (선택, 최대 500자)";
+  commentInput.placeholder = "사유 메모 (선택, 알림 내용에는 포함되지 않음)";
+
+  const btnGroup = document.createElement("div");
+  btnGroup.className = "hitl-btn-group";
 
   const rejectBtn = document.createElement("button");
   rejectBtn.type = "button";
-  rejectBtn.className = "btn btn-danger-text";
+  rejectBtn.className = "btn btn-secondary";
   rejectBtn.dataset.action = "reject";
   rejectBtn.textContent = "거절";
 
@@ -492,29 +703,64 @@ function renderHitlApprovalPanel(card, approvalData) {
   approveBtn.dataset.action = "approve";
   approveBtn.textContent = "승인";
 
+  btnGroup.appendChild(rejectBtn);
+  btnGroup.appendChild(approveBtn);
+
+  actionRow.appendChild(commentLabel);
+  actionRow.appendChild(commentInput);
+  actionRow.appendChild(btnGroup);
+
   const noteEl = document.createElement("div");
   noteEl.className = "hitl-note";
   noteEl.setAttribute("role", "status");
   noteEl.setAttribute("aria-live", "polite");
 
-  actionRow.appendChild(commentLabel);
-  actionRow.appendChild(commentInput);
-  actionRow.appendChild(rejectBtn);
-  actionRow.appendChild(approveBtn);
+  foot.appendChild(actionRow);
+  foot.appendChild(noteEl);
 
   box.appendChild(head);
-  box.appendChild(argsPre);
-  box.appendChild(actionRow);
-  box.appendChild(noteEl);
+  box.appendChild(dl);
+  box.appendChild(rawDetails);
+  box.appendChild(foot);
 
   card.extras.appendChild(box);
   scrollChatToBottom();
+
+  const markResolved = (decision, memoText) => {
+    box.dataset.resolved = "true";
+    actionRow.hidden = true;
+    stateBadge.dataset.state = decision === "approve" ? "approved" : "rejected";
+    badgeDot.className = decision === "approve" ? "dot dot-ok" : "dot";
+    badgeText.textContent = decision === "approve" ? "승인 완료" : "거절됨";
+    const summaryText = decision === "approve" ? "승인하고 실행했습니다." : "요청을 거절했습니다.";
+    noteEl.textContent = memoText ? `${summaryText} (메모: ${memoText})` : summaryText;
+  };
+
+  const showHistoryReloadOption = (message) => {
+    noteEl.replaceChildren();
+    const span = document.createElement("span");
+    span.textContent = message;
+    const reloadBtn = document.createElement("button");
+    reloadBtn.type = "button";
+    reloadBtn.className = "btn btn-secondary btn-xs";
+    reloadBtn.textContent = "대화 다시 불러오기";
+    reloadBtn.addEventListener("click", () => {
+      const tid = approvalData.thread_id || state.currentThreadId;
+      clearPendingHitlForThread(tid);
+      if (tid) {
+        void loadThreadHistoryById(tid);
+      }
+    });
+    noteEl.appendChild(span);
+    noteEl.appendChild(reloadBtn);
+  };
 
   const handleDecision = async (decision) => {
     if (state.isStreaming || box.dataset.resolved === "true") {
       return;
     }
     clearChatError();
+    const memoText = commentInput.value.trim();
     const clickedBtn = decision === "approve" ? approveBtn : rejectBtn;
     approveBtn.disabled = true;
     rejectBtn.disabled = true;
@@ -524,11 +770,12 @@ function renderHitlApprovalPanel(card, approvalData) {
     state.activeAbortController = controller;
     setComposerStreamingState(true, { abortable: true });
 
-    noteEl.textContent = decision === "approve" ? "승인 요청을 처리 중입니다..." : "거절 요청을 처리 중입니다...";
-    streamStatusEl.textContent = decision === "approve" ? "HITL 승인 처리 중..." : "HITL 거절 처리 중...";
+    noteEl.textContent = decision === "approve" ? "승인을 처리하고 있습니다…" : "거절을 처리하고 있습니다…";
+    streamStatusEl.textContent = decision === "approve" ? "승인 처리 중…" : "거절 처리 중…";
 
     const targetThreadId = approvalData.thread_id || state.currentThreadId;
     let resumedCard = null;
+    let enteredSseStream = false;
     const streamState = {
       receivedDone: false,
       receivedError: false,
@@ -545,49 +792,60 @@ function renderHitlApprovalPanel(card, approvalData) {
           thread_id: targetThreadId,
           approval_id: approvalData.approval_id,
           decision,
-          comment: commentInput.value.trim() || null,
+          comment: memoText || null,
         }),
         signal: controller.signal,
       });
 
       if (!response.ok) {
+        const err = await extractApiError(response);
+        if (err.status === 409 && err.code === "hitl_state_conflict") {
+          clearPendingHitlForThread(targetThreadId);
+          showHistoryReloadOption("이미 처리되었거나 만료된 승인 요청입니다.");
+          return;
+        }
         shouldReenable = true;
-        throw await extractApiError(response);
+        throw err;
       }
 
+      enteredSseStream = true;
+      clearPendingHitlForThread(targetThreadId);
       resumedCard = appendAssistantMessage("");
       await consumeSseStream(response, (parsed) => handleSseEvent(parsed, resumedCard, streamState));
 
-      if (streamState.receivedError && streamState.retryableError) {
-        shouldReenable = true;
-        noteEl.textContent = "일시 오류로 중단되었습니다. 다시 시도할 수 있습니다.";
+      if (streamState.receivedDone || streamState.receivedApprovalRequired) {
+        markResolved(decision, memoText);
       } else if (streamState.receivedError) {
-        shouldReenable = true;
-        noteEl.textContent = "오류가 발생했습니다. 다시 시도할 수 있습니다.";
-      } else if (streamState.receivedDone || streamState.receivedApprovalRequired) {
-        box.dataset.resolved = "true";
-        noteEl.textContent = decision === "approve" ? "승인이 반영되었습니다." : "거절이 반영되었습니다.";
+        showHistoryReloadOption("처리 중 오류가 발생했습니다. 대화를 다시 불러와 실행 여부를 확인해 주세요.");
       } else {
-        shouldReenable = true;
-        showChatError("재개 스트림이 완료 이벤트 없이 조기 종료되었습니다.");
-        streamStatusEl.textContent = "스트림 조기 종료";
-        noteEl.textContent = "재시도 필요";
+        showChatBanner("error", "답변이 중간에 끊겼습니다.");
+        showHistoryReloadOption("답변이 중단되었습니다. 대화를 다시 불러와 상태를 확인해 주세요.");
       }
     } catch (err) {
-      shouldReenable = true;
       if (err instanceof Error && err.name === "AbortError") {
         if (resumedCard) {
           flushCardMarkdown(resumedCard);
           setAssistantLiveStatus(resumedCard, "응답 중단됨", "dot-warn");
         }
         streamStatusEl.textContent = "응답 중단됨";
-        noteEl.textContent = "스트리밍이 중단되었습니다. 다시 시도할 수 있습니다.";
+        if (enteredSseStream) {
+          showHistoryReloadOption("요청이 이미 전달되었습니다. 대화를 다시 불러와 실행 여부를 확인해 주세요.");
+        } else {
+          shouldReenable = true;
+          noteEl.textContent = "취소되었습니다. 다시 선택해 주세요.";
+        }
       } else {
-        showChatError(`HITL 처리 실패: ${err instanceof Error ? err.message : String(err)}`);
-        streamStatusEl.textContent = "HITL 오류 발생";
-        noteEl.textContent = "실패했습니다. 버튼이 재활성화되었습니다.";
+        const msg = err instanceof Error ? err.message : String(err);
+        showChatBanner("error", `승인 처리 실패: ${msg}`);
+        streamStatusEl.textContent = "오류 발생";
+        if (enteredSseStream) {
+          showHistoryReloadOption("요청 전달 중 오류가 발생했습니다. 대화를 다시 불러와 실행 여부를 확인해 주세요.");
+        } else {
+          shouldReenable = true;
+          noteEl.textContent = "전송하지 못했습니다. 다시 시도해 주세요.";
+        }
         if (resumedCard) {
-          flushCardMarkdown(resumedCard, "(HITL 처리 실패, 재시도 가능)");
+          flushCardMarkdown(resumedCard, "(처리 결과를 확인하지 못했습니다)");
         }
       }
     } finally {
@@ -613,7 +871,7 @@ async function loadThreadHistoryById(targetId) {
   switchViewFn("chat");
   clearChatError();
   setComposerStreamingState(true, { abortable: false });
-  streamStatusEl.textContent = "스레드 이력 불러오는 중...";
+  streamStatusEl.textContent = "대화를 불러오는 중…";
 
   try {
     const response = await fetch(`/api/v1/chat/history/${encodeURIComponent(targetId)}`, {
@@ -622,12 +880,18 @@ async function loadThreadHistoryById(targetId) {
     if (!response.ok) {
       const err = await extractApiError(response);
       if (err.status === 403) {
-        throw new Error(
-          `권한 없음 (403): 현재 X-User-Id(${getUserIdFn() || "기본 사용자"})는 이 스레드에 접근할 수 없습니다.`
+        showChatBanner(
+          "error",
+          `현재 프로필(${getUserIdFn() || "기본 사용자"})에서는 이 대화를 볼 수 없습니다. (403)`,
+          [{ label: "새 대화 시작", className: "btn btn-secondary btn-xs", onClick: () => resetChatStage({ focusComposer: true }) }]
         );
+        streamStatusEl.textContent = "접근 권한 없음";
+        return;
       }
       if (err.status === 404) {
-        throw new Error(`스레드를 찾을 수 없습니다 (404): ${targetId}`);
+        showChatBanner("error", `해당 대화를 찾을 수 없습니다. (${targetId})`);
+        streamStatusEl.textContent = "대화 없음";
+        return;
       }
       throw err;
     }
@@ -637,15 +901,17 @@ async function loadThreadHistoryById(targetId) {
     const firstUser = items.find((i) => i.role === "user");
     state.currentThreadId = data.thread_id || targetId;
     state.pendingThreadTitle = firstUser ? String(firstUser.content || "").slice(0, THREAD_TITLE_MAX_CHARS) : "";
+    state.pendingHitl = null;
     upsertThreadHistoryEntry(state.currentThreadId, state.pendingThreadTitle);
     updateThreadDisplay();
 
     messagesEl.replaceChildren();
+    let lastAssistantCard = null;
     if (items.length === 0) {
       emptyStateEl.hidden = true;
       const note = document.createElement("p");
       note.className = "empty-cell";
-      note.textContent = `스레드 ${state.currentThreadId}에 기록된 감사 대화 이력이 없습니다. 이어서 메시지를 입력할 수 있습니다.`;
+      note.textContent = "아직 대화 내용이 없습니다.";
       messagesEl.appendChild(note);
     } else {
       emptyStateEl.hidden = true;
@@ -653,33 +919,171 @@ async function loadThreadHistoryById(targetId) {
         if (item.role === "user") {
           appendUserMessage(String(item.content ?? ""));
         } else {
-          const card = appendAssistantMessage(String(item.content ?? ""));
+          lastAssistantCard = appendAssistantMessage(String(item.content ?? ""));
           if (Array.isArray(item.sources_json) && item.sources_json.length > 0) {
-            renderSources(card, item.sources_json);
+            renderSources(lastAssistantCard, item.sources_json);
           }
         }
       }
     }
+
+    // 같은 세션 내 승인 대기 중인 interrupt가 캐시되어 있으면 복원
+    const cachedHitl = readCachedPendingHitl(state.currentThreadId);
+    if (cachedHitl) {
+      const hostCard = lastAssistantCard || appendAssistantMessage("처리 대기 중인 승인 요청이 있습니다.");
+      state.pendingHitl = cachedHitl;
+      renderHitlApprovalPanel(hostCard, cachedHitl);
+    }
+
     threadLoadInput.value = "";
-    streamStatusEl.textContent = `스레드 이력 ${items.length}건을 불러왔습니다.`;
+    loadThreadForm.hidden = true;
+    toggleThreadLookupBtn.setAttribute("aria-expanded", "false");
+    streamStatusEl.textContent = "Enter로 전송";
+    syncComposerLockUi();
   } catch (err) {
-    showChatError(err instanceof Error ? err.message : String(err));
-    streamStatusEl.textContent = "스레드 불러오기 실패";
+    showChatBanner("error", err instanceof Error ? err.message : String(err));
+    streamStatusEl.textContent = "불러오기 실패";
   } finally {
     setComposerStreamingState(false);
   }
 }
 
-export function focusChatInput() {
-  messageInput.focus();
+async function sendChatMessage(message, reuseUserTurn = null) {
+  if (state.isStreaming || state.pendingHitl) {
+    return;
+  }
+  clearChatError();
+
+  if (!state.currentThreadId) {
+    state.pendingThreadTitle = message.slice(0, THREAD_TITLE_MAX_CHARS);
+  }
+
+  const controller = new AbortController();
+  state.activeAbortController = controller;
+  setComposerStreamingState(true, { abortable: true });
+  streamStatusEl.textContent = "연결 중…";
+
+  const userTurn = reuseUserTurn || appendUserMessage(message);
+  if (!reuseUserTurn) {
+    messageInput.value = "";
+    updateCharCounter();
+  }
+  const assistantCard = appendAssistantMessage("");
+
+  const attachRetryAction = () => {
+    const row = document.createElement("div");
+    row.className = "msg-retry-row";
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "btn btn-secondary btn-xs";
+    retryBtn.textContent = "다시 시도";
+    retryBtn.addEventListener("click", () => {
+      assistantCard.turn.remove();
+      void sendChatMessage(message, userTurn);
+    });
+    row.appendChild(retryBtn);
+    assistantCard.extras.appendChild(row);
+  };
+
+  try {
+    const response = await fetch("/api/v1/chat/stream", {
+      method: "POST",
+      headers: buildUserHeaders(getUserIdFn(), { "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        thread_id: state.currentThreadId,
+        message,
+      }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const httpErr = await extractApiError(response);
+      if (httpErr.status === 409 && httpErr.code === "hitl_state_conflict") {
+        assistantCard.turn.remove();
+        if (!reuseUserTurn) {
+          userTurn.remove();
+          messageInput.value = message;
+          updateCharCounter();
+        }
+        showChatBanner(
+          "warn",
+          "아직 처리하지 않은 승인 요청이 있어 새 메시지를 보낼 수 없습니다. 새 대화를 시작해 주세요.",
+          [{ label: "새 대화 시작", className: "btn btn-primary btn-xs", onClick: () => resetChatStage({ focusComposer: true }) }]
+        );
+        streamStatusEl.textContent = "승인 대기 중 (전송 불가)";
+        return;
+      }
+      if (httpErr.status === 409 && httpErr.code === "thread_locked") {
+        assistantCard.turn.remove();
+        if (!reuseUserTurn) {
+          userTurn.remove();
+          messageInput.value = message;
+          updateCharCounter();
+        }
+        showChatBanner("warn", "이전 요청을 정리하고 있습니다. 잠시 후 다시 시도해 주세요.");
+        streamStatusEl.textContent = "잠시 후 재시도";
+        return;
+      }
+      throw httpErr;
+    }
+
+    const streamState = {
+      receivedDone: false,
+      receivedError: false,
+      receivedApprovalRequired: false,
+      retryableError: false,
+    };
+    await consumeSseStream(response, (parsed) => handleSseEvent(parsed, assistantCard, streamState));
+
+    if (streamState.receivedError && streamState.retryableError) {
+      attachRetryAction();
+    } else if (!streamState.receivedDone && !streamState.receivedError && !streamState.receivedApprovalRequired) {
+      flushCardMarkdown(assistantCard, "(답변이 완료되지 않았습니다)");
+      showChatBanner("error", "답변이 중간에 끊겼습니다.");
+      attachRetryAction();
+      streamStatusEl.textContent = "연결 종료";
+    }
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      flushCardMarkdown(assistantCard);
+      setAssistantLiveStatus(assistantCard, "응답 중단됨", "dot-warn");
+      streamStatusEl.textContent = "응답 중단됨";
+    } else {
+      const text = err instanceof Error ? err.message : String(err);
+      showChatBanner("error", `요청 실패: ${text}`);
+      streamStatusEl.textContent = "오류 발생";
+      flushCardMarkdown(assistantCard, "(응답을 생성하지 못했습니다)");
+      attachRetryAction();
+    }
+  } finally {
+    state.activeAbortController = null;
+    setComposerStreamingState(false);
+    if (!state.pendingHitl) {
+      messageInput.focus();
+    }
+  }
 }
 
-export function initChatView({ getUserId, switchView, onCloseMobileDrawer }) {
+export function focusChatInput() {
+  if (!messageInput.disabled) {
+    messageInput.focus();
+  }
+}
+
+export function initChatView({
+  getUserId,
+  switchView,
+  onOpenCitation,
+  onStreamingChange,
+  onCloseMobileDrawer,
+  onHeaderUpdate,
+}) {
   getUserIdFn = getUserId;
   switchViewFn = switchView;
+  onOpenCitationFn = onOpenCitation;
+  onStreamingChangeFn = onStreamingChange;
   onCloseMobileDrawerFn = onCloseMobileDrawer;
-
-  chatBannerClose.addEventListener("click", clearChatError);
+  onHeaderUpdateFn = onHeaderUpdate;
 
   sendBtn.addEventListener("click", (event) => {
     if (state.isStreaming && state.activeAbortController) {
@@ -695,19 +1099,33 @@ export function initChatView({ getUserId, switchView, onCloseMobileDrawer }) {
     try {
       await navigator.clipboard.writeText(state.currentThreadId);
       copyThreadBtn.title = "복사됨";
-      streamStatusEl.textContent = "thread_id가 복사되었습니다.";
+      streamStatusEl.textContent = "스레드 ID를 복사했습니다.";
       window.setTimeout(() => {
         copyThreadBtn.title = "스레드 ID 복사";
+        if (!state.isStreaming && !state.pendingHitl) {
+          streamStatusEl.textContent = "Enter로 전송";
+        }
       }, 1500);
     } catch {
+      loadThreadForm.hidden = false;
+      toggleThreadLookupBtn.setAttribute("aria-expanded", "true");
       threadLoadInput.value = state.currentThreadId;
       threadLoadInput.select();
     }
   });
 
-  document.querySelectorAll(".scenario-tile[data-example]").forEach((tile) => {
+  toggleThreadLookupBtn.addEventListener("click", () => {
+    const nextOpen = loadThreadForm.hidden;
+    loadThreadForm.hidden = !nextOpen;
+    toggleThreadLookupBtn.setAttribute("aria-expanded", String(nextOpen));
+    if (nextOpen) {
+      threadLoadInput.focus();
+    }
+  });
+
+  document.querySelectorAll(".scenario-row[data-example]").forEach((tile) => {
     tile.addEventListener("click", () => {
-      if (state.isStreaming) {
+      if (state.isStreaming || state.pendingHitl) {
         return;
       }
       messageInput.value = tile.dataset.example || "";
@@ -716,20 +1134,29 @@ export function initChatView({ getUserId, switchView, onCloseMobileDrawer }) {
     });
   });
 
-  resetThreadBtn.addEventListener("click", () => {
+  resetThreadBtn.addEventListener("click", async () => {
     if (state.isStreaming) {
       return;
     }
+    const ok = await confirmLeavePendingHitl("새 대화를 시작할까요?");
+    if (!ok) {
+      return;
+    }
     switchViewFn("chat");
+    onCloseMobileDrawerFn();
     resetChatStage({ focusComposer: true });
   });
 
-  loadThreadForm.addEventListener("submit", (event) => {
+  loadThreadForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const targetId = threadLoadInput.value.trim();
     if (!targetId) {
       threadLoadInput.setAttribute("aria-invalid", "true");
       threadLoadInput.focus();
+      return;
+    }
+    const ok = await confirmLeavePendingHitl("다른 대화를 불러올까요?");
+    if (!ok) {
       return;
     }
     threadLoadInput.removeAttribute("aria-invalid");
@@ -746,7 +1173,7 @@ export function initChatView({ getUserId, switchView, onCloseMobileDrawer }) {
       if (event.isComposing || event.keyCode === 229) {
         return;
       }
-      if (!state.isStreaming) {
+      if (!state.isStreaming && !state.pendingHitl && messageInput.value.trim()) {
         chatForm.requestSubmit();
       }
     }
@@ -757,101 +1184,26 @@ export function initChatView({ getUserId, switchView, onCloseMobileDrawer }) {
     updateCharCounter();
   });
 
-  chatForm.addEventListener("submit", async (event) => {
+  chatForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (state.isStreaming) {
+    if (state.isStreaming || state.pendingHitl) {
       return;
     }
-
-    clearChatError();
     const message = messageInput.value.trim();
     if (!message) {
       messageInput.setAttribute("aria-invalid", "true");
-      showChatError("메시지를 입력해 주세요.");
       messageInput.focus();
       return;
     }
     if (message.length > MAX_CHAT_CHARS) {
       messageInput.setAttribute("aria-invalid", "true");
-      showChatError(`메시지는 최대 ${MAX_CHAT_CHARS}자까지 입력할 수 있습니다.`);
+      showChatBanner("error", `메시지는 최대 ${MAX_CHAT_CHARS.toLocaleString("ko-KR")}자까지 입력할 수 있습니다.`);
       messageInput.focus();
       return;
     }
-
-    if (!state.currentThreadId) {
-      state.pendingThreadTitle = message.slice(0, THREAD_TITLE_MAX_CHARS);
-    }
-
-    const controller = new AbortController();
-    state.activeAbortController = controller;
-    setComposerStreamingState(true, { abortable: true });
-    streamStatusEl.textContent = "스트림 연결 중...";
-
-    appendUserMessage(message);
-    messageInput.value = "";
-    updateCharCounter();
-    const assistantCard = appendAssistantMessage("");
-
-    try {
-      const response = await fetch("/api/v1/chat/stream", {
-        method: "POST",
-        headers: buildUserHeaders(getUserIdFn(), { "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          thread_id: state.currentThreadId,
-          message,
-        }),
-        signal: controller.signal,
-      });
-
-      if (!response.ok) {
-        const recoverable = response.status === 409 || response.status === 503;
-        if (recoverable) {
-          messageInput.value = message;
-          updateCharCounter();
-        }
-        const httpErr = await extractApiError(response);
-        httpErr.recoverable = recoverable;
-        throw httpErr;
-      }
-
-      const streamState = {
-        receivedDone: false,
-        receivedError: false,
-        receivedApprovalRequired: false,
-        retryableError: false,
-      };
-      await consumeSseStream(response, (parsed) => handleSseEvent(parsed, assistantCard, streamState));
-
-      if (streamState.retryableError && !messageInput.value) {
-        messageInput.value = message;
-        updateCharCounter();
-      }
-
-      if (!streamState.receivedDone && !streamState.receivedError && !streamState.receivedApprovalRequired) {
-        flushCardMarkdown(assistantCard, "(응답이 완료되지 않았습니다)");
-        showChatError("스트림이 완료 이벤트 없이 조기 종료되었습니다.");
-        streamStatusEl.textContent = "스트림 조기 종료";
-      }
-    } catch (err) {
-      if (err instanceof Error && err.name === "AbortError") {
-        flushCardMarkdown(assistantCard);
-        setAssistantLiveStatus(assistantCard, "응답 중단됨", "dot-warn");
-        streamStatusEl.textContent = "응답 중단됨";
-      } else {
-        const text = err instanceof Error ? err.message : String(err);
-        const recoverable = !(err instanceof Error) || err.recoverable === true || err.name === "TypeError";
-        if (recoverable && !messageInput.value) {
-          messageInput.value = message;
-          updateCharCounter();
-        }
-        showChatError(`요청 실패: ${text}`);
-        streamStatusEl.textContent = "오류 발생";
-        flushCardMarkdown(assistantCard, "(응답 생성 실패)");
-      }
-    } finally {
-      state.activeAbortController = null;
-      setComposerStreamingState(false);
-      messageInput.focus();
-    }
+    void sendChatMessage(message);
   });
+
+  updateCharCounter();
+  syncComposerLockUi();
 }

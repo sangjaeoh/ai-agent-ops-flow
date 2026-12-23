@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ai-agent-ops-flow · Ops Console</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2309090b'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-size='14' font-weight='700' fill='%23ffffff'%3Eai%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/css/tokens.css">
-  <link rel="stylesheet" href="/static/css/layout.css">
-  <link rel="stylesheet" href="/static/css/chat.css">
-  <link rel="stylesheet" href="/static/css/crud.css">
-  <link rel="stylesheet" href="/static/css/sync.css">
+  <title>Ops Flow · 사내 운영 AI 콘솔</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2318181b'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-size='14' font-weight='700' fill='%23ffffff'%3Eai%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/css/tokens.css?v=8">
+  <link rel="stylesheet" href="/static/css/layout.css?v=8">
+  <link rel="stylesheet" href="/static/css/chat.css?v=8">
+  <link rel="stylesheet" href="/static/css/crud.css?v=8">
+  <link rel="stylesheet" href="/static/css/sync.css?v=8">
 </head>
 <body>
   <a href="#main-stage" class="skip-link">본문으로 건너뛰기</a>
 
-  <!-- Single-weight 1.75px monochrome SVG sprite -->
+  <!-- Single-weight 1.6px monochrome SVG sprite -->
   <svg class="svg-sprite" aria-hidden="true" focusable="false">
     <defs>
       <symbol id="ico-chat" viewBox="0 0 24 24">
@@ -27,8 +27,8 @@
         <line x1="8" y1="17" x2="13" y2="17"></line>
       </symbol>
       <symbol id="ico-policy" viewBox="0 0 24 24">
-        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
-        <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+        <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
+        <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
       </symbol>
       <symbol id="ico-sync" viewBox="0 0 24 24">
         <polyline points="23 4 23 10 17 10"></polyline>
@@ -36,10 +36,12 @@
         <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10"></path>
         <path d="M20.49 15a9 9 0 0 1-14.85 3.36L1 14"></path>
       </symbol>
-      <symbol id="ico-key" viewBox="0 0 24 24">
-        <circle cx="7.5" cy="15.5" r="5.5"></circle>
-        <path d="M21 2l-9.6 9.6"></path>
-        <path d="M15.5 7.5l3 3L22 7l-3-3"></path>
+      <symbol id="ico-lock" viewBox="0 0 24 24">
+        <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+        <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+      </symbol>
+      <symbol id="ico-shield" viewBox="0 0 24 24">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
       </symbol>
       <symbol id="ico-eye" viewBox="0 0 24 24">
         <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
@@ -58,26 +60,46 @@
         <line x1="12" y1="5" x2="12" y2="19"></line>
         <line x1="5" y1="12" x2="19" y2="12"></line>
       </symbol>
+      <symbol id="ico-arrow-up" viewBox="0 0 24 24">
+        <line x1="12" y1="19" x2="12" y2="5"></line>
+        <polyline points="5 12 12 5 19 12"></polyline>
+      </symbol>
+      <symbol id="ico-stop" viewBox="0 0 24 24">
+        <rect x="6" y="6" width="12" height="12" rx="2"></rect>
+      </symbol>
       <symbol id="ico-arrow-right" viewBox="0 0 24 24">
         <line x1="5" y1="12" x2="19" y2="12"></line>
         <polyline points="12 5 19 12 12 19"></polyline>
       </symbol>
-      <symbol id="ico-alert" viewBox="0 0 24 24">
-        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
-        <line x1="12" y1="9" x2="12" y2="13"></line>
-        <line x1="12" y1="17" x2="12.01" y2="17"></line>
+      <symbol id="ico-arrow-left" viewBox="0 0 24 24">
+        <line x1="19" y1="12" x2="5" y2="12"></line>
+        <polyline points="12 19 5 12 12 5"></polyline>
+      </symbol>
+      <symbol id="ico-arrow-up-right" viewBox="0 0 24 24">
+        <line x1="7" y1="17" x2="17" y2="7"></line>
+        <polyline points="7 7 17 7 17 17"></polyline>
       </symbol>
       <symbol id="ico-chevron" viewBox="0 0 24 24">
         <polyline points="9 18 15 12 9 6"></polyline>
+      </symbol>
+      <symbol id="ico-chevron-down" viewBox="0 0 24 24">
+        <polyline points="6 9 12 15 18 9"></polyline>
       </symbol>
       <symbol id="ico-copy" viewBox="0 0 24 24">
         <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
         <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
       </symbol>
-      <symbol id="ico-external" viewBox="0 0 24 24">
-        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-        <polyline points="15 3 21 3 21 9"></polyline>
-        <line x1="10" y1="14" x2="21" y2="3"></line>
+      <symbol id="ico-link" viewBox="0 0 24 24">
+        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+      </symbol>
+      <symbol id="ico-search" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="8"></circle>
+        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+      </symbol>
+      <symbol id="ico-refresh" viewBox="0 0 24 24">
+        <polyline points="23 4 23 10 17 10"></polyline>
+        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
       </symbol>
       <symbol id="ico-history" viewBox="0 0 24 24">
         <circle cx="12" cy="12" r="9"></circle>
@@ -87,136 +109,100 @@
   </svg>
 
   <div class="app-shell">
-    <!-- Left Navigation Rail (236px, #FAFAFA) -->
+    <!-- Left Navigation Rail (232px, #F7F7F8) -->
     <aside id="sidebar" class="sidebar" data-mobile-drawer="" aria-label="기본 내비게이션">
       <div class="brand-bar">
         <div class="brand-id">
           <span class="brand-mark" aria-hidden="true">ai</span>
-          <span class="brand-name">ai-agent-ops-flow</span>
+          <span class="brand-name">Ops Flow</span>
         </div>
-        <span id="brand-ver" class="brand-ver"></span>
+        <button id="mobile-history-btn" type="button" class="icon-action-btn mobile-only-btn" aria-expanded="false" aria-label="최근 대화 목록 열기">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#ico-history"></use></svg>
+        </button>
       </div>
 
-      <!-- Strictly 4 Main Navigation Views -->
+      <!-- 4 Main Navigation Views -->
       <nav class="primary-nav" aria-label="주요 화면">
-        <button type="button" class="nav-btn" data-view="chat" aria-label="채팅 화면으로 이동" aria-current="page">
+        <button type="button" class="nav-btn" data-view="chat" aria-current="page">
           <span class="nav-btn-left">
             <svg class="icon" aria-hidden="true"><use href="#ico-chat"></use></svg>
             <span>채팅</span>
           </span>
         </button>
 
-        <button type="button" class="nav-btn" data-view="posts" aria-label="게시글 관리 화면으로 이동">
+        <button type="button" class="nav-btn" data-view="posts">
           <span class="nav-btn-left">
             <svg class="icon" aria-hidden="true"><use href="#ico-posts"></use></svg>
             <span>게시글</span>
           </span>
         </button>
 
-        <button type="button" class="nav-btn" data-view="policies" aria-label="사내 규정 관리 화면으로 이동">
+        <button type="button" class="nav-btn" data-view="policies">
           <span class="nav-btn-left">
             <svg class="icon" aria-hidden="true"><use href="#ico-policy"></use></svg>
             <span>사내 규정</span>
           </span>
         </button>
 
-        <button type="button" class="nav-btn" data-view="sync" aria-label="동기화 · 상태 모니터링 화면으로 이동">
+        <button type="button" class="nav-btn" data-view="sync">
           <span class="nav-btn-left">
             <svg class="icon" aria-hidden="true"><use href="#ico-sync"></use></svg>
-            <span>동기화 · 상태</span>
+            <span>동기화 상태</span>
           </span>
-          <span class="nav-sync-meta" data-testid="outbox-sync-badge" aria-label="RAG 동기화 요약">
+          <span id="nav-sync-meta" class="nav-sync-meta" data-testid="outbox-sync-badge" hidden>
             <span id="nav-sync-dot" class="dot" aria-hidden="true"></span>
-            <span id="nav-sync-count">-</span>
+            <span id="nav-sync-count"></span>
           </span>
         </button>
       </nav>
 
-      <!-- Dedicated Chat History / Thread Loader Slot -->
-      <section class="history-section" aria-label="최근 대화">
+      <!-- Collapsible Chat History Section -->
+      <section id="history-section" class="history-section" data-collapsed="false" aria-label="최근 대화">
         <div class="history-head">
-          <span class="history-title">최근 대화</span>
-          <button id="reset-thread-btn" type="button" class="text-action-btn" aria-label="새 대화 시작">
-            <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-plus"></use></svg>
-            <span>새 대화</span>
+          <button id="history-collapse-btn" type="button" class="history-toggle-btn" aria-expanded="true">
+            <svg class="icon icon-xs history-toggle-chevron" aria-hidden="true"><use href="#ico-chevron"></use></svg>
+            <span>최근 대화</span>
+            <span id="history-count-text" class="num-tabular"></span>
           </button>
+          <div class="history-head-actions">
+            <button id="reset-thread-btn" type="button" class="text-action-btn" aria-label="새 대화 시작">
+              <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-plus"></use></svg>
+              <span>새 대화</span>
+            </button>
+            <button id="toggle-thread-lookup-btn" type="button" class="icon-action-btn" aria-expanded="false" aria-controls="load-thread-form" aria-label="스레드 ID로 불러오기" title="스레드 ID로 불러오기">
+              <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-link"></use></svg>
+            </button>
+          </div>
         </div>
 
-        <form id="load-thread-form" class="thread-load-form" novalidate>
-          <label for="thread-load-input" class="visually-hidden">thread_id 불러오기</label>
-          <input
-            id="thread-load-input"
-            name="thread_id"
-            type="text"
-            placeholder="thread_id 불러오기"
-            autocomplete="off"
-            autocorrect="off"
-            autocapitalize="none"
-            spellcheck="false"
-          >
-          <button id="load-thread-btn" type="submit" class="thread-load-submit" aria-label="스레드 불러오기" title="스레드 불러오기">
-            <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-arrow-right"></use></svg>
-          </button>
-        </form>
-
-        <ul id="thread-history-list" class="thread-list" aria-label="세션 대화 스레드 목록"></ul>
-      </section>
-
-      <!-- Session Admin Key & API Docs Footer -->
-      <div class="sidebar-footer">
-        <div>
-          <div class="admin-key-head">
-            <label for="admin-key-input">
-              <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-key"></use></svg>
-              <span>X-Admin-Key</span>
-            </label>
-            <span id="admin-key-status" class="key-status-text" data-set="false">미설정</span>
-          </div>
-          <div class="key-input-row">
+        <div class="history-body">
+          <form id="load-thread-form" class="thread-load-form" novalidate hidden>
+            <label for="thread-load-input" class="visually-hidden">스레드 ID 불러오기</label>
             <input
-              id="admin-key-input"
-              name="admin_key"
-              type="password"
-              value=""
-              placeholder="메모리 전용 키 입력"
+              id="thread-load-input"
+              name="thread_id"
+              type="text"
+              placeholder="스레드 ID 입력"
               autocomplete="off"
               autocorrect="off"
               autocapitalize="none"
               spellcheck="false"
             >
-            <button
-              id="toggle-admin-key-btn"
-              type="button"
-              class="key-icon-btn"
-              aria-pressed="false"
-              aria-label="관리자 키 표시"
-              title="키 표시/숨김"
-            >
-              <svg id="toggle-admin-key-icon" class="icon icon-xs" aria-hidden="true"><use href="#ico-eye"></use></svg>
+            <button id="load-thread-btn" type="submit" class="thread-load-submit" aria-label="불러오기" title="불러오기">
+              <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-arrow-right"></use></svg>
             </button>
-            <button
-              id="clear-admin-key-btn"
-              type="button"
-              class="key-icon-btn"
-              aria-label="관리자 키 지우기"
-              title="키 지우기"
-              hidden
-            >
-              <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-x"></use></svg>
-            </button>
-          </div>
-          <label class="key-persist-label">
-            <input id="admin-key-persist" type="checkbox">
-            <span>이 탭 세션에 키 유지</span>
-          </label>
-        </div>
+          </form>
 
-        <a class="docs-link" href="/docs" target="_blank" rel="noopener noreferrer" aria-label="API Docs 새 탭에서 열기">
-          <span class="docs-link-left">
-            <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-policy"></use></svg>
-            <span>API Docs</span>
-          </span>
-          <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-external"></use></svg>
+          <ul id="thread-history-list" class="thread-list" aria-label="세션 대화 목록"></ul>
+        </div>
+      </section>
+
+      <!-- Quiet Version & API Docs Footer -->
+      <div class="sidebar-footer">
+        <span id="brand-ver" class="brand-ver"></span>
+        <a class="docs-link" href="/docs" target="_blank" rel="noopener noreferrer" aria-label="API 문서 새 탭에서 열기">
+          <span>API 문서</span>
+          <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-arrow-up-right"></use></svg>
         </a>
       </div>
     </aside>
@@ -226,42 +212,60 @@
       <header class="topbar">
         <div class="topbar-left">
           <h1 id="active-view-heading" class="view-heading">채팅</h1>
-          <div id="topbar-thread-crumb" class="topbar-thread-crumb">
-            <span class="crumb-sep" aria-hidden="true">/</span>
-            <code id="thread-id-display" class="thread-chip">새 대화</code>
-            <button id="copy-thread-btn" type="button" class="btn btn-ghost btn-icon-sm" hidden aria-label="스레드 ID 복사" title="스레드 ID 복사">
+          <span id="active-view-count" class="view-heading-count" hidden></span>
+          <div id="topbar-thread-crumb" class="topbar-thread-crumb" hidden>
+            <code id="thread-id-display" class="thread-chip"></code>
+            <button id="copy-thread-btn" type="button" class="icon-action-btn" hidden aria-label="스레드 ID 복사" title="스레드 ID 복사">
               <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-copy"></use></svg>
             </button>
           </div>
         </div>
 
         <div class="topbar-right">
-          <div class="user-id-box">
-            <label for="user-id-input">X-User-Id</label>
-            <input
-              id="user-id-input"
-              name="user_id"
-              type="text"
-              value=""
-              placeholder="기본값 사용"
-              autocorrect="off"
-              autocapitalize="none"
-              spellcheck="false"
-              autocomplete="username"
-            >
-          </div>
-
-          <button id="mobile-history-btn" type="button" class="btn btn-secondary btn-xs mobile-only-btn" aria-expanded="false" aria-label="대화 스레드 목록 토글">
-            <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-history"></use></svg>
-            <span>대화</span>
+          <button id="admin-auth-trigger" type="button" class="auth-pill-btn" data-active="false" aria-label="관리자 쓰기 권한 설정">
+            <svg id="admin-auth-lock-icon" class="icon icon-xs" aria-hidden="true"><use href="#ico-lock"></use></svg>
+            <span id="admin-auth-dot" class="dot dot-ok" aria-hidden="true" hidden></span>
+            <span id="admin-auth-label">읽기 전용</span>
           </button>
 
-          <button id="mobile-key-btn" type="button" class="btn btn-secondary btn-xs mobile-only-btn" aria-expanded="false" aria-label="관리자 키 입력 토글">
-            <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-key"></use></svg>
-            <span id="mobile-key-label">키</span>
+          <button id="profile-trigger-btn" type="button" class="profile-trigger-btn" popovertarget="profile-popover" aria-label="직원 프로필 전환">
+            <span id="profile-avatar" class="avatar-circle" aria-hidden="true">기</span>
+            <span id="profile-name" class="profile-trigger-name">기본 사용자</span>
+            <span id="profile-dept" class="profile-trigger-dept" hidden></span>
+            <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-chevron-down"></use></svg>
           </button>
         </div>
       </header>
+
+      <!-- Native Popover: Employee Profile Switcher -->
+      <div id="profile-popover" popover="auto" class="profile-popover" aria-label="직원 프로필 선택">
+        <div class="popover-head">
+          <span class="popover-title">직원 프로필 전환</span>
+          <span class="popover-sub">채팅과 연차 조회에 적용할 직원을 선택하세요.</span>
+        </div>
+        <div id="profile-list" class="profile-list"></div>
+        <details id="profile-custom-details" class="profile-custom-box">
+          <summary>
+            <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-chevron"></use></svg>
+            <span>사번 직접 입력</span>
+          </summary>
+          <form id="profile-custom-form" class="profile-custom-form" novalidate>
+            <label for="profile-custom-input" class="visually-hidden">사번 직접 입력</label>
+            <input
+              id="profile-custom-input"
+              name="custom_user_id"
+              type="text"
+              maxlength="64"
+              placeholder="사번 입력"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+            >
+            <button type="submit" class="btn btn-primary btn-xs">적용</button>
+          </form>
+        </details>
+      </div>
 
       <main id="main-stage" class="main-stage">
         <!-- ================================================
@@ -273,31 +277,29 @@
               <div class="chat-column">
                 <div id="chat-banner" class="strip-banner tone-error" role="alert" hidden>
                   <div class="strip-banner-main">
-                    <span class="dot dot-danger" aria-hidden="true"></span>
+                    <span id="chat-banner-dot" class="dot dot-danger" aria-hidden="true"></span>
                     <span id="chat-banner-text"></span>
                   </div>
-                  <div class="strip-banner-actions">
-                    <button id="chat-banner-close" type="button" class="btn btn-ghost btn-xs" aria-label="채팅 오류 배너 닫기">닫기</button>
-                  </div>
+                  <div id="chat-banner-actions" class="strip-banner-actions"></div>
                 </div>
 
                 <div id="empty-state" class="chat-empty-intro">
-                  <div>
-                    <h2>사내 운영 에이전트</h2>
-                    <p>사내 규정·게시글 Hybrid RAG 검색과 승인 절차(HITL)가 포함된 MCP 도구를 실시간 스트리밍으로 실행합니다.</p>
+                  <div class="chat-empty-copy">
+                    <h2>무엇을 도와드릴까요?</h2>
+                    <p>사내 규정 검색, 연차 조회, 팀 알림 발송을 도와드립니다.</p>
                   </div>
-                  <div class="scenario-grid">
-                    <button type="button" class="scenario-tile" data-example="안녕하세요, 어떤 업무를 도와줄 수 있나요?">
-                      <span class="scenario-title">일반 업무 안내</span>
-                      <span class="scenario-desc">에이전트 지원 범위 및 기본 안내 확인</span>
+                  <div class="scenario-list">
+                    <button type="button" class="scenario-row" data-example="안녕하세요, 어떤 업무를 도와줄 수 있나요?">
+                      <span class="scenario-prompt">어떤 업무를 도와줄 수 있나요?</span>
+                      <svg class="icon icon-sm scenario-arrow" aria-hidden="true"><use href="#ico-arrow-right"></use></svg>
                     </button>
-                    <button type="button" class="scenario-tile" data-example="사내 규정 제4조 2항 경비 한도 알려줘.">
-                      <span class="scenario-title">Hybrid RAG 경비 규정</span>
-                      <span class="scenario-desc">사내 규정 · 게시글 통합 출처 검색</span>
+                    <button type="button" class="scenario-row" data-example="사내 규정 제4조 2항 경비 한도 알려줘.">
+                      <span class="scenario-prompt">출장·경비 한도 규정 알려줘</span>
+                      <svg class="icon icon-sm scenario-arrow" aria-hidden="true"><use href="#ico-arrow-right"></use></svg>
                     </button>
-                    <button type="button" class="scenario-tile" data-example="내 잔여 연차 확인하고 총무팀에 휴가 사전 안내 알림 보내줘.">
-                      <span class="scenario-title">MCP + HITL 연차 알림</span>
-                      <span class="scenario-desc">승인 후 외부 쓰기 도구 실행 흐름</span>
+                    <button type="button" class="scenario-row" data-example="내 잔여 연차 확인하고 총무팀에 휴가 사전 안내 알림 보내줘.">
+                      <span class="scenario-prompt">내 잔여 연차 확인하고 총무팀에 휴가 알림 보내줘</span>
+                      <svg class="icon icon-sm scenario-arrow" aria-hidden="true"><use href="#ico-arrow-right"></use></svg>
                     </button>
                   </div>
                 </div>
@@ -307,7 +309,7 @@
             </div>
 
             <div class="composer-dock">
-              <form id="chat-form" class="composer-box" action="/api/v1/chat/stream" method="post" novalidate>
+              <form id="chat-form" class="composer-box" data-locked="false" action="/api/v1/chat/stream" method="post" novalidate>
                 <label for="message-input" class="visually-hidden">메시지 입력</label>
                 <textarea
                   id="message-input"
@@ -316,14 +318,19 @@
                   maxlength="4000"
                   required
                   aria-describedby="stream-status"
-                  placeholder="사내 규정, 게시글 검색 또는 업무 도구 실행을 요청하세요... (Enter 전송, Shift+Enter 줄바꿈)"
+                  placeholder="무엇이든 물어보세요..."
                 ></textarea>
+                <div id="composer-lock-notice" class="composer-lock-notice" hidden>
+                  위 요청을 승인하거나 거절하면 대화를 이어갈 수 있습니다.
+                </div>
                 <div class="composer-foot">
                   <div class="composer-meta">
-                    <span id="stream-status" role="status" aria-live="polite">대기 중</span>
-                    <span id="char-counter" class="mono char-count">0 / 4,000</span>
+                    <span id="stream-status" role="status" aria-live="polite">Enter로 전송</span>
+                    <span id="char-counter" class="num-tabular char-count" hidden>0 / 4,000</span>
                   </div>
-                  <button id="send-btn" type="submit" class="btn btn-primary btn-xs" aria-label="메시지 전송">전송</button>
+                  <button id="send-btn" type="submit" class="send-circle-btn" aria-label="메시지 전송" title="메시지 전송">
+                    <svg id="send-btn-icon" class="icon icon-sm" aria-hidden="true"><use href="#ico-arrow-up"></use></svg>
+                  </button>
                 </div>
               </form>
             </div>
@@ -331,28 +338,87 @@
         </section>
 
         <!-- ================================================
-             VIEW 2: POSTS (Master-Detail Split)
+             VIEW 2: POSTS (Unified 54/46 Master-Detail, No Version UI)
              ================================================ -->
         <section id="view-posts" class="view-panel" aria-labelledby="active-view-heading" hidden>
-          <div class="split-workspace">
+          <div id="posts-workspace" class="split-workspace" data-mobile-pane="list" data-detail-open="false">
             <div class="pane-list">
               <div class="pane-toolbar">
-                <h2 class="pane-title">게시글 목록 <span id="posts-count-badge" class="pane-count">0건</span></h2>
-                <div class="toolbar-actions">
-                  <div class="seg-filter" role="group" aria-label="카테고리 필터">
-                    <button type="button" class="seg-btn" data-post-cat="" aria-pressed="true">전체</button>
-                    <button type="button" class="seg-btn" data-post-cat="NOTICE" aria-pressed="false">NOTICE</button>
-                    <button type="button" class="seg-btn" data-post-cat="QNA" aria-pressed="false">QNA</button>
-                    <button type="button" class="seg-btn" data-post-cat="OPS" aria-pressed="false">OPS</button>
+                <div class="pane-toolbar-left">
+                  <div class="tab-filter" role="group" aria-label="분류 필터">
+                    <button type="button" class="tab-filter-btn" data-post-cat="" aria-pressed="true">전체</button>
+                    <button type="button" class="tab-filter-btn" data-post-cat="NOTICE" aria-pressed="false">공지</button>
+                    <button type="button" class="tab-filter-btn" data-post-cat="QNA" aria-pressed="false">Q&amp;A</button>
+                    <button type="button" class="tab-filter-btn" data-post-cat="OPS" aria-pressed="false">운영</button>
+                  </div>
+                </div>
+                <div class="pane-toolbar-right">
+                  <div class="search-field">
+                    <svg class="icon icon-xs search-field-icon" aria-hidden="true"><use href="#ico-search"></use></svg>
+                    <label for="posts-search-input" class="visually-hidden">게시글 제목·부서 검색</label>
+                    <input id="posts-search-input" type="search" placeholder="제목·부서 검색" autocomplete="off">
                   </div>
                   <label for="posts-limit-select" class="visually-hidden">조회 건수</label>
                   <select id="posts-limit-select" name="posts_limit" class="select-compact" aria-label="조회 건수">
-                    <option value="20" selected>20건</option>
+                    <option value="20">20건</option>
                     <option value="50">50건</option>
-                    <option value="100">100건</option>
+                    <option value="100" selected>100건</option>
                   </select>
-                  <button id="posts-refresh-btn" type="button" class="btn btn-secondary btn-xs">새로고침</button>
-                  <button id="posts-jump-create-btn" type="button" class="btn btn-primary btn-xs mobile-only-btn">+ 새 작성</button>
+                  <button id="posts-new-btn" type="button" class="btn btn-secondary btn-xs">
+                    <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-plus"></use></svg>
+                    <span>새 글</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="pane-banner-slot">
+                <div id="posts-list-banner" class="strip-banner" role="status" aria-live="polite" hidden>
+                  <div class="strip-banner-main">
+                    <span id="posts-list-banner-dot" class="dot" aria-hidden="true"></span>
+                    <span id="posts-list-banner-text"></span>
+                  </div>
+                  <div id="posts-list-banner-actions" class="strip-banner-actions"></div>
+                </div>
+              </div>
+
+              <div class="table-scroll" tabindex="0" role="region" aria-label="게시글 목록">
+                <table class="hairline-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">번호</th>
+                      <th scope="col">제목</th>
+                      <th scope="col">분류</th>
+                      <th scope="col">부서</th>
+                      <th scope="col">수정일</th>
+                    </tr>
+                  </thead>
+                  <tbody id="posts-tbody">
+                    <tr><td colspan="5" class="empty-cell">목록을 불러오는 중…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="pane-detail">
+              <div class="pane-toolbar">
+                <div class="pane-toolbar-left">
+                  <button id="posts-mobile-back-btn" type="button" class="btn btn-ghost btn-xs mobile-back-btn">
+                    <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-arrow-left"></use></svg>
+                    <span>목록</span>
+                  </button>
+                  <span id="post-detail-pill" class="detail-meta-pill" hidden></span>
+                  <div id="post-editor-switch" class="mode-switch" role="group" aria-label="편집기 보기 전환" hidden>
+                    <button id="post-tab-write" type="button" class="mode-switch-btn" aria-pressed="true">작성</button>
+                    <button id="post-tab-preview" type="button" class="mode-switch-btn" aria-pressed="false">미리보기</button>
+                  </div>
+                  <span id="post-editor-context" class="detail-mode-text" hidden></span>
+                </div>
+                <div class="pane-toolbar-right">
+                  <button id="post-edit-btn" type="button" class="btn btn-secondary btn-xs" hidden>편집</button>
+                  <button id="post-delete-btn" type="button" class="btn btn-danger-outline btn-xs" hidden>삭제</button>
+                  <button id="post-close-btn" type="button" class="icon-action-btn detail-close-btn" aria-label="게시글 상세 닫기" title="닫기">
+                    <svg class="icon icon-sm" aria-hidden="true"><use href="#ico-x"></use></svg>
+                  </button>
                 </div>
               </div>
 
@@ -366,106 +432,157 @@
                 </div>
               </div>
 
-              <div class="table-scroll" tabindex="0" role="region" aria-label="게시글 목록 테이블">
-                <table class="hairline-table">
-                  <thead>
-                    <tr>
-                      <th scope="col" class="col-title-summary">제목 · 요약</th>
-                      <th scope="col">분류</th>
-                      <th scope="col">부서</th>
-                      <th scope="col">버전</th>
-                      <th scope="col">수정 시각</th>
-                      <th scope="col">작업</th>
-                    </tr>
-                  </thead>
-                  <tbody id="posts-tbody">
-                    <tr><td colspan="6" class="empty-cell">목록을 불러오는 중...</td></tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div class="pane-editor">
-              <div class="pane-toolbar">
-                <h2 id="post-form-heading" class="pane-title">새 게시글 등록</h2>
-                <button id="post-reset-btn" type="button" class="text-action-btn" hidden>신규 작성으로 전환</button>
-              </div>
-
-              <div class="editor-scroll">
-                <div id="posts-key-notice" class="strip-banner" hidden>
-                  <div class="strip-banner-main">
-                    <span class="dot dot-warn" aria-hidden="true"></span>
-                    <span>관리자 키 필요 · 쓰기 작업에는 X-Admin-Key가 필요합니다</span>
-                  </div>
-                  <div class="strip-banner-actions">
-                    <button type="button" class="btn btn-secondary btn-xs js-focus-admin-key">키 입력</button>
-                  </div>
+              <!-- Preview View (Default Read Mode) -->
+              <div id="post-preview-pane" class="detail-body-scroll">
+                <div id="post-preview-empty" class="doc-preview-empty">
+                  <p>선택한 게시글이 없습니다.</p>
+                  <button id="post-empty-new-btn" type="button" class="btn btn-secondary btn-xs">새 글 작성</button>
                 </div>
+                <div id="post-preview-content" hidden>
+                  <div class="doc-preview-head">
+                    <h2 id="post-preview-title" class="doc-preview-title"></h2>
+                    <div id="post-preview-meta" class="doc-preview-meta"></div>
+                  </div>
+                  <div id="post-preview-body" class="md-body"></div>
+                </div>
+              </div>
 
-                <form id="post-form" class="editor-form" aria-labelledby="post-form-heading" novalidate>
-                  <input type="hidden" id="post-edit-id" value="">
-                  <input type="hidden" id="post-edit-version" value="">
-
+              <!-- Edit / Create Form -->
+              <form id="post-form" class="editor-form" hidden novalidate>
+                <div id="post-form-fields" class="editor-fields-scroll">
                   <div class="field">
                     <label for="post-title-input">제목</label>
-                    <input id="post-title-input" name="title" type="text" maxlength="200" required placeholder="게시글 제목 (최대 200자)">
+                    <input id="post-title-input" name="title" type="text" maxlength="200" required placeholder="게시글 제목">
                   </div>
 
                   <div class="field-row-2">
-                    <fieldset class="field-group">
-                      <legend>카테고리</legend>
+                    <div class="field" role="radiogroup" aria-labelledby="post-cat-label">
+                      <span id="post-cat-label" class="field-label">분류</span>
                       <div class="cat-radio-grid">
                         <div class="cat-radio">
                           <input type="radio" id="post-cat-notice" name="post_category" value="NOTICE" checked>
-                          <label for="post-cat-notice">NOTICE</label>
+                          <label for="post-cat-notice">공지</label>
                         </div>
                         <div class="cat-radio">
                           <input type="radio" id="post-cat-qna" name="post_category" value="QNA">
-                          <label for="post-cat-qna">QNA</label>
+                          <label for="post-cat-qna">Q&amp;A</label>
                         </div>
                         <div class="cat-radio">
                           <input type="radio" id="post-cat-ops" name="post_category" value="OPS">
-                          <label for="post-cat-ops">OPS</label>
+                          <label for="post-cat-ops">운영</label>
                         </div>
                       </div>
-                    </fieldset>
+                    </div>
 
                     <div class="field">
                       <label for="post-dept-input">작성 부서</label>
-                      <input id="post-dept-input" name="department" type="text" value="" maxlength="64" required placeholder="작성 부서 입력">
+                      <input id="post-dept-input" name="department" type="text" value="" maxlength="64" required placeholder="예: 총무팀">
                     </div>
                   </div>
 
-                  <div class="field">
+                  <div class="field field-grow">
                     <label for="post-content-input">본문</label>
-                    <textarea id="post-content-input" name="content" class="editor-textarea" required aria-describedby="post-bytes-hint" placeholder="RAG 검색에 반영될 게시글 본문을 입력하세요..."></textarea>
-                    <div id="post-bytes-hint" class="field-foot">
-                      <span>저장 시 Outbox UPSERT 봉투 적재 (상한 200 KiB)</span>
-                      <span id="post-bytes-count" class="mono">0 B / 200 KiB</span>
-                    </div>
+                    <textarea id="post-content-input" name="content" class="editor-textarea" required aria-describedby="post-bytes-count" placeholder="게시글 본문을 입력하세요…"></textarea>
                   </div>
+                </div>
 
-                  <div class="editor-actions">
-                    <button id="post-cancel-edit-btn" type="button" class="btn btn-secondary" hidden>취소</button>
-                    <button id="post-submit-btn" type="submit" class="btn btn-primary">게시글 등록</button>
+                <div id="post-draft-preview" class="draft-preview-box" hidden>
+                  <div class="doc-preview-head">
+                    <h2 id="post-draft-preview-title" class="doc-preview-title"></h2>
+                    <div id="post-draft-preview-meta" class="doc-preview-meta"></div>
                   </div>
-                </form>
-              </div>
+                  <div id="post-draft-preview-body" class="md-body"></div>
+                </div>
+
+                <div class="detail-footer">
+                  <div class="detail-footer-note">
+                    <span>저장하면 잠시 후 AI 검색에 반영됩니다</span>
+                    <span id="post-bytes-count" class="num-tabular">0 B / 200 KiB</span>
+                  </div>
+                  <div class="detail-footer-actions">
+                    <button id="post-cancel-btn" type="button" class="btn btn-secondary">취소</button>
+                    <button id="post-submit-btn" type="submit" class="btn btn-primary">저장</button>
+                  </div>
+                </div>
+              </form>
             </div>
           </div>
         </section>
 
         <!-- ================================================
-             VIEW 3: POLICIES (Master-Detail Split)
+             VIEW 3: POLICIES (Identical 54/46 Master-Detail Geometry)
              ================================================ -->
         <section id="view-policies" class="view-panel" aria-labelledby="active-view-heading" hidden>
-          <div class="split-workspace policies-split">
+          <div id="policies-workspace" class="split-workspace" data-mobile-pane="list" data-detail-open="false">
             <div class="pane-list">
               <div class="pane-toolbar">
-                <h2 class="pane-title">활성 사내 규정 <span id="policies-count-badge" class="pane-count">0건</span></h2>
-                <div class="toolbar-actions">
-                  <button id="policies-refresh-btn" type="button" class="btn btn-secondary btn-xs">새로고침</button>
-                  <button id="policies-jump-create-btn" type="button" class="btn btn-primary btn-xs mobile-only-btn">+ 새 작성</button>
+                <div class="pane-toolbar-left"></div>
+                <div class="pane-toolbar-right">
+                  <div class="search-field">
+                    <svg class="icon icon-xs search-field-icon" aria-hidden="true"><use href="#ico-search"></use></svg>
+                    <label for="policies-search-input" class="visually-hidden">문서 코드·규정명 검색</label>
+                    <input id="policies-search-input" type="search" placeholder="문서 코드·규정명 검색" autocomplete="off">
+                  </div>
+                  <label for="policies-limit-select" class="visually-hidden">조회 건수</label>
+                  <select id="policies-limit-select" name="policies_limit" class="select-compact" aria-label="조회 건수">
+                    <option value="20">20건</option>
+                    <option value="50">50건</option>
+                    <option value="100" selected>100건</option>
+                  </select>
+                  <button id="policies-new-btn" type="button" class="btn btn-secondary btn-xs">
+                    <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-plus"></use></svg>
+                    <span>신규 규정</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="pane-banner-slot">
+                <div id="policies-list-banner" class="strip-banner" role="status" aria-live="polite" hidden>
+                  <div class="strip-banner-main">
+                    <span id="policies-list-banner-dot" class="dot" aria-hidden="true"></span>
+                    <span id="policies-list-banner-text"></span>
+                  </div>
+                  <div id="policies-list-banner-actions" class="strip-banner-actions"></div>
+                </div>
+              </div>
+
+              <div class="table-scroll" tabindex="0" role="region" aria-label="활성 사내 규정 목록">
+                <table class="hairline-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">문서 코드</th>
+                      <th scope="col">규정명</th>
+                      <th scope="col">버전</th>
+                      <th scope="col">시행일</th>
+                    </tr>
+                  </thead>
+                  <tbody id="policies-tbody">
+                    <tr><td colspan="4" class="empty-cell">목록을 불러오는 중…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="pane-detail">
+              <div class="pane-toolbar">
+                <div class="pane-toolbar-left">
+                  <button id="policies-mobile-back-btn" type="button" class="btn btn-ghost btn-xs mobile-back-btn">
+                    <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-arrow-left"></use></svg>
+                    <span>목록</span>
+                  </button>
+                  <span id="policy-detail-pill" class="detail-meta-pill" hidden></span>
+                  <div id="policy-editor-switch" class="mode-switch" role="group" aria-label="규정 편집기 보기 전환" hidden>
+                    <button id="policy-tab-write" type="button" class="mode-switch-btn" aria-pressed="true">작성</button>
+                    <button id="policy-tab-preview" type="button" class="mode-switch-btn" aria-pressed="false">미리보기</button>
+                  </div>
+                  <span id="policy-editor-context" class="detail-mode-text" hidden></span>
+                </div>
+                <div class="pane-toolbar-right">
+                  <button id="policy-edit-btn" type="button" class="btn btn-secondary btn-xs" hidden>편집</button>
+                  <button id="policy-delete-btn" type="button" class="btn btn-danger-outline btn-xs" hidden>비활성화</button>
+                  <button id="policy-close-btn" type="button" class="icon-action-btn detail-close-btn" aria-label="사내 규정 상세 닫기" title="닫기">
+                    <svg class="icon icon-sm" aria-hidden="true"><use href="#ico-x"></use></svg>
+                  </button>
                 </div>
               </div>
 
@@ -479,59 +596,41 @@
                 </div>
               </div>
 
-              <div class="table-scroll" tabindex="0" role="region" aria-label="활성 사내 규정 테이블">
-                <table class="hairline-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">문서 코드</th>
-                      <th scope="col" class="col-title-summary">규정명 · 요약</th>
-                      <th scope="col">버전</th>
-                      <th scope="col">시행일</th>
-                      <th scope="col">작업</th>
-                    </tr>
-                  </thead>
-                  <tbody id="policies-tbody">
-                    <tr><td colspan="5" class="empty-cell">목록을 불러오는 중...</td></tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div class="pane-editor">
-              <div class="pane-toolbar">
-                <h2 id="policy-form-heading" class="pane-title">사내 규정 등록 · 개정</h2>
-                <span id="policy-mode-indicator" class="mode-indicator">
-                  <span id="policy-mode-dot" class="dot" aria-hidden="true"></span>
-                  <span id="policy-mode-text">신규 · v1</span>
-                </span>
-              </div>
-
-              <div class="editor-scroll">
-                <div id="policies-key-notice" class="strip-banner" hidden>
-                  <div class="strip-banner-main">
-                    <span class="dot dot-warn" aria-hidden="true"></span>
-                    <span>관리자 키 필요 · 쓰기 작업에는 X-Admin-Key가 필요합니다</span>
-                  </div>
-                  <div class="strip-banner-actions">
-                    <button type="button" class="btn btn-secondary btn-xs js-focus-admin-key">키 입력</button>
-                  </div>
+              <!-- Preview View (Default Read Mode) -->
+              <div id="policy-preview-pane" class="detail-body-scroll">
+                <div id="policy-preview-empty" class="doc-preview-empty">
+                  <p>선택한 규정이 없습니다.</p>
+                  <button id="policy-empty-new-btn" type="button" class="btn btn-secondary btn-xs">신규 규정 등록</button>
                 </div>
+                <div id="policy-preview-content" hidden>
+                  <div class="doc-preview-head">
+                    <h2 id="policy-preview-title" class="doc-preview-title"></h2>
+                    <div id="policy-preview-meta" class="doc-preview-meta"></div>
+                  </div>
+                  <div id="policy-preview-body" class="md-body"></div>
+                </div>
+              </div>
 
-                <form id="policy-form" class="editor-form" aria-labelledby="policy-form-heading" novalidate>
+              <!-- Edit / Create Form -->
+              <form id="policy-form" class="editor-form" hidden novalidate>
+                <div id="policy-form-fields" class="editor-fields-scroll">
                   <div class="field-row-2">
                     <div class="field">
-                      <label for="policy-code-input">문서 코드 (doc_code)</label>
-                      <input
-                        id="policy-code-input"
-                        name="doc_code"
-                        type="text"
-                        maxlength="32"
-                        required
-                        autocorrect="off"
-                        autocapitalize="none"
-                        spellcheck="false"
-                        placeholder="예: POL-EXP-01"
-                      >
+                      <label for="policy-code-input">문서 코드</label>
+                      <div class="locked-input-wrap">
+                        <input
+                          id="policy-code-input"
+                          name="doc_code"
+                          type="text"
+                          maxlength="32"
+                          required
+                          autocorrect="off"
+                          autocapitalize="none"
+                          spellcheck="false"
+                          placeholder="예: POL-EXP-01"
+                        >
+                        <svg id="policy-code-lock-icon" class="icon icon-xs locked-input-icon" aria-hidden="true" hidden><use href="#ico-lock"></use></svg>
+                      </div>
                     </div>
                     <div class="field">
                       <label for="policy-date-input">시행일 (선택)</label>
@@ -539,192 +638,277 @@
                     </div>
                   </div>
 
-                  <div class="field">
-                    <label for="policy-title-input">규정 제목</label>
-                    <input id="policy-title-input" name="title" type="text" maxlength="200" required placeholder="예: 출장 및 경비 집행 규정">
+                  <div id="policy-collision-warn" class="inline-hint-warn" hidden>
+                    <span id="policy-collision-text"></span>
+                    <button id="policy-load-existing-btn" type="button" class="btn btn-secondary btn-xs">기존 내용 불러오기</button>
                   </div>
 
                   <div class="field">
-                    <label for="policy-content-input">규정 본문 (Markdown)</label>
+                    <label for="policy-title-input">규정명</label>
+                    <input id="policy-title-input" name="title" type="text" maxlength="200" required placeholder="예: 출장 및 경비 집행 규정">
+                  </div>
+
+                  <div class="field field-grow">
+                    <label for="policy-content-input">본문 (Markdown)</label>
                     <textarea
                       id="policy-content-input"
                       name="content_md"
                       class="editor-textarea md-area"
                       required
-                      aria-describedby="policy-bytes-hint"
-                      placeholder="## 제1조 (목적)&#10;사내 경비 집행 기준을 규정한다."
+                      aria-describedby="policy-bytes-count"
+                      placeholder="## 제1조 (목적)&#10;사내 운영 기준을 규정합니다."
                     ></textarea>
-                    <div id="policy-bytes-hint" class="field-foot">
-                      <span>동일 doc_code 전송 시 버전 +1 자동 개정 (상한 200 KiB)</span>
-                      <span id="policy-bytes-count" class="mono">0 B / 200 KiB</span>
-                    </div>
                   </div>
+                </div>
 
-                  <div class="editor-actions">
-                    <button id="policy-clear-btn" type="button" class="btn btn-secondary">입력 초기화</button>
-                    <button id="policy-submit-btn" type="submit" class="btn btn-primary">규정 등록 (v1)</button>
+                <div id="policy-draft-preview" class="draft-preview-box" hidden>
+                  <div class="doc-preview-head">
+                    <h2 id="policy-draft-preview-title" class="doc-preview-title"></h2>
+                    <div id="policy-draft-preview-meta" class="doc-preview-meta"></div>
                   </div>
-                </form>
-              </div>
+                  <div id="policy-draft-preview-body" class="md-body"></div>
+                </div>
+
+                <div class="detail-footer">
+                  <div class="detail-footer-note">
+                    <span>저장하면 잠시 후 AI 검색에 반영됩니다</span>
+                    <span id="policy-bytes-count" class="num-tabular">0 B / 200 KiB</span>
+                  </div>
+                  <div class="detail-footer-actions">
+                    <button id="policy-cancel-btn" type="button" class="btn btn-secondary">취소</button>
+                    <button id="policy-submit-btn" type="submit" class="btn btn-primary">저장</button>
+                  </div>
+                </div>
+              </form>
             </div>
           </div>
         </section>
 
         <!-- ================================================
-             VIEW 4: SYNC & STATUS TELEMETRY
+             VIEW 4: SYNC STATUS (User-First Knowledge Indexing View)
              ================================================ -->
         <section id="view-sync" class="view-panel" aria-labelledby="active-view-heading" hidden>
           <div class="sync-stage">
-            <!-- Control & /ready Strip -->
-            <div class="ready-strip">
-              <div class="ready-left">
-                <span class="ready-tag">/ready</span>
-                <span class="ready-divider" aria-hidden="true"></span>
-                <span class="ready-line">
+            <div class="sync-hero">
+              <div class="sync-hero-main">
+                <div class="sync-health-line">
                   <span id="ready-dot" class="dot" aria-hidden="true"></span>
-                  <span id="ready-summary">확인 중</span>
-                </span>
-                <span id="sync-last-updated" class="sync-time-note"></span>
+                  <span id="ready-summary">서비스 상태 확인 중…</span>
+                  <span id="sync-last-updated"></span>
+                </div>
+                <h2 id="sync-headline" class="sync-headline">반영 상태를 불러오는 중입니다</h2>
+                <p id="sync-subcopy" class="sync-subcopy" hidden></p>
               </div>
 
-              <div class="toolbar-actions">
+              <div class="sync-hero-controls">
                 <label class="poll-label">
                   <input id="auto-poll-checkbox" type="checkbox" checked>
-                  <span id="auto-poll-label">자동 폴링</span>
+                  <span id="auto-poll-label">자동 갱신 (5초)</span>
                 </label>
-                <label for="sync-limit-select" class="visually-hidden">동기화 이력 건수</label>
-                <select id="sync-limit-select" name="sync_limit" class="select-compact" aria-label="동기화 이력 건수">
-                  <option value="20" selected>최근 20건</option>
-                  <option value="50">최근 50건</option>
-                  <option value="100">최근 100건</option>
-                </select>
-                <button id="sync-refresh-btn" type="button" class="btn btn-secondary btn-xs">새로고침</button>
-                <button id="sync-go-chat-btn" type="button" class="btn btn-primary btn-xs">
-                  <span>채팅에서 질의</span>
-                  <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-arrow-right"></use></svg>
+                <button id="sync-refresh-btn" type="button" class="btn btn-secondary btn-xs">
+                  <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-refresh"></use></svg>
+                  <span>새로고침</span>
                 </button>
               </div>
             </div>
 
             <div id="sync-banner" class="strip-banner tone-warn" role="alert" hidden>
               <div class="strip-banner-main">
-                <span class="dot dot-warn" aria-hidden="true"></span>
+                <span id="sync-banner-dot" class="dot dot-warn" aria-hidden="true"></span>
                 <span id="sync-banner-text"></span>
               </div>
+              <div id="sync-banner-actions" class="strip-banner-actions"></div>
             </div>
 
-            <!-- 2-Column Unified Pipeline Ledger -->
-            <div class="ledger-box pipeline-ledger">
-              <div class="pipeline-half">
-                <div class="ledger-head">
-                  <h2>Ops Outbox 대기열</h2>
-                  <span class="ledger-meta">ops.domain_outbox</span>
-                </div>
-                <div class="ledger-counters">
-                  <div class="counter-cell">
-                    <span class="counter-label">PENDING</span>
-                    <span id="stat-outbox-pending" class="counter-val">-</span>
-                  </div>
-                  <div class="counter-cell">
-                    <span class="counter-label">PUBLISHING</span>
-                    <span id="stat-outbox-publishing" class="counter-val">-</span>
-                  </div>
-                  <div class="counter-cell">
-                    <span class="counter-label">DEAD_LETTER</span>
-                    <span id="stat-outbox-dlq" class="counter-val">-</span>
-                  </div>
-                </div>
+            <!-- Unified 4-Column Metric Strip -->
+            <div class="metric-strip" role="region" aria-label="검색 반영 요약">
+              <button type="button" class="metric-cell" data-sync-filter-card="all" data-filterable="true">
+                <span class="metric-label">검색 반영 완료</span>
+                <span id="stat-worker-synced" class="metric-val" data-zero="true">-</span>
+              </button>
+              <div class="metric-cell">
+                <span class="metric-label">반영 대기</span>
+                <span id="stat-outbox-queued" class="metric-val" data-zero="true">-</span>
+                <span id="stat-outbox-queued-caption" class="metric-caption" hidden></span>
               </div>
-
-              <div class="pipeline-half">
-                <div class="ledger-head">
-                  <h2>RAG Worker 동기화 집계</h2>
-                  <span class="ledger-meta">
-                    <span id="knowledge-dot" class="dot" aria-hidden="true"></span>
-                    <span id="knowledge-status-text">knowledge: -</span>
-                  </span>
-                </div>
-                <div class="ledger-counters">
-                  <div class="counter-cell">
-                    <span class="counter-label">SYNCED</span>
-                    <span id="stat-worker-synced" class="counter-val">-</span>
-                  </div>
-                  <div class="counter-cell">
-                    <span class="counter-label">FAILED</span>
-                    <span id="stat-worker-failed" class="counter-val">-</span>
-                  </div>
-                  <div class="counter-cell">
-                    <span class="counter-label">DEAD_LETTER</span>
-                    <span id="stat-worker-dlq" class="counter-val">-</span>
-                  </div>
-                </div>
-              </div>
+              <button type="button" class="metric-cell" data-sync-filter-card="issues" data-filterable="true">
+                <span class="metric-label">반영 실패</span>
+                <span id="stat-worker-failed" class="metric-val" data-zero="true">-</span>
+                <span class="metric-caption">잠시 후 자동 재시도</span>
+              </button>
+              <button type="button" class="metric-cell" data-sync-filter-card="issues" data-filterable="true">
+                <span class="metric-label">반영 중단</span>
+                <span id="stat-total-dlq" class="metric-val" data-zero="true">-</span>
+                <span class="metric-caption">다시 저장 필요</span>
+              </button>
             </div>
 
-            <!-- Recent Sync States Table -->
-            <div class="ledger-box">
-              <div class="ledger-box-bar">
-                <h2>최근 지식 동기화 내역</h2>
-                <span id="recent-states-count" class="ledger-meta">0건</span>
+            <!-- Actionable Sync History Ledger -->
+            <div class="sync-ledger">
+              <div class="sync-ledger-bar">
+                <div class="sync-ledger-tabs" role="group" aria-label="반영 내역 필터">
+                  <button id="sync-tab-all" type="button" class="sync-tab-btn" data-sync-tab="all" aria-pressed="true">
+                    <span>전체</span>
+                    <span id="sync-count-all" class="num-tabular">0</span>
+                  </button>
+                  <button id="sync-tab-issues" type="button" class="sync-tab-btn" data-sync-tab="issues" aria-pressed="false">
+                    <span id="sync-tab-issues-dot" class="dot dot-warn" aria-hidden="true" hidden></span>
+                    <span>실패·중단</span>
+                    <span id="sync-count-issues" class="num-tabular">0</span>
+                  </button>
+                </div>
+
+                <div>
+                  <label for="sync-limit-select" class="visually-hidden">조회 건수</label>
+                  <select id="sync-limit-select" name="sync_limit" class="select-compact" aria-label="조회 건수">
+                    <option value="20" selected>최근 20건</option>
+                    <option value="50">최근 50건</option>
+                    <option value="100">최근 100건</option>
+                  </select>
+                </div>
               </div>
-              <div class="table-scroll" tabindex="0" role="region" aria-label="최근 지식 동기화 테이블">
+
+              <div id="sync-table-wrap" class="sync-table-wrap" data-stale="false" tabindex="0" role="region" aria-label="최근 문서 반영 내역">
                 <table class="hairline-table">
                   <thead>
                     <tr>
-                      <th scope="col">유형</th>
-                      <th scope="col">소스 키</th>
-                      <th scope="col">버전 · Op</th>
+                      <th scope="col">문서</th>
+                      <th scope="col">작업</th>
                       <th scope="col">상태</th>
-                      <th scope="col">재시도</th>
-                      <th scope="col">오류 코드</th>
-                      <th scope="col">갱신 시각</th>
+                      <th scope="col">상세</th>
+                      <th scope="col">반영 시각</th>
                     </tr>
                   </thead>
                   <tbody id="sync-states-tbody">
-                    <tr><td colspan="7" class="empty-cell">동기화 상태를 불러오는 중...</td></tr>
+                    <tr><td colspan="5" class="empty-cell">반영 내역을 불러오는 중…</td></tr>
                   </tbody>
                 </table>
               </div>
             </div>
+
+            <!-- Collapsible Technical System Details -->
+            <details class="system-details">
+              <summary>
+                <svg class="icon icon-xs chevron" aria-hidden="true"><use href="#ico-chevron"></use></svg>
+                <span>시스템 세부 상태</span>
+              </summary>
+              <div class="system-details-grid">
+                <div class="sys-card">
+                  <span class="sys-card-title">API · DB 준비 상태 (/ready)</span>
+                  <span id="sys-ready-raw" class="sys-card-line">-</span>
+                </div>
+                <div class="sys-card">
+                  <span class="sys-card-title">Ops Outbox 대기열</span>
+                  <span id="sys-outbox-raw" class="sys-card-line">-</span>
+                </div>
+                <div class="sys-card">
+                  <span class="sys-card-title">RAG Worker 집계</span>
+                  <span id="sys-worker-raw" class="sys-card-line">-</span>
+                </div>
+              </div>
+            </details>
           </div>
         </section>
       </main>
     </div>
   </div>
 
-  <!-- Native Read-Only Detail Viewer Dialog (Posts & Policies) -->
-  <dialog id="detail-dialog" class="detail-dialog" closedby="any" aria-labelledby="detail-dialog-title">
+  <!-- Native Admin Auth Modal Dialog -->
+  <dialog id="admin-auth-dialog" closedby="any" aria-labelledby="admin-auth-title">
     <div class="dialog-head">
-      <h2 id="detail-dialog-title">문서 상세</h2>
-      <button id="detail-close-btn" type="button" class="btn btn-ghost btn-icon-sm" aria-label="문서 상세 닫기">
-        <svg class="icon" aria-hidden="true"><use href="#ico-x"></use></svg>
+      <h2 id="admin-auth-title">관리자 권한 인증</h2>
+      <button id="admin-dialog-close-btn" type="button" class="icon-action-btn" aria-label="닫기">
+        <svg class="icon icon-sm" aria-hidden="true"><use href="#ico-x"></use></svg>
       </button>
     </div>
-    <div class="detail-dialog-body">
-      <div id="detail-dialog-meta" class="detail-meta-bar"></div>
-      <div id="detail-dialog-body" class="detail-content-box md-body"></div>
-    </div>
-    <div class="dialog-foot">
-      <button id="detail-edit-btn" type="button" class="btn btn-secondary">편집 폼으로 불러오기</button>
-      <button id="detail-ok-btn" type="button" class="btn btn-primary">닫기</button>
-    </div>
-  </dialog>
-
-  <!-- Native Confirmation Modal (Destructive Actions Only) -->
-  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-dialog-title">
-    <div class="dialog-head">
-      <h2 id="confirm-dialog-title">작업 확인</h2>
-    </div>
-    <div class="dialog-body">
-      <p id="confirm-dialog-message"></p>
-      <p id="confirm-dialog-sub" class="dialog-sub"></p>
-    </div>
-    <form method="dialog" class="dialog-foot">
-      <button type="submit" value="cancel" class="btn btn-secondary" autofocus>취소</button>
-      <button id="confirm-dialog-ok" type="submit" value="confirm" class="btn btn-danger-solid">확인</button>
+    <form id="admin-auth-form" novalidate>
+      <div class="dialog-body">
+        <p id="admin-auth-desc">게시글과 사내 규정을 작성하거나 수정·삭제하려면 관리자 키가 필요합니다.</p>
+        <div class="dialog-field">
+          <label for="admin-key-input">관리자 키</label>
+          <div class="key-input-row">
+            <input
+              id="admin-key-input"
+              name="admin_key"
+              type="password"
+              value=""
+              placeholder="관리자 키 입력"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              autofocus
+            >
+            <button
+              id="toggle-admin-key-btn"
+              type="button"
+              class="btn btn-secondary btn-icon-sm"
+              aria-pressed="false"
+              aria-label="관리자 키 표시"
+              title="키 표시/숨김"
+            >
+              <svg id="toggle-admin-key-icon" class="icon icon-sm" aria-hidden="true"><use href="#ico-eye"></use></svg>
+            </button>
+          </div>
+        </div>
+        <label class="dialog-check-label">
+          <input id="admin-key-persist" type="checkbox">
+          <span>이 탭을 닫을 때까지 인증 유지</span>
+        </label>
+        <div id="admin-auth-error" class="dialog-error" role="alert" hidden></div>
+      </div>
+      <div class="dialog-foot">
+        <button id="clear-admin-key-btn" type="button" class="btn btn-danger-outline" hidden>권한 해제</button>
+        <div class="dialog-foot-right">
+          <button id="admin-auth-cancel-btn" type="button" class="btn btn-secondary">취소</button>
+          <button id="admin-auth-submit-btn" type="submit" class="btn btn-primary">적용</button>
+        </div>
+      </div>
     </form>
   </dialog>
 
-  <script type="module" src="/static/js/main.js"></script>
+  <!-- Native Destructive / Guard Confirmation Dialog (With Optional Inline Admin Key) -->
+  <dialog id="confirm-dialog" aria-labelledby="confirm-dialog-title">
+    <div class="dialog-head">
+      <h2 id="confirm-dialog-title">작업 확인</h2>
+    </div>
+    <form id="confirm-dialog-form" novalidate>
+      <div class="dialog-body">
+        <p id="confirm-dialog-message"></p>
+        <p id="confirm-dialog-sub" class="dialog-sub"></p>
+
+        <div id="confirm-key-section" class="dialog-field" hidden>
+          <label for="confirm-key-input">관리자 키</label>
+          <div class="key-input-row">
+            <input
+              id="confirm-key-input"
+              name="confirm_admin_key"
+              type="password"
+              value=""
+              placeholder="관리자 키 입력"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+            >
+          </div>
+          <label class="dialog-check-label">
+            <input id="confirm-key-persist" type="checkbox">
+            <span>이 탭을 닫을 때까지 인증 유지</span>
+          </label>
+        </div>
+
+        <div id="confirm-dialog-error" class="dialog-error" role="alert" hidden></div>
+      </div>
+      <div class="dialog-foot">
+        <div class="dialog-foot-right">
+          <button id="confirm-dialog-cancel" type="button" class="btn btn-secondary" autofocus>취소</button>
+          <button id="confirm-dialog-ok" type="submit" class="btn btn-danger-solid">확인</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/static/js/main.js?v=8"></script>
 </body>
 </html>
