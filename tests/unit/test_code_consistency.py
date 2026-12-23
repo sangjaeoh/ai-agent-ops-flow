@@ -2,10 +2,16 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import json
+import os
 import re
 import shutil
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _INITIAL_MIGRATION_REL = "migrations/versions/0001_v0_1_0_initial.py"
@@ -35,6 +41,25 @@ _NON_STR_ENUM_ALLOWED: frozenset[tuple[str, str]] = frozenset(
     }
 )
 _NON_STR_ENUM_BASES: frozenset[str] = frozenset({"Enum", "IntEnum", "Flag", "IntFlag", "ReprEnum"})
+_FLOWS_DOC_REL = "docs/flows.md"
+_FASTAPI_BUILTIN_DOC_PATHS: frozenset[str] = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
+_FLOW_RAIL_PREFIXES: tuple[str, ...] = (
+    "ROUTER  | ",
+    "SERVICE | ",
+    "DOMAIN  | ",
+    "REPO    | ",
+    "AGENT   | ",
+    "INFRA   | ",
+    "        | ",
+)
+_FLOW_STAGE_HEADER_RE = re.compile(r"^# \d+\. ")
+_FLOW_LEGACY_TAG_RE = re.compile(r"\[(?:라우터|서비스|도메인|리포지토리|인프라|에이전트|워커|브로커|도구|서버|SSE)")
+_FLOW_ARROW_IN_PARENS_RE = re.compile(r"\([^)]*→[^)]*\)")
+_FLOW_ROUTE_HEADING_RE = re.compile(r"^#### `(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS) (/[^`]*)`(?:\s+—\s+.+)?$")
+_FLOW_TOOL_HEADING_RE = re.compile(r"^#### `([a-z][a-z0-9_]*)`(?:\s+—\s+.+)?$")
+_FLOW_LOCAL_ANCHOR_LINK_RE = re.compile(r"\[[^\]]+\]\(#([^)]+)\)")
+_FLOW_HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*$")
+_ANCHOR_STRIP_RE = re.compile(r"[^\w가-힣\s-]")
 
 
 def _iter_python_files(roots: tuple[str, ...]) -> list[Path]:
@@ -301,6 +326,224 @@ def _scan_unit_test_skip_violations(py_file: Path) -> list[str]:
     return violations
 
 
+def _join_route_path(*parts: str) -> str:
+    joined = "".join(part.strip() for part in parts if part)
+    joined = re.sub(r"/{2,}", "/", joined)
+    if not joined.startswith("/"):
+        joined = f"/{joined}"
+    return "/" if joined == "/" else joined.rstrip("/")
+
+
+def _normalize_http_methods(raw_methods: Iterable[str] | None) -> set[str]:
+    methods = {m.upper() for m in (raw_methods or ())}
+    if "GET" in methods:
+        methods.discard("HEAD")
+    return methods
+
+
+def _collect_fastapi_routes(routes: Iterable[Any], *, prefix: str = "") -> set[tuple[str, str]]:
+    from fastapi.routing import APIRoute
+    from fastapi.staticfiles import StaticFiles
+    from starlette.routing import Mount, Route
+
+    found: set[tuple[str, str]] = set()
+    for route in routes:
+        effective_iter = getattr(route, "effective_route_contexts", None)
+        if callable(effective_iter):
+            for ctx in effective_iter():
+                orig = getattr(ctx, "original_route", None)
+                ctx_path = getattr(ctx, "path", "")
+                if isinstance(orig, (APIRoute, Route)):
+                    full_path = _join_route_path(prefix, str(ctx_path))
+                    if full_path not in _FASTAPI_BUILTIN_DOC_PATHS:
+                        found.update((m, full_path) for m in _normalize_http_methods(orig.methods))
+                elif isinstance(orig, Mount) and not isinstance(orig.app, StaticFiles):
+                    found.update(_collect_fastapi_routes(orig.routes, prefix=_join_route_path(prefix, str(ctx_path))))
+            continue
+
+        if isinstance(route, (APIRoute, Route)):
+            full_path = _join_route_path(prefix, route.path)
+            if full_path not in _FASTAPI_BUILTIN_DOC_PATHS:
+                found.update((m, full_path) for m in _normalize_http_methods(route.methods))
+        elif isinstance(route, Mount) and not isinstance(route.app, StaticFiles):
+            found.update(_collect_fastapi_routes(route.routes, prefix=_join_route_path(prefix, route.path)))
+    return found
+
+
+def _collect_mcp_routes_and_tools() -> tuple[set[tuple[str, str]], set[str]]:
+    mcp_python = REPO_ROOT / "mcp_server" / ".venv" / "bin" / "python"
+    assert mcp_python.exists(), f"Expected independent mcp_server venv at {mcp_python}. Run 'make setup' first."
+
+    probe_script = (
+        "import asyncio, json\n"
+        "from starlette.routing import Route\n"
+        "from mcp_server.core.config import McpServerSettings\n"
+        "from mcp_server.server import create_mcp_server\n"
+        "mcp = create_mcp_server(\n"
+        "    McpServerSettings(\n"
+        "        _env_file=None,\n"
+        "        app_env='local',\n"
+        "        mcp_api_token='probe-token',\n"
+        '        webhook_channels_json=\'{"general_affairs":""}\',\n'
+        "        local_holidays_path='',\n"
+        "    )\n"
+        ")\n"
+        "tools = sorted(t.name for t in asyncio.run(mcp.list_tools()))\n"
+        "routes = []\n"
+        "for r in mcp.http_app().routes:\n"
+        "    if isinstance(r, Route) and r.path != '/mcp':\n"
+        "        methods = {m.upper() for m in (r.methods or ())}\n"
+        "        if 'GET' in methods:\n"
+        "            methods.discard('HEAD')\n"
+        "        for m in sorted(methods):\n"
+        "            routes.append([m, r.path])\n"
+        "print(json.dumps({'tools': tools, 'routes': sorted(routes)}))\n"
+    )
+    clean_env = {k: os.environ[k] for k in ("PATH", "HOME", "SYSTEMROOT") if k in os.environ}
+    clean_env["PYTHONPATH"] = str(REPO_ROOT)
+    result = subprocess.run(
+        [str(mcp_python), "-c", probe_script],
+        cwd=str(REPO_ROOT),
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, f"MCP route/tool probe failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
+    payload = json.loads(result.stdout.strip().splitlines()[-1])
+    routes = {(str(method), _join_route_path(str(path))) for method, path in payload["routes"]}
+    tools = {str(name) for name in payload["tools"]}
+    return routes, tools
+
+
+def _slugify_heading(title: str) -> str:
+    cleaned = _ANCHOR_STRIP_RE.sub("", title.strip().lower())
+    return re.sub(r"\s+", "-", cleaned)
+
+
+def _validate_flow_code_line(lineno: int, line: str) -> tuple[bool, list[str]]:
+    if not line.strip() or _FLOW_STAGE_HEADER_RE.match(line):
+        return False, []
+    if not line.startswith(_FLOW_RAIL_PREFIXES):
+        return False, [f"{_FLOWS_DOC_REL}:{lineno} invalid 10-col ASCII rail prefix: {line!r}"]
+    body = line[10:]
+    if not body.strip():
+        return False, [f"{_FLOWS_DOC_REL}:{lineno} empty pseudocode body after rail: {line!r}"]
+    violations: list[str] = []
+    if ";" in body:
+        violations.append(f"{_FLOWS_DOC_REL}:{lineno} semicolon forbidden in pseudocode: {line!r}")
+    if _FLOW_LEGACY_TAG_RE.search(body):
+        violations.append(f"{_FLOWS_DOC_REL}:{lineno} legacy bracket layer tag forbidden: {line!r}")
+    if _FLOW_ARROW_IN_PARENS_RE.search(body):
+        violations.append(f"{_FLOWS_DOC_REL}:{lineno} arrow inside parentheses forbidden: {line!r}")
+    return True, violations
+
+
+def _record_flow_heading(
+    lineno: int,
+    line: str,
+    current_section: str,
+    section_routes: dict[str, set[tuple[str, str]]],
+    mcp_tools: set[str],
+    violations: list[str],
+) -> None:
+    route_match = _FLOW_ROUTE_HEADING_RE.match(line)
+    if route_match:
+        route = (route_match.group(1), _join_route_path(route_match.group(2)))
+        if route in section_routes[current_section]:
+            violations.append(f"{_FLOWS_DOC_REL}:{lineno} duplicate documented route in '{current_section}': {route}")
+        section_routes[current_section].add(route)
+        return
+
+    if current_section == "3. MCP":
+        tool_match = _FLOW_TOOL_HEADING_RE.match(line)
+        if tool_match:
+            tool_name = tool_match.group(1)
+            if tool_name in mcp_tools:
+                violations.append(f"{_FLOWS_DOC_REL}:{lineno} duplicate documented MCP tool: {tool_name}")
+            mcp_tools.add(tool_name)
+
+
+def _close_active_flow_entry(
+    active_entry: tuple[int, str] | None,
+    rail_lines: int,
+    violations: list[str],
+) -> None:
+    if active_entry is not None and rail_lines == 0:
+        entry_lineno, heading = active_entry
+        violations.append(f"{_FLOWS_DOC_REL}:{entry_lineno} missing pseudocode rail block under '{heading}'")
+
+
+def _parse_flows_doc(
+    text: str,
+) -> tuple[dict[str, set[tuple[str, str]]], set[str], list[str]]:
+    section_routes: dict[str, set[tuple[str, str]]] = {}
+    mcp_tools: set[str] = set()
+    violations: list[str] = []
+    heading_anchors: set[str] = set()
+    anchor_refs: list[tuple[int, str]] = []
+
+    current_section: str | None = None
+    active_entry: tuple[int, str] | None = None
+    active_entry_rail_lines = 0
+    in_code = False
+    block_start_lineno = 0
+    block_rail_lines = 0
+    code_block_count = 0
+
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        if line.startswith("```"):
+            if in_code:
+                if block_rail_lines == 0:
+                    violations.append(f"{_FLOWS_DOC_REL}:{block_start_lineno} empty pseudocode block")
+                in_code = False
+            else:
+                in_code = True
+                block_start_lineno = lineno
+                block_rail_lines = 0
+                code_block_count += 1
+            continue
+
+        if in_code:
+            is_rail, line_violations = _validate_flow_code_line(lineno, line)
+            violations.extend(line_violations)
+            if is_rail:
+                block_rail_lines += 1
+                active_entry_rail_lines += 1
+            continue
+
+        heading_match = _FLOW_HEADING_RE.match(line)
+        if heading_match:
+            heading_anchors.add(_slugify_heading(heading_match.group(1)))
+
+        anchor_refs.extend((lineno, match.group(1)) for match in _FLOW_LOCAL_ANCHOR_LINK_RE.finditer(line))
+
+        if line.startswith(("## ", "### ", "#### ")):
+            _close_active_flow_entry(active_entry, active_entry_rail_lines, violations)
+            active_entry = None
+            active_entry_rail_lines = 0
+
+        if line.startswith("## "):
+            current_section = line[3:].strip()
+            section_routes.setdefault(current_section, set())
+        elif current_section is not None and line.startswith("#### "):
+            active_entry = (lineno, line.strip())
+            _record_flow_heading(lineno, line, current_section, section_routes, mcp_tools, violations)
+
+    _close_active_flow_entry(active_entry, active_entry_rail_lines, violations)
+    if in_code:
+        violations.append(f"{_FLOWS_DOC_REL}: unclosed fenced code block")
+    if code_block_count == 0:
+        violations.append(f"{_FLOWS_DOC_REL}: no pseudocode blocks found")
+
+    violations.extend(
+        f"{_FLOWS_DOC_REL}:{lineno} broken local anchor link '#{anchor}'"
+        for lineno, anchor in anchor_refs
+        if anchor not in heading_anchors
+    )
+    return section_routes, mcp_tools, violations
+
+
 class TestCodeConsistency:
     def test_all_python_modules_start_with_future_annotations(self) -> None:
         """`app/`, `mcp_server/`, `migrations/`, `scripts/` 내 모든 비-`__init__.py` 파일이 `from __future__ import annotations`로 시작하는지 검증한다."""
@@ -397,3 +640,65 @@ class TestCodeConsistency:
                 continue
             violations.extend(_scan_unit_test_skip_violations(py_file))
         assert violations == [], f"Forbidden skip/skipif/xfail usage in tests/unit: {violations}"
+
+    def test_flows_doc_matches_code_routes_mcp_tools_and_rail_format(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """`docs/flows.md`가 실제 마운트된 API 라우트·MCP 도구와 1:1 일치하고 10칸 고정 레일 규약을 지키는지 검증한다."""
+        from app.knowledge.api.main import create_retrieval_app
+        from app.knowledge.common.config import RetrievalSettings
+        from app.ops.api.main import create_app
+        from app.ops.common.config import OpsSettings
+
+        flows_path = REPO_ROOT / _FLOWS_DOC_REL
+        assert flows_path.is_file(), f"Missing flow documentation: {_FLOWS_DOC_REL}"
+
+        section_routes, doc_mcp_tools, format_violations = _parse_flows_doc(flows_path.read_text(encoding="utf-8"))
+        assert format_violations == [], f"docs/flows.md format/alignment violations: {format_violations}"
+
+        for required_section in ("1. Ops", "2. Knowledge", "3. MCP"):
+            assert required_section in section_routes, (
+                f"Missing required section '## {required_section}' in {_FLOWS_DOC_REL}"
+            )
+
+        for field_name in set(OpsSettings.model_fields) | set(RetrievalSettings.model_fields):
+            monkeypatch.delenv(field_name.upper(), raising=False)
+            monkeypatch.delenv(field_name, raising=False)
+
+        ops_app = create_app(
+            settings=OpsSettings(_env_file=None, app_env="local"),
+            open_db_pool=False,
+            open_redis=False,
+        )
+        knowledge_app = create_retrieval_app(
+            settings=RetrievalSettings(_env_file=None, app_env="local"),
+            open_db_pool=False,
+        )
+
+        ops_routes = _collect_fastapi_routes(ops_app.routes)
+        knowledge_routes = _collect_fastapi_routes(knowledge_app.routes)
+        mcp_routes, mcp_tools = _collect_mcp_routes_and_tools()
+
+        assert ops_routes, "Runtime route discovery found no Ops API routes"
+        assert knowledge_routes, "Runtime route discovery found no Knowledge API routes"
+        assert mcp_routes, "Runtime route discovery found no MCP custom routes"
+        assert mcp_tools, "Runtime tool discovery found no MCP tools"
+
+        assert section_routes["1. Ops"] == ops_routes, (
+            f"Ops routes drift between code and {_FLOWS_DOC_REL}: "
+            f"missing_in_doc={sorted(ops_routes - section_routes['1. Ops'])}, "
+            f"extra_in_doc={sorted(section_routes['1. Ops'] - ops_routes)}"
+        )
+        assert section_routes["2. Knowledge"] == knowledge_routes, (
+            f"Knowledge routes drift between code and {_FLOWS_DOC_REL}: "
+            f"missing_in_doc={sorted(knowledge_routes - section_routes['2. Knowledge'])}, "
+            f"extra_in_doc={sorted(section_routes['2. Knowledge'] - knowledge_routes)}"
+        )
+        assert section_routes["3. MCP"] == mcp_routes, (
+            f"MCP routes drift between code and {_FLOWS_DOC_REL}: "
+            f"missing_in_doc={sorted(mcp_routes - section_routes['3. MCP'])}, "
+            f"extra_in_doc={sorted(section_routes['3. MCP'] - mcp_routes)}"
+        )
+        assert doc_mcp_tools == mcp_tools, (
+            f"MCP tools drift between code and {_FLOWS_DOC_REL}: "
+            f"missing_in_doc={sorted(mcp_tools - doc_mcp_tools)}, "
+            f"extra_in_doc={sorted(doc_mcp_tools - mcp_tools)}"
+        )
