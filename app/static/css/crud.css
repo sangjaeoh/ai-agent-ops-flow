@@ -201,7 +201,7 @@ table.hairline-table thead {
 }
 
 table.hairline-table th {
-  text-align: start;
+  text-align: center;
   font-size: 0.75rem;
   font-weight: 500;
   color: var(--ink-subtle);
@@ -221,10 +221,36 @@ table.hairline-table td:last-child {
   padding-inline-end: 1.25rem;
 }
 
+#posts-workspace table.hairline-table th:nth-child(1),
+#posts-workspace table.hairline-table td:nth-child(1):not(.empty-cell) {
+  min-inline-size: 3rem;
+}
+
+#posts-workspace table.hairline-table th:nth-child(3),
+#posts-workspace table.hairline-table td:nth-child(3) {
+  min-inline-size: 4.75rem;
+}
+
+#posts-workspace table.hairline-table th:nth-child(4),
+#posts-workspace table.hairline-table td:nth-child(4) {
+  min-inline-size: 5.5rem;
+}
+
+#policies-workspace table.hairline-table th:nth-child(1),
+#policies-workspace table.hairline-table td:nth-child(1):not(.empty-cell) {
+  min-inline-size: 8rem;
+}
+
+#policies-workspace table.hairline-table th:nth-child(3),
+#policies-workspace table.hairline-table td:nth-child(3) {
+  min-inline-size: 4rem;
+}
+
 table.hairline-table td {
   padding: 0.8rem 0.75rem;
   border-block-end: 1px solid var(--border-subtle);
   vertical-align: middle;
+  text-align: center;
   color: var(--ink);
   word-break: keep-all;
   overflow-wrap: anywhere;
@@ -264,10 +290,12 @@ table.hairline-table tbody tr[data-selected="true"] {
 .cell-title {
   font-weight: 500;
   color: var(--ink);
+  text-align: start;
 }
 
 .split-workspace table.hairline-table td.cell-title {
   inline-size: 100%;
+  text-align: start;
 }
 
 table.hairline-table tbody tr[data-selected="true"] .cell-title {
@@ -661,9 +689,18 @@ table.hairline-table tbody tr[data-selected="true"] .cell-tag {
     padding-inline: 0;
   }
 
+  #posts-workspace table.hairline-table td:not(.empty-cell),
+  #policies-workspace table.hairline-table td:not(.empty-cell),
+  .sync-table-wrap table.hairline-table td:not(.empty-cell) {
+    text-align: start;
+    min-inline-size: 0;
+    inline-size: auto;
+  }
+
   table.hairline-table td[data-label]::before {
     content: attr(data-label);
-    flex: 0 0 3.25rem;
+    flex: 0 0 3.75rem;
+    text-align: start;
     font-size: 0.75rem;
     color: var(--ink-faint);
   }

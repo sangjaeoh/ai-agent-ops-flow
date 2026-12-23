@@ -209,14 +209,75 @@
   container-type: inline-size;
 }
 
+.sync-table-wrap table.hairline-table th,
+.sync-table-wrap table.hairline-table td {
+  padding-inline: 0.875rem;
+}
+
 .sync-table-wrap table.hairline-table th:first-child,
 .sync-table-wrap table.hairline-table td:first-child {
   padding-inline-start: 0;
 }
 
+.sync-table-wrap table.hairline-table th:first-child,
+.sync-table-wrap table.hairline-table td:first-child:not(.empty-cell) {
+  inline-size: 100%;
+}
+
+.sync-table-wrap table.hairline-table td:first-child:not(.empty-cell) {
+  text-align: start;
+}
+
+.sync-table-wrap table.hairline-table th:nth-child(2),
+.sync-table-wrap table.hairline-table td:nth-child(2) {
+  min-inline-size: 5rem;
+  white-space: nowrap;
+}
+
+.sync-table-wrap table.hairline-table th:nth-child(3),
+.sync-table-wrap table.hairline-table td:nth-child(3) {
+  min-inline-size: 7rem;
+  white-space: nowrap;
+}
+
+.sync-table-wrap table.hairline-table th:nth-child(4),
+.sync-table-wrap table.hairline-table td:nth-child(4) {
+  min-inline-size: 6.5rem;
+  white-space: nowrap;
+}
+
 .sync-table-wrap table.hairline-table th:last-child,
 .sync-table-wrap table.hairline-table td:last-child {
   padding-inline-end: 0;
+}
+
+.sync-table-wrap table.hairline-table th:last-child,
+.sync-table-wrap table.hairline-table td:last-child:not(.empty-cell) {
+  text-align: center;
+  white-space: nowrap;
+}
+
+@container (width < 460px) {
+  .sync-table-wrap table.hairline-table th,
+  .sync-table-wrap table.hairline-table td {
+    padding-inline: 0;
+  }
+
+  .sync-table-wrap table.hairline-table td:not(.empty-cell),
+  .sync-table-wrap table.hairline-table td:last-child:not(.empty-cell) {
+    text-align: start;
+    min-inline-size: 0;
+    inline-size: auto;
+    white-space: normal;
+  }
+
+  .sync-table-wrap .sync-action-cell {
+    justify-content: flex-start;
+  }
+
+  .sync-table-wrap .sync-open-btn {
+    margin-inline-start: calc(-0.45rem - 1px);
+  }
 }
 
 .sync-table-wrap[data-stale="true"] {
@@ -259,6 +320,7 @@
 .sync-action-cell {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.55rem;
   flex-wrap: wrap;
 }
@@ -279,7 +341,6 @@
   font-size: 0.75rem;
   font-weight: 500;
   padding: 0.2rem 0.45rem;
-  margin-inline-start: calc(-0.45rem - 1px);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
