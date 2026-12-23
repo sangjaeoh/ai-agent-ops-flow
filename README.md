@@ -205,8 +205,14 @@ ai-agent-ops-flow/
 ├── scripts/           # ONNX 준비, 시드 적재, Hybrid RAG 벤치마크 CLI
 ├── tests/             # unit(격리·AST·규칙 포함), integration, frontend 테스트
 └── docs/
-    └── architecture.md
+    ├── architecture.md
+    ├── package-structure.md
+    ├── coding-conventions.md
+    └── verification-and-review.md
 ```
 
 - **[docs/architecture.md](docs/architecture.md)** — `v0.1.0` 상세 아키텍처 명세, ADR-1~5, 보안 위협 모델, 장애 복구 표, 운영 확장 임계선
-- **[CONTRIBUTING.md](CONTRIBUTING.md)** — 패키지 배치, 슬라이스 파일 구성, 3계층 책임, 코드·PR 검증 규칙
+- **[docs/package-structure.md](docs/package-structure.md)** — 패키지 배치, 5서비스 import 격리, 표준 파일명별 코드 책임
+- **[docs/coding-conventions.md](docs/coding-conventions.md)** — 트랜잭션 소유권, Fail-Closed·예외, 구조화 로깅, 타입·CSP 불변식
+- **[docs/verification-and-review.md](docs/verification-and-review.md)** — 테스트 계층, 검증 게이트, 고위험 변경 적대적 리뷰 절차
+- **[AGENTS.md](AGENTS.md)** — AI 코딩 에이전트 불변 경계 및 역할별 규칙 라우팅 맵

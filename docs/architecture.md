@@ -4,7 +4,6 @@
 | :--- | :--- |
 | **Version** | `v0.1.0` (`pyproject.toml`, `mcp_server/pyproject.toml`, `app/shared/runtime/version.py`, `app/static/js/config.js`) |
 | **Initial Schema Revision** | `0001_v0_1_0_initial` (`migrations/versions/0001_v0_1_0_initial.py`) |
-| **Companion Docs** | [README.md](../README.md) (개요·흐름·트레이드오프·실행) · [CONTRIBUTING.md](../CONTRIBUTING.md) (패키지·계층·코드 규칙) |
 
 이 문서는 `ai-agent-ops-flow` `v0.1.0`의 서비스 경계, DB 접근 및 마이그레이션 계약, 런타임 안전장치, 아키텍처 의사결정 기록(ADR), 보안 위협 모델, 장애 복구 동작, 확장 임계선을 정리한 기술 명세입니다.
 
