@@ -9,6 +9,7 @@ from app.knowledge.common.ml_client import (
 )
 from app.shared.broker.protocol import DEFAULT_MAX_RETRIES
 from app.shared.runtime.config import (
+    AMQP_DSN_SCHEMES,
     PG_DSN_SCHEMES,
     BaseServiceSettings,
     require_non_negative_finite,
@@ -17,8 +18,6 @@ from app.shared.runtime.config import (
     validate_production_dsn,
     validate_production_secret,
 )
-
-_AMQP_SCHEMES = ("amqp", "amqps")
 
 
 class BaseKnowledgeSettings(BaseServiceSettings):
@@ -79,7 +78,7 @@ class KnowledgeWorkerSettings(BaseKnowledgeSettings):
 
     def validate_production_startup(self) -> None:
         super().validate_production_startup()
-        validate_production_dsn("RABBITMQ_URL", self.rabbitmq_url, allowed_schemes=_AMQP_SCHEMES)
+        validate_production_dsn("RABBITMQ_URL", self.rabbitmq_url, allowed_schemes=AMQP_DSN_SCHEMES)
 
 
 class RetrievalSettings(BaseKnowledgeSettings):

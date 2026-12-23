@@ -19,8 +19,7 @@ from app.ops.api.main import create_app
 from app.ops.api.server import DrainingUvicornServer, create_server
 from app.ops.common.config import OpsSettings
 from app.shared.http.errors import ApiError
-from tests.conftest import FakeStreamingChatModel
-from tests.helpers import parse_sse_events
+from tests.helpers import FakeStreamingChatModel, parse_sse_events
 
 
 class TestGracefulShutdownAndLifespan:

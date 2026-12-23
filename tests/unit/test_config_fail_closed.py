@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, get_args
 
+import httpx
 import pytest
 import yaml
 from pydantic import ValidationError
@@ -159,8 +160,19 @@ class TestServiceFailClosedMatrix:
             rabbitmq_url="amqps://ops_flow:Str0ngMq99@mq.prod.internal:5671/ops_flow",
         )
         validate_relay_settings(relay)
-        with pytest.raises(RuntimeError, match="BATCH_SIZE"):
-            validate_relay_settings(RelaySettings(_env_file=None, app_env="local", batch_size=0))
+        for relay_field, relay_val, relay_pattern in (
+            ("batch_size", 0, "BATCH_SIZE"),
+            ("poll_interval_sec", float("nan"), "POLL_INTERVAL_SEC"),
+            ("poll_interval_sec", 0.0, "POLL_INTERVAL_SEC"),
+            ("backoff_min_sec", -1.0, "BACKOFF_MIN_SEC"),
+            ("backoff_max_sec", float("inf"), "BACKOFF_MAX_SEC"),
+        ):
+            with pytest.raises(RuntimeError, match=relay_pattern):
+                validate_relay_settings(RelaySettings(_env_file=None, app_env="local", **{relay_field: relay_val}))
+        with pytest.raises(RuntimeError, match="BACKOFF_MIN_SEC"):
+            validate_relay_settings(
+                RelaySettings(_env_file=None, app_env="local", backoff_min_sec=5.0, backoff_max_sec=2.0)
+            )
 
         mig_prod = _MigrationSettings(_env_file=None, app_env="production")
         with pytest.raises(RuntimeError, match="MIGRATION_DB_DSN"):
@@ -268,6 +280,47 @@ class TestRuntimeContractsComposeAndStaticHygiene:
         with caplog.at_level("WARNING"):
             assert len(await list_chat_history(_Sess([row]), "th", limit=1)) == 1  # type: ignore[arg-type]
             assert len(await list_active_policies(_Sess([pol]), limit=1)) == 1  # type: ignore[arg-type]
+
+        from app.knowledge.api.main import create_retrieval_app
+        from app.knowledge.api.sync import router as sync_router
+        from app.shared.contracts.retrieval import KnowledgeSyncStatusResponse, WorkerSyncCounts
+
+        captured_sync_kwargs: dict[str, Any] = {}
+
+        async def _fake_sync_status(
+            pool: Any,
+            *,
+            limit: int = 20,
+            statement_timeout_ms: int = 3000,
+        ) -> KnowledgeSyncStatusResponse:
+            captured_sync_kwargs["pool"] = pool
+            captured_sync_kwargs["limit"] = limit
+            captured_sync_kwargs["statement_timeout_ms"] = statement_timeout_ms
+            return KnowledgeSyncStatusResponse(worker_counts=WorkerSyncCounts(), recent_states=[])
+
+        monkeypatch.setattr(sync_router, "get_knowledge_sync_status", _fake_sync_status)
+        ret_settings = RetrievalSettings(
+            _env_file=None,
+            app_env="local",
+            internal_api_token="sync-timeout-tok",
+            db_statement_timeout_ms=1234,
+        )
+        ret_app = create_retrieval_app(settings=ret_settings, open_db_pool=False)
+        fake_pool = object()
+        async with ret_app.router.lifespan_context(ret_app):
+            ret_app.state.runtime.knowledge_pool = fake_pool
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=ret_app), base_url="http://test") as client:
+                sync_resp = await client.get(
+                    "/v1/sync-status",
+                    params={"limit": 7},
+                    headers={"Authorization": "Bearer sync-timeout-tok"},
+                )
+        assert sync_resp.status_code == 200
+        assert captured_sync_kwargs == {
+            "pool": fake_pool,
+            "limit": 7,
+            "statement_timeout_ms": 1234,
+        }
 
     def test_compose_env_example_parity_and_static_xss_emp001_hygiene(self) -> None:
         from app.ops.api.posts.schemas import PostCategory

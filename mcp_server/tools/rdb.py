@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 from datetime import date, datetime
-from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import func, select
@@ -18,12 +17,6 @@ logger = logging.getLogger(__name__)
 
 ALLOWED_BOARD_CATEGORIES: frozenset[str] = frozenset({"NOTICE", "QNA", "OPS"})
 DEFAULT_POLICIES_LIMIT = 500
-
-
-def _to_float(value: Any) -> float:
-    if isinstance(value, Decimal):
-        return float(value)
-    return float(value)
 
 
 def _to_iso(value: Any) -> str:
@@ -69,7 +62,7 @@ async def get_employee_profile_impl(
         "name": str(row["name"]),
         "department": str(row["department"]),
         "role_title": str(row["role_title"]),
-        "remaining_leave_days": _to_float(row["remaining_leave_days"]),
+        "remaining_leave_days": float(row["remaining_leave_days"]),
         "monthly_expense_limit": int(row["monthly_expense_limit"]),
         "monthly_expense_used": int(row["monthly_expense_used"]),
         "remaining_expense_budget": int(row["remaining_expense_budget"]),

@@ -4,7 +4,6 @@ import asyncio
 import json
 import os
 import signal
-import socket
 import sys
 import time
 from typing import Any
@@ -21,14 +20,8 @@ from app.ops.api.infra.llm import ModelRouter
 from app.ops.api.infra.locks import RedisThreadLock, lock_key_for_thread
 from app.ops.api.main import create_app
 from app.ops.common.config import OpsSettings
-from tests.conftest import FakeStreamingChatModel
-from tests.helpers import ScriptedChatModel, parse_sse_events
-
-
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
+from tests.helpers import FakeStreamingChatModel, ScriptedChatModel, parse_sse_events
+from tests.integration.helpers import get_free_port
 
 
 @pytest.mark.asyncio
@@ -186,7 +179,7 @@ async def test_local_sigterm_lame_duck_ready_503_and_active_sse_drain(
     migrated_test_db: str,
     clean_redis_test_db: str,
 ) -> None:
-    port = _free_port()
+    port = get_free_port()
     child_code = """
 import os
 from langchain_core.messages import AIMessageChunk
@@ -194,7 +187,7 @@ from app.ops.common.config import OpsSettings
 from app.ops.api.infra.llm import ModelRouter
 from app.ops.api.main import create_app
 from app.ops.api.server import create_server
-from tests.conftest import FakeStreamingChatModel
+from tests.helpers import FakeStreamingChatModel
 
 settings = OpsSettings(
     _env_file=None,

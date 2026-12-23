@@ -35,7 +35,7 @@ from app.ops.api.infra.observability import (
 )
 from app.ops.common.config import OpsSettings
 from app.shared.runtime.logging import trace_id_var
-from tests.conftest import FakeStreamingChatModel
+from tests.helpers import FakeStreamingChatModel
 
 
 class TestLiteLLMAwareCallbackHandlerAndRouting:

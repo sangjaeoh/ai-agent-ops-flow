@@ -1,17 +1,26 @@
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
-from collections.abc import AsyncIterator, Sequence
+import math
+import re
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any
 
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
+from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+from langchain_core.runnables import RunnableLambda
 from pydantic import Field
 
 from app.shared.contracts.enums import SearchMode
 from app.shared.contracts.retrieval import SearchResponse
+
+EMBEDDING_DIMENSION = 1024
+_FEATURE_WORD_RE = re.compile(r"[A-Za-z0-9가-힣-]+")
 
 
 def parse_sse_events(body: str) -> list[tuple[str, dict[str, Any]]]:
@@ -244,3 +253,271 @@ class FakeRetrievalClient:
             raise self.fail_with
         assert self.response is not None
         return self.response
+
+
+class FakeStreamingChatModel(BaseChatModel):
+    """Deterministic async streaming fake chat model supporting tool calls and thinking blocks."""
+
+    chunks: list[Any] = Field(default_factory=list)
+    chunk_delay: float = 0.0
+    raise_on_call: Exception | None = None
+    raise_after_chunks: Exception | None = None
+    model_name: str = "gemini/gemini-3.5-flash-lite"
+    tool_calls_to_emit: list[dict[str, Any]] = Field(default_factory=list)
+    call_count: int = 0
+
+    @property
+    def _llm_type(self) -> str:
+        return "fake-streaming-chat-model"
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        del messages, stop, run_manager, kwargs
+        self.call_count += 1
+        if self.raise_on_call is not None:
+            raise self.raise_on_call
+        ai_msg = AIMessage(
+            content="fake response",
+            response_metadata={"model_name": self.model_name},
+            usage_metadata={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+        )
+        return ChatResult(generations=[ChatGeneration(message=ai_msg)])
+
+    async def _agenerate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        if self.raise_on_call is not None:
+            raise self.raise_on_call
+        if self.tool_calls_to_emit and kwargs.get("_emit_tool_calls"):
+            self.call_count += 1
+            ai_msg = AIMessage(
+                content="",
+                tool_calls=list(self.tool_calls_to_emit),
+                response_metadata={"model_name": self.model_name},
+                usage_metadata={"input_tokens": 12, "output_tokens": 6, "total_tokens": 18},
+            )
+            return ChatResult(generations=[ChatGeneration(message=ai_msg)])
+
+        text_parts: list[str] = []
+        async for chunk in self._astream(messages, stop=stop, run_manager=run_manager, **kwargs):
+            content = chunk.message.content
+            if isinstance(content, str):
+                text_parts.append(content)
+            elif isinstance(content, list):
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "text":
+                        text_parts.append(str(block.get("text", "")))
+        ai_msg = AIMessage(
+            content="".join(text_parts),
+            response_metadata={"model_name": self.model_name},
+            usage_metadata={"input_tokens": 12, "output_tokens": 8, "total_tokens": 20},
+        )
+        return ChatResult(generations=[ChatGeneration(message=ai_msg)])
+
+    async def _astream(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> AsyncIterator[ChatGenerationChunk]:
+        del messages, stop, kwargs
+        self.call_count += 1
+        if self.raise_on_call is not None:
+            raise self.raise_on_call
+
+        items: Sequence[Any] = self.chunks or [
+            AIMessageChunk(content=[{"type": "thinking", "text": "hidden thought"}]),
+            AIMessageChunk(content=[{"type": "text", "text": "안녕하세요! "}]),
+            AIMessageChunk(content=[{"type": "text", "text": "무엇을 도와드릴까요?"}]),
+        ]
+        last_idx = len(items) - 1
+        for idx, item in enumerate(items):
+            if self.chunk_delay > 0:
+                await asyncio.sleep(self.chunk_delay)
+            if isinstance(item, AIMessageChunk):
+                msg_chunk = item
+            else:
+                msg_chunk = AIMessageChunk(content=item)
+            if idx == last_idx:
+                merged_meta = dict(getattr(msg_chunk, "response_metadata", None) or {})
+                merged_meta.setdefault("model_name", self.model_name)
+                usage = getattr(msg_chunk, "usage_metadata", None) or {
+                    "input_tokens": 12,
+                    "output_tokens": 8,
+                    "total_tokens": 20,
+                }
+                msg_chunk = AIMessageChunk(
+                    content=msg_chunk.content,
+                    additional_kwargs=dict(msg_chunk.additional_kwargs),
+                    response_metadata=merged_meta,
+                    usage_metadata=usage,
+                    tool_call_chunks=list(msg_chunk.tool_call_chunks),
+                )
+            gen_chunk = ChatGenerationChunk(message=msg_chunk)
+            if run_manager is not None:
+                await run_manager.on_llm_new_token(
+                    msg_chunk.content if isinstance(msg_chunk.content, str) else "",
+                    chunk=gen_chunk,
+                )
+            yield gen_chunk
+
+        if self.raise_after_chunks is not None:
+            raise self.raise_after_chunks
+
+    def bind_tools(self, tools: Sequence[Any], *, tool_choice: Any = None, **kwargs: Any) -> Any:
+        del tools, kwargs
+        if tool_choice == "required" and self.tool_calls_to_emit:
+            emit_calls = list(self.tool_calls_to_emit)
+            model_name = self.model_name
+
+            async def _invoke_tool_call(_messages: Any) -> AIMessage:
+                self.call_count += 1
+                if self.raise_on_call is not None:
+                    raise self.raise_on_call
+                return AIMessage(
+                    content="",
+                    tool_calls=emit_calls,
+                    response_metadata={"model_name": model_name},
+                    usage_metadata={"input_tokens": 12, "output_tokens": 6, "total_tokens": 18},
+                )
+
+            return RunnableLambda(
+                lambda _x: AIMessage(content="", tool_calls=emit_calls),
+                afunc=_invoke_tool_call,
+            )
+        return self
+
+
+def _hash_text_to_unit_vector(text: str, dim: int = EMBEDDING_DIMENSION) -> list[float]:
+    """Deterministic bag-of-tokens + character-bigram feature hashing into L2-normalized 1024-d vector."""
+    vec = [0.0] * dim
+    normalized = text.lower()
+    features: list[str] = []
+    for tok in _FEATURE_WORD_RE.findall(normalized):
+        features.append(f"w:{tok}")
+        if len(tok) >= 2:
+            for i in range(len(tok) - 1):
+                features.append(f"bg:{tok[i : i + 2]}")
+
+    if not features:
+        vec[0] = 1.0
+        return vec
+
+    for feat in features:
+        digest = hashlib.blake2b(feat.encode("utf-8"), digest_size=8).digest()
+        val = int.from_bytes(digest, "little")
+        idx = val % dim
+        sign = 1.0 if (val & 1) == 0 else -1.0
+        weight = 2.0 if feat.startswith("w:") else 0.7
+        vec[idx] += sign * weight
+
+    norm = math.sqrt(sum(x * x for x in vec))
+    if norm == 0.0:
+        vec[0] = 1.0
+        return vec
+    return [x / norm for x in vec]
+
+
+class FakeEmbeddings(Embeddings):
+    """Deterministic 1024-dim fake embeddings for fast CI tests without loading ONNX models."""
+
+    def __init__(
+        self,
+        *,
+        dim: int = EMBEDDING_DIMENSION,
+        delay_sec: float = 0.0,
+        gate_event: asyncio.Event | None = None,
+        fail_with: Exception | None = None,
+        on_embed_documents: Callable[[list[str]], Awaitable[None] | None] | None = None,
+    ) -> None:
+        self.dim = dim
+        self.delay_sec = delay_sec
+        self.gate_event = gate_event
+        self.fail_with = fail_with
+        self.on_embed_documents = on_embed_documents
+        self.embed_documents_calls = 0
+        self.embed_query_calls = 0
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        self.embed_documents_calls += 1
+        if self.fail_with is not None:
+            raise self.fail_with
+        return [_hash_text_to_unit_vector(t, self.dim) for t in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        self.embed_query_calls += 1
+        if self.fail_with is not None:
+            raise self.fail_with
+        return _hash_text_to_unit_vector(text, self.dim)
+
+    async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+        if self.gate_event is not None:
+            await self.gate_event.wait()
+        if self.delay_sec > 0:
+            await asyncio.sleep(self.delay_sec)
+        if self.on_embed_documents is not None:
+            maybe = self.on_embed_documents(texts)
+            if asyncio.iscoroutine(maybe):
+                await maybe
+        return self.embed_documents(texts)
+
+    async def aembed_query(self, text: str) -> list[float]:
+        if self.gate_event is not None:
+            await self.gate_event.wait()
+        if self.delay_sec > 0:
+            await asyncio.sleep(self.delay_sec)
+        return self.embed_query(text)
+
+
+class FakeReranker:
+    """Deterministic token-overlap fake reranker outputting calibrated [0.0, 1.0] scores."""
+
+    def __init__(
+        self,
+        *,
+        delay_sec: float = 0.0,
+        gate_event: asyncio.Event | None = None,
+        fail_with: Exception | None = None,
+        score_fn: Callable[[str, str], float] | None = None,
+    ) -> None:
+        self.delay_sec = delay_sec
+        self.gate_event = gate_event
+        self.fail_with = fail_with
+        self.score_fn = score_fn
+        self.calls = 0
+
+    def _default_score(self, query: str, doc: str) -> float:
+        # Lazy import avoids polluting sys.modules with kiwipiepy during non-NLP tests.
+        from app.knowledge.common.tokenizer import extract_tokens
+
+        q_tokens = {t.lower() for t in extract_tokens(query) if len(t) >= 2}
+        if not q_tokens:
+            return 0.0
+        doc_lower = doc.lower()
+        hits = sum(1 for tok in q_tokens if tok in doc_lower)
+        ratio = hits / len(q_tokens)
+        return round(1.0 / (1.0 + math.exp(-8.0 * (ratio - 0.30))), 4)
+
+    def score(self, query: str, documents: list[str]) -> list[float]:
+        self.calls += 1
+        if self.fail_with is not None:
+            raise self.fail_with
+        fn = self.score_fn or self._default_score
+        return [float(fn(query, doc)) for doc in documents]
+
+    async def ascore(self, query: str, documents: list[str]) -> list[float]:
+        if self.gate_event is not None:
+            await self.gate_event.wait()
+        if self.delay_sec > 0:
+            await asyncio.sleep(self.delay_sec)
+        return self.score(query, documents)

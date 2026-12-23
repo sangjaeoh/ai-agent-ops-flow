@@ -23,8 +23,7 @@ from app.ops.api.infra.observability import LiteLLMAwareCallbackHandler, Observa
 from app.ops.api.infra.retrieval_client import RetrievalClient
 from app.ops.api.main import create_app
 from app.ops.common.config import OpsSettings
-from tests.conftest import FakeStreamingChatModel
-from tests.helpers import ScriptedChatModel, parse_sse_events
+from tests.helpers import FakeStreamingChatModel, ScriptedChatModel, parse_sse_events
 
 
 def _litellm_base_url() -> str:

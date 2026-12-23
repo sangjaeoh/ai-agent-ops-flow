@@ -46,16 +46,33 @@ test("app/static HTML and JS contain zero unsafe DOM sinks, eval/Function, inlin
     if (/\bnew\s+Function\b/.test(content)) {
       violations.push(`${relPath}: forbidden 'new Function'`);
     }
+    for (const [label, pattern] of [
+      ["DOMParser", /\bDOMParser\b/],
+      ["createContextualFragment", /\bcreateContextualFragment\b/],
+      ["srcdoc", /\bsrcdoc\b/],
+      ["string setTimeout/setInterval", /\bset(?:Timeout|Interval)\s*\(\s*["'`]/],
+    ]) {
+      if (pattern.test(content)) {
+        violations.push(`${relPath}: forbidden CSP/XSS sink '${label}'`);
+      }
+    }
 
     if (filePath.endsWith(".html")) {
-      for (const match of content.matchAll(/<script\b([^>]*)>/gi)) {
+      const htmlNoComments = content.replace(/<!--[\s\S]*?-->/g, "");
+      for (const match of htmlNoComments.matchAll(/<script\b([^>]*)>/gi)) {
         if (!/\bsrc\s*=/i.test(match[1])) {
           violations.push(`${relPath}: inline <script> without src attribute`);
         }
       }
-      for (const tagMatch of content.matchAll(/<[^>]+>/g)) {
+      if (/<style\b/i.test(htmlNoComments)) {
+        violations.push(`${relPath}: inline <style> tag violates strict CSP style-src 'self'`);
+      }
+      for (const tagMatch of htmlNoComments.matchAll(/<[^>]+>/g)) {
         if (/\son[a-z]+\s*=/i.test(tagMatch[0])) {
           violations.push(`${relPath}: inline event handler attribute in tag '${tagMatch[0].slice(0, 60)}'`);
+        }
+        if (/\sstyle\s*=/i.test(tagMatch[0])) {
+          violations.push(`${relPath}: inline style attribute violates strict CSP in tag '${tagMatch[0].slice(0, 60)}'`);
         }
       }
     }
@@ -115,4 +132,43 @@ test("every relative ES module import in app/static/js/**/*.js resolves to an ex
   }
 
   assert.deepEqual(missing, []);
+});
+
+test("app/static/js/views/*.js modules do not cross-import each other (static or dynamic)", () => {
+  const viewsDir = path.join(STATIC_JS_DIR, "views");
+  const viewFiles = collectFiles(viewsDir, [".js"]);
+  assert.ok(viewFiles.length > 0, "Expected JS view files under app/static/js/views");
+
+  const violations = [];
+  const staticImportRegex = /^\s*(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/gm;
+  const dynamicImportRegex = /\bimport\s*\(\s*([^)]+)\)/g;
+
+  for (const viewFile of viewFiles) {
+    const relView = path.relative(REPO_ROOT, viewFile);
+    const content = fs.readFileSync(viewFile, "utf8");
+
+    for (const match of content.matchAll(staticImportRegex)) {
+      const specifier = match[1];
+      const resolved = path.resolve(path.dirname(viewFile), specifier);
+      if (resolved.startsWith(viewsDir + path.sep)) {
+        violations.push(`${relView}: forbidden cross-view import '${specifier}'`);
+      }
+    }
+
+    for (const match of content.matchAll(dynamicImportRegex)) {
+      const arg = match[1].trim();
+      const literalMatch = /^["']([^"']+)["']$/.exec(arg);
+      if (!literalMatch) {
+        violations.push(`${relView}: non-literal dynamic import(${arg}) is forbidden in views`);
+        continue;
+      }
+      const specifier = literalMatch[1];
+      const resolved = path.resolve(path.dirname(viewFile), specifier);
+      if (resolved.startsWith(viewsDir + path.sep)) {
+        violations.push(`${relView}: forbidden dynamic cross-view import '${specifier}'`);
+      }
+    }
+  }
+
+  assert.deepEqual(violations, []);
 });

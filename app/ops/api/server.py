@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from types import FrameType
 from typing import Any
 
@@ -11,8 +10,6 @@ from fastapi import FastAPI
 from app.ops.api.main import create_app
 from app.ops.common.config import OpsSettings, get_ops_settings
 from app.shared.runtime.logging import configure_logging
-
-logger = logging.getLogger(__name__)
 
 
 class DrainingUvicornServer(uvicorn.Server):

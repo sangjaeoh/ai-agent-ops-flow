@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import math
 from functools import lru_cache
 
 from app.shared.runtime.config import (
+    AMQP_DSN_SCHEMES,
     PG_DSN_SCHEMES,
     BaseServiceSettings,
     require_non_negative_finite,
@@ -13,8 +13,6 @@ from app.shared.runtime.config import (
     validate_production_redis_url,
     validate_production_secret,
 )
-
-_AMQP_SCHEMES = ("amqp", "amqps")
 
 # 90초 종료 예산 중 고정 오버헤드: Uvicorn SSE 버퍼 5s + Langfuse 종료 3s + DB/리소스 정리 5s = 13s
 _SHUTDOWN_FIXED_OVERHEAD_SEC = 5 + 3 + 5
@@ -168,23 +166,19 @@ class RelaySettings(BaseOpsSettings):
             raise RuntimeError("RELAY_DB_POOL_SIZE must be at least 1.")
         if self.relay_db_max_overflow < 0:
             raise RuntimeError("RELAY_DB_MAX_OVERFLOW must be non-negative.")
-        if not math.isfinite(self.poll_interval_sec) or self.poll_interval_sec <= 0:
-            raise RuntimeError("POLL_INTERVAL_SEC must be positive.")
+        require_positive_finite("POLL_INTERVAL_SEC", self.poll_interval_sec)
         if self.batch_size < 1:
             raise RuntimeError("BATCH_SIZE must be at least 1.")
         if self.lease_timeout_sec < 1:
             raise RuntimeError("LEASE_TIMEOUT_SEC must be at least 1.")
-        if (
-            not math.isfinite(self.backoff_min_sec)
-            or not math.isfinite(self.backoff_max_sec)
-            or self.backoff_min_sec <= 0
-            or self.backoff_max_sec < self.backoff_min_sec
-        ):
-            raise RuntimeError("BACKOFF_MIN_SEC must be positive and <= BACKOFF_MAX_SEC.")
+        require_positive_finite("BACKOFF_MIN_SEC", self.backoff_min_sec)
+        require_positive_finite("BACKOFF_MAX_SEC", self.backoff_max_sec)
+        if self.backoff_max_sec < self.backoff_min_sec:
+            raise RuntimeError("BACKOFF_MIN_SEC must be <= BACKOFF_MAX_SEC.")
 
     def validate_production_startup(self) -> None:
         super().validate_production_startup()
-        validate_production_dsn("RABBITMQ_URL", self.rabbitmq_url, allowed_schemes=_AMQP_SCHEMES)
+        validate_production_dsn("RABBITMQ_URL", self.rabbitmq_url, allowed_schemes=AMQP_DSN_SCHEMES)
 
 
 def validate_relay_settings(settings: RelaySettings) -> None:

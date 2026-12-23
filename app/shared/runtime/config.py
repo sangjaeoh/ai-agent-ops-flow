@@ -11,6 +11,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 KST = timezone(timedelta(hours=9))
 PG_DSN_SCHEMES: tuple[str, ...] = ("postgresql", "postgres", "postgresql+psycopg")
+AMQP_DSN_SCHEMES: tuple[str, ...] = ("amqp", "amqps")
 
 DEFAULT_LOCAL_DSN_PASSWORDS: frozenset[str] = frozenset(
     {

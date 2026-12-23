@@ -14,7 +14,7 @@ from app.shared.db.pool import create_knowledge_pool
 from app.shared.db.sqlalchemy import create_async_pg_engine, create_session_factory
 from scripts.eval_benchmark import compute_hit_at_k, compute_mrr
 from scripts.seed_data import seed_database
-from tests.conftest import FakeEmbeddings, FakeReranker
+from tests.helpers import FakeEmbeddings, FakeReranker
 from tests.integration.helpers import SCENARIO2_QUERY, wait_until
 
 

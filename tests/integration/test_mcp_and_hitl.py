@@ -4,7 +4,6 @@ import asyncio
 import hashlib
 import json
 import os
-import socket
 import subprocess
 import threading
 import time
@@ -29,15 +28,10 @@ from mcp_server.tools.external import (
     send_team_webhook_impl,
 )
 from tests.helpers import ScriptedChatModel, parse_sse_events
+from tests.integration.helpers import get_free_port
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 MCP_PYTHON = ROOT_DIR / "mcp_server" / ".venv" / "bin" / "python"
-
-
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
 
 
 class _WebhookRecorder:
@@ -110,7 +104,7 @@ def live_test_mcp_server(
     assert MCP_PYTHON.exists(), (
         f"Standalone mcp_server venv not found at {MCP_PYTHON}. Run `uv sync --directory mcp_server --no-install-project`."
     )
-    port = _free_port()
+    port = get_free_port()
     token = "test-mcp-integration-secret"
     channels = {
         "general_affairs": "",  # Mock mode

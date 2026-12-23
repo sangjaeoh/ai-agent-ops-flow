@@ -8,8 +8,26 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _FUTURE_ROOTS: tuple[str, ...] = ("app", "mcp_server", "migrations", "scripts")
 _LOG_ROOTS: tuple[str, ...] = ("app", "mcp_server", "migrations")
+_SETTINGS_ROOTS: tuple[str, ...] = ("app", "migrations")
 _LOG_METHODS: frozenset[str] = frozenset({"debug", "info", "warning", "error", "exception", "critical"})
 _SNAKE_CASE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_KOREAN_CHAR_RE = re.compile(r"[가-힣]")
+_ENGLISH_LOG_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("app/shared/http/errors.py", "Unhandled exception during %s %s: %s"),
+    }
+)
+_BASE_SETTINGS_ALLOWED: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("app/shared/runtime/config.py", "BaseServiceSettings"),
+    }
+)
+_NON_STR_ENUM_ALLOWED: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("app/ops/api/chat/agent/tools.py", "_Unset"),
+    }
+)
+_NON_STR_ENUM_BASES: frozenset[str] = frozenset({"Enum", "IntEnum", "Flag", "IntFlag", "ReprEnum"})
 
 
 def _iter_python_files(roots: tuple[str, ...]) -> list[Path]:
@@ -62,13 +80,47 @@ def _extract_event_values(expr: ast.expr) -> list[str] | None:
     return None
 
 
-def _is_logger_call(node: ast.AST) -> bool:
+def _is_get_logger_call(expr: ast.expr) -> bool:
+    if not isinstance(expr, ast.Call):
+        return False
+    if isinstance(expr.func, ast.Name) and expr.func.id == "getLogger":
+        return True
+    return isinstance(expr.func, ast.Attribute) and expr.func.attr == "getLogger"
+
+
+def _collect_logger_names(scope_nodes: list[ast.AST], inherited: frozenset[str]) -> frozenset[str]:
+    names = set(inherited)
+    for node in scope_nodes:
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and _is_get_logger_call(node.value)
+        ):
+            names.add(node.targets[0].id)
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.value is not None
+            and _is_get_logger_call(node.value)
+        ):
+            names.add(node.target.id)
+    return frozenset(names)
+
+
+def _is_logger_call(node: ast.AST, tracked_names: frozenset[str]) -> bool:
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _LOG_METHODS):
+        return False
+    recv = node.func.value
+    if isinstance(recv, ast.Name):
+        return recv.id in tracked_names or recv.id == "logging"
+    if _is_get_logger_call(recv):
+        return True
     return (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "logger"
-        and node.func.attr in _LOG_METHODS
+        isinstance(recv, ast.Attribute)
+        and isinstance(recv.value, ast.Name)
+        and recv.value.id == "self"
+        and "logger" in recv.attr.lower()
     )
 
 
@@ -115,16 +167,26 @@ def _resolve_extra_dict(
     return None
 
 
+def _validate_log_message(call: ast.Call, rel_path: str) -> list[str]:
+    if not call.args:
+        return [f"{rel_path}:{call.lineno} logger call missing message argument"]
+    msg_arg = call.args[0]
+    if _is_eager_format_expr(msg_arg):
+        return [f"{rel_path}:{call.lineno} eager log formatting forbidden (use lazy %s)"]
+    if not (isinstance(msg_arg, ast.Constant) and isinstance(msg_arg.value, str)):
+        return [f"{rel_path}:{call.lineno} logger message must be a constant format string"]
+    msg = msg_arg.value
+    if _KOREAN_CHAR_RE.search(msg) is None and (rel_path, msg) not in _ENGLISH_LOG_ALLOWLIST:
+        return [f"{rel_path}:{call.lineno} logger message must follow Korean principle: {msg!r}"]
+    return []
+
+
 def _validate_logger_call(
     call: ast.Call,
     rel_path: str,
     local_dicts: dict[str, list[tuple[int, ast.Dict]]],
 ) -> list[str]:
-    violations: list[str] = []
-    if not call.args:
-        violations.append(f"{rel_path}:{call.lineno} logger call missing message argument")
-    elif _is_eager_format_expr(call.args[0]):
-        violations.append(f"{rel_path}:{call.lineno} eager log formatting forbidden (use lazy %s)")
+    violations = _validate_log_message(call, rel_path)
 
     extra_kw = next((kw for kw in call.keywords if kw.arg == "extra"), None)
     if extra_kw is None:
@@ -157,23 +219,38 @@ def _validate_logger_call(
     return violations
 
 
+def _scan_scope_logger_violations(
+    scope: ast.AST,
+    rel_path: str,
+    inherited_loggers: frozenset[str],
+) -> list[str]:
+    scope_nodes = _iter_scope_nodes(scope)
+    active_loggers = _collect_logger_names(scope_nodes, inherited_loggers)
+    local_dicts = _collect_local_dict_assignments(scope_nodes)
+    violations: list[str] = []
+
+    for node in scope_nodes:
+        if isinstance(node, ast.Call) and _is_logger_call(node, active_loggers):
+            violations.extend(_validate_logger_call(node, rel_path, local_dicts))
+
+    for node in scope_nodes:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            violations.extend(_scan_scope_logger_violations(node, rel_path, active_loggers))
+    return violations
+
+
 def _scan_logger_violations(py_file: Path) -> list[str]:
     rel_path = py_file.relative_to(REPO_ROOT).as_posix()
     tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-    violations: list[str] = []
+    return _scan_scope_logger_violations(tree, rel_path, frozenset({"logger"}))
 
-    scopes: list[ast.AST] = [tree]
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-            scopes.append(node)
 
-    for scope in scopes:
-        scope_nodes = _iter_scope_nodes(scope)
-        local_dicts = _collect_local_dict_assignments(scope_nodes)
-        for node in scope_nodes:
-            if isinstance(node, ast.Call) and _is_logger_call(node):
-                violations.extend(_validate_logger_call(node, rel_path, local_dicts))
-    return violations
+def _base_name(expr: ast.expr) -> str | None:
+    if isinstance(expr, ast.Name):
+        return expr.id
+    if isinstance(expr, ast.Attribute):
+        return expr.attr
+    return None
 
 
 class TestCodeConsistency:
@@ -189,10 +266,45 @@ class TestCodeConsistency:
         assert missing == [], f"Files missing leading 'from __future__ import annotations': {missing}"
 
     def test_all_logger_calls_use_lazy_formatting_and_snake_case_event(self) -> None:
-        """`app/`, `mcp_server/`, `migrations/` 모든 logger 호출이 lazy `%s`와 `extra['event']` snake_case 규약을 따르는지 AST로 검증한다."""
+        """`app/`, `mcp_server/`, `migrations/` 모든 logger 호출이 lazy `%s`, 한국어 원칙, `extra['event']` snake_case 규약을 따르는지 AST로 검증한다."""
         py_files = _iter_python_files(_LOG_ROOTS)
         assert py_files
         violations: list[str] = []
         for py_file in py_files:
             violations.extend(_scan_logger_violations(py_file))
         assert violations == [], f"Logger consistency violations detected: {violations}"
+
+    def test_domain_settings_do_not_subclass_base_settings_directly(self) -> None:
+        """`app/`, `migrations/` 내 설정 클래스는 `BaseServiceSettings` 외에 `BaseSettings`를 직접 상속하지 않음을 AST로 검증한다."""
+        violations: list[str] = []
+        for py_file in _iter_python_files(_SETTINGS_ROOTS):
+            rel_path = py_file.relative_to(REPO_ROOT).as_posix()
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ClassDef):
+                    continue
+                base_names = {_base_name(base) for base in node.bases}
+                if "BaseSettings" in base_names and (rel_path, node.name) not in _BASE_SETTINGS_ALLOWED:
+                    violations.append(f"{rel_path}:{node.lineno} class {node.name} directly subclasses BaseSettings")
+        assert violations == [], f"Direct BaseSettings subclasses forbidden outside BaseServiceSettings: {violations}"
+
+    def test_domain_enums_use_str_enum(self) -> None:
+        """`app/`, `mcp_server/`, `migrations/` 내 도메인 열거형이 `StrEnum`을 사용하는지 AST로 검증한다."""
+        violations: list[str] = []
+        for py_file in _iter_python_files(_LOG_ROOTS):
+            rel_path = py_file.relative_to(REPO_ROOT).as_posix()
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ClassDef):
+                    continue
+                base_names = {_base_name(base) for base in node.bases}
+                if (base_names & _NON_STR_ENUM_BASES) and (rel_path, node.name) not in _NON_STR_ENUM_ALLOWED:
+                    violations.append(f"{rel_path}:{node.lineno} class {node.name} must inherit StrEnum")
+        assert violations == [], f"Non-StrEnum domain enums detected: {violations}"
+
+    def test_preserved_contract_symbols_remain_exported(self) -> None:
+        """`AGENTS.md` §1 계약 보존 심볼(`OptionalOpsSessionFactoryDep`, `get_optional_ops_session_factory`)이 삭제되지 않았음을 검증한다."""
+        from app.ops.api.core import dependencies as ops_deps
+
+        assert hasattr(ops_deps, "OptionalOpsSessionFactoryDep")
+        assert callable(getattr(ops_deps, "get_optional_ops_session_factory", None))

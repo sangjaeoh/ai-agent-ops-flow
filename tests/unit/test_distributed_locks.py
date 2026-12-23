@@ -21,8 +21,7 @@ from app.ops.api.infra.locks import (
 )
 from app.ops.api.main import create_app
 from app.ops.common.config import OpsSettings
-from tests.conftest import FakeStreamingChatModel
-from tests.helpers import MockAsyncRedisForLua
+from tests.helpers import FakeStreamingChatModel, MockAsyncRedisForLua
 
 
 class TestThreadLockLuaCas:

@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 
 from app.knowledge.api.core.auth import require_internal_token
-from app.knowledge.api.core.dependencies import KnowledgePoolDep
+from app.knowledge.api.core.dependencies import KnowledgePoolDep, RetrievalRuntimeDep
 from app.knowledge.api.sync.service import get_knowledge_sync_status
 from app.shared.contracts.retrieval import KnowledgeSyncStatusResponse
 
@@ -19,6 +19,11 @@ router = APIRouter(prefix="/v1", tags=["sync"])
 )
 async def sync_status(
     pool: KnowledgePoolDep,
+    runtime: RetrievalRuntimeDep,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> KnowledgeSyncStatusResponse:
-    return await get_knowledge_sync_status(pool, limit=limit)
+    return await get_knowledge_sync_status(
+        pool,
+        limit=limit,
+        statement_timeout_ms=runtime.settings.db_statement_timeout_ms,
+    )

@@ -39,8 +39,7 @@ from app.ops.api.infra.locks import InMemoryThreadLock, LockLease
 from app.ops.api.main import create_app
 from app.ops.common.config import OpsSettings
 from app.shared.contracts.events import MAX_EVENT_PAYLOAD_BYTES, EventPayloadTooLargeError
-from tests.conftest import FakeStreamingChatModel
-from tests.helpers import parse_sse_events
+from tests.helpers import FakeStreamingChatModel, parse_sse_events
 
 
 class TestStreamableNodesAndFiltering:

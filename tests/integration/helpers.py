@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import socket
 import time
 from typing import Any
 
@@ -12,6 +13,12 @@ ADMIN_HEADERS = {"X-Admin-Key": "dev-admin-key"}
 INTERNAL_TOKEN = "test-internal-token"
 INTERNAL_AUTH_HEADERS = {"Authorization": f"Bearer {INTERNAL_TOKEN}"}
 SCENARIO2_QUERY = "사내 규정 제4조 2항 경비 한도랑 방금 총무팀이 공지 게시판에 올린 12월 회식 예외 안내 알려줘."
+
+
+def get_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
 
 
 def make_ops_settings(ops_dsn: str) -> OpsSettings:
