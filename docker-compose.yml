@@ -1,52 +1,20 @@
-x-api-common: &api-common
+x-app-image: &app-image
+  image: ai-agent-ops-flow-app:local
   build:
     context: .
-  stop_grace_period: 90s
-  mem_limit: 512m
-  depends_on:
-    postgres:
-      condition: service_healthy
-    redis:
-      condition: service_healthy
-    migration:
-      condition: service_completed_successfully
-    mcp-server:
-      condition: service_healthy
-  environment:
-    APP_ENV: ${APP_ENV:-local}
-    LOG_LEVEL: ${LOG_LEVEL:-INFO}
-    LOG_FORMAT: ${LOG_FORMAT:-json}
-    OPS_DB_DSN: ${DOCKER_OPS_DB_DSN:-postgresql://ops_api_rw:${OPS_API_RW_PASSWORD:-ops_rw_pass}@postgres:5432/${POSTGRES_DB:-ops_flow}}
-    OPS_DB_POOL_SIZE: ${OPS_DB_POOL_SIZE:-4}
-    OPS_DB_MAX_OVERFLOW: ${OPS_DB_MAX_OVERFLOW:-2}
-    LANGGRAPH_POOL_MAX_SIZE: ${LANGGRAPH_POOL_MAX_SIZE:-8}
-    REDIS_LOCK_URL: ${DOCKER_REDIS_LOCK_URL:-redis://redis:6379/0}
-    LITELLM_LLM_BASE_URL: ${DOCKER_LITELLM_LLM_BASE_URL:-http://litellm:4000/v1}
-    LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-dev-litellm-master-key}
-    LLM_CHAT_ALIAS: ${LLM_CHAT_ALIAS:-ops-chat}
-    LLM_READ_TIMEOUT_SEC: ${LLM_READ_TIMEOUT_SEC:-45.0}
-    RETRIEVAL_SERVICE_URL: ${DOCKER_RETRIEVAL_SERVICE_URL:-http://retrieval-service:8002}
-    INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev-internal-token}
-    MAX_ITERATIONS: ${MAX_ITERATIONS:-3}
-    CHAT_HISTORY_WINDOW_TURNS: ${CHAT_HISTORY_WINDOW_TURNS:-8}
-    LOCK_TTL_MS: ${LOCK_TTL_MS:-120000}
-    SSE_KEEPALIVE_INTERVAL_SEC: ${SSE_KEEPALIVE_INTERVAL_SEC:-15.0}
-    LAME_DUCK_TIMEOUT_SEC: ${LAME_DUCK_TIMEOUT_SEC:-5}
-    SSE_DRAIN_TIMEOUT_SEC: ${SSE_DRAIN_TIMEOUT_SEC:-55}
-    MCP_ENABLED: ${MCP_ENABLED:-true}
-    MCP_SERVER_URL: ${DOCKER_MCP_SERVER_URL:-http://mcp-server:8001/mcp}
-    MCP_API_TOKEN: ${MCP_API_TOKEN:-dev-mcp-secret}
-    ADMIN_API_KEY: ${ADMIN_API_KEY:-dev-admin-key}
-    DEFAULT_USER_ID: ${DEFAULT_USER_ID-EMP-001}
-    LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
-    LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
-    LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
-  healthcheck:
-    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
-    interval: 10s
-    timeout: 5s
-    retries: 5
-    start_period: 10s
+
+x-worker-healthcheck: &worker-healthcheck
+  test:
+    [
+      "CMD",
+      "python",
+      "-c",
+      "import os, sys, time; p=os.environ.get('HEARTBEAT_PATH', ''); m=float(os.environ.get('HEARTBEAT_MAX_AGE_SEC', '30')); sys.exit(0 if p and os.path.exists(p) and (time.time() - os.path.getmtime(p)) <= m else 1)",
+    ]
+  interval: 10s
+  timeout: 5s
+  retries: 5
+  start_period: 10s
 
 services:
   postgres:
@@ -187,8 +155,7 @@ services:
       start_period: 60s
 
   migration:
-    build:
-      context: .
+    <<: *app-image
     command: ["python", "-m", "migrations.runner"]
     restart: "no"
     depends_on:
@@ -201,9 +168,55 @@ services:
       MIGRATION_DB_DSN: ${DOCKER_MIGRATION_DB_DSN:-postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ops_flow}}
 
   api:
-    <<: *api-common
+    <<: *app-image
     ports:
       - "${API_BIND_ADDR:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"
+    stop_grace_period: 90s
+    mem_limit: 512m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migration:
+        condition: service_completed_successfully
+      mcp-server:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      OPS_DB_DSN: ${DOCKER_OPS_DB_DSN:-postgresql://ops_api_rw:${OPS_API_RW_PASSWORD:-ops_rw_pass}@postgres:5432/${POSTGRES_DB:-ops_flow}}
+      OPS_DB_POOL_SIZE: ${OPS_DB_POOL_SIZE:-4}
+      OPS_DB_MAX_OVERFLOW: ${OPS_DB_MAX_OVERFLOW:-2}
+      LANGGRAPH_POOL_MAX_SIZE: ${LANGGRAPH_POOL_MAX_SIZE:-8}
+      REDIS_LOCK_URL: ${DOCKER_REDIS_LOCK_URL:-redis://redis:6379/0}
+      LITELLM_LLM_BASE_URL: ${DOCKER_LITELLM_LLM_BASE_URL:-http://litellm:4000/v1}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-dev-litellm-master-key}
+      LLM_CHAT_ALIAS: ${LLM_CHAT_ALIAS:-ops-chat}
+      LLM_READ_TIMEOUT_SEC: ${LLM_READ_TIMEOUT_SEC:-45.0}
+      RETRIEVAL_SERVICE_URL: ${DOCKER_RETRIEVAL_SERVICE_URL:-http://retrieval-service:8002}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev-internal-token}
+      MAX_ITERATIONS: ${MAX_ITERATIONS:-3}
+      CHAT_HISTORY_WINDOW_TURNS: ${CHAT_HISTORY_WINDOW_TURNS:-8}
+      LOCK_TTL_MS: ${LOCK_TTL_MS:-120000}
+      SSE_KEEPALIVE_INTERVAL_SEC: ${SSE_KEEPALIVE_INTERVAL_SEC:-15.0}
+      LAME_DUCK_TIMEOUT_SEC: ${LAME_DUCK_TIMEOUT_SEC:-5}
+      SSE_DRAIN_TIMEOUT_SEC: ${SSE_DRAIN_TIMEOUT_SEC:-55}
+      MCP_ENABLED: ${MCP_ENABLED:-true}
+      MCP_SERVER_URL: ${DOCKER_MCP_SERVER_URL:-http://mcp-server:8001/mcp}
+      MCP_API_TOKEN: ${MCP_API_TOKEN:-dev-mcp-secret}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-dev-admin-key}
+      DEFAULT_USER_ID: ${DEFAULT_USER_ID-EMP-001}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   mcp-server:
     build:
@@ -235,8 +248,7 @@ services:
       start_period: 10s
 
   outbox-relay:
-    build:
-      context: .
+    <<: *app-image
     command: ["python", "-m", "app.ops.worker.main"]
     stop_grace_period: 15s
     mem_limit: 256m
@@ -263,24 +275,12 @@ services:
       HEARTBEAT_PATH: ${RELAY_HEARTBEAT_PATH:-/tmp/relay.heartbeat}
       HEARTBEAT_MAX_AGE_SEC: ${HEARTBEAT_MAX_AGE_SEC:-30}
     healthcheck:
-      test:
-        [
-          "CMD",
-          "python",
-          "-c",
-          "import os, sys, time; p=os.environ.get('HEARTBEAT_PATH', '/tmp/relay.heartbeat'); m=float(os.environ.get('HEARTBEAT_MAX_AGE_SEC', '30')); sys.exit(0 if os.path.exists(p) and (time.time() - os.path.getmtime(p)) <= m else 1)",
-        ]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
+      <<: *worker-healthcheck
 
   rag-worker:
-    build:
-      context: .
+    <<: *app-image
     command: ["python", "-m", "app.knowledge.worker.main"]
     stop_grace_period: 40s
-    # kiwipiepy==0.26.0 `cong` 모델은 첫 tokenize() 시 ~556MiB VmRSS(~575MiB 컨테이너 RSS)까지 올라가 512m에서는 OOMKill(137)된다.
     mem_limit: 768m
     depends_on:
       postgres:
@@ -311,26 +311,15 @@ services:
       HEARTBEAT_PATH: ${WORKER_HEARTBEAT_PATH:-/tmp/worker.heartbeat}
       HEARTBEAT_MAX_AGE_SEC: ${HEARTBEAT_MAX_AGE_SEC:-30}
     healthcheck:
-      test:
-        [
-          "CMD",
-          "python",
-          "-c",
-          "import os, sys, time; p=os.environ.get('HEARTBEAT_PATH', '/tmp/worker.heartbeat'); m=float(os.environ.get('HEARTBEAT_MAX_AGE_SEC', '30')); sys.exit(0 if os.path.exists(p) and (time.time() - os.path.getmtime(p)) <= m else 1)",
-        ]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      <<: *worker-healthcheck
       start_period: 15s
 
   retrieval-service:
-    build:
-      context: .
+    <<: *app-image
     command: ["python", "-m", "app.knowledge.api.main"]
     ports:
       - "127.0.0.1:${RETRIEVAL_HOST_PORT:-8002}:8002"
     stop_grace_period: 20s
-    # kiwipiepy==0.26.0 `cong` 모델은 첫 tokenize() 시 ~556MiB VmRSS(~575MiB 컨테이너 RSS)까지 올라가 512m에서는 OOMKill(137)된다.
     mem_limit: 768m
     depends_on:
       postgres:
