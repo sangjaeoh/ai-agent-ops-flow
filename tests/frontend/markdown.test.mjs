@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isSafeHttpUrl, renderMarkdownToFragment } from "../../app/static/js/markdown.js";
+import { isSafeHttpUrl, renderMarkdownInto, renderMarkdownToFragment } from "../../app/static/js/markdown.js";
 
 function createShimDocument() {
   class ShimNode {
@@ -10,6 +10,12 @@ function createShimDocument() {
       this.nodeName = nodeName;
       this.children = [];
     }
+    get childNodes() {
+      return this.children;
+    }
+    get lastChild() {
+      return this.children.length > 0 ? this.children[this.children.length - 1] : null;
+    }
     appendChild(child) {
       if (child.nodeType === 11) {
         this.children.push(...child.children);
@@ -17,6 +23,20 @@ function createShimDocument() {
         this.children.push(child);
       }
       return child;
+    }
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx < 0) {
+        throw new Error("Node to remove is not a child of this node");
+      }
+      this.children.splice(idx, 1);
+      return child;
+    }
+    replaceChildren(...nodes) {
+      this.children = [];
+      for (const node of nodes) {
+        this.appendChild(node);
+      }
     }
     get textContent() {
       return this.children.map((c) => c.textContent).join("");
@@ -190,4 +210,228 @@ test("renderMarkdownToFragment sanitizes unsafe link schemes and raw HTML tags",
   assert.equal(scripts.length, 0);
   assert.match(frag.textContent, /\[위험\]\(javascript:alert\(1\)\)/);
   assert.match(frag.textContent, /<script>alert\(1\)<\/script>/);
+});
+
+function serializeChildren(node) {
+  return (node.children || []).map((child) => {
+    if (child.nodeType === 3) {
+      return { text: child.data };
+    }
+    return {
+      tag: child.tagName,
+      className: child.className,
+      attrs: Object.fromEntries(Object.entries(child.attrs || {}).sort(([a], [b]) => a.localeCompare(b))),
+      children: serializeChildren(child),
+    };
+  });
+}
+
+test("renderMarkdownInto preserves completed leading top-level block DOM nodes across incremental updates", () => {
+  const doc = createShimDocument();
+  const container = doc.createElement("div");
+
+  renderMarkdownInto(container, "# 안내 제목\n\n첫 번째 문단입니다.", doc);
+  assert.equal(container.childNodes.length, 2);
+  const headingNode = container.childNodes[0];
+  const paraNode = container.childNodes[1];
+
+  renderMarkdownInto(container, "# 안내 제목\n\n첫 번째 문단입니다.\n\n- 항목 1\n- 항목 2", doc);
+  assert.equal(container.childNodes.length, 3);
+  assert.strictEqual(container.childNodes[0], headingNode);
+  assert.strictEqual(container.childNodes[1], paraNode);
+  const listNode = container.childNodes[2];
+  assert.equal(listNode.tagName, "ul");
+
+  renderMarkdownInto(
+    container,
+    "# 안내 제목\n\n첫 번째 문단입니다.\n\n- 항목 1\n- 항목 2\n\n```python\nprint('ok')\n```",
+    doc
+  );
+  assert.equal(container.childNodes.length, 4);
+  assert.strictEqual(container.childNodes[0], headingNode);
+  assert.strictEqual(container.childNodes[1], paraNode);
+  assert.strictEqual(container.childNodes[2], listNode);
+  assert.equal(container.childNodes[3].tagName, "pre");
+  assert.equal(container.childNodes[3].getAttribute("data-lang"), "python");
+});
+
+test("renderMarkdownInto performs zero DOM mutations on identical text re-render (done flush path)", () => {
+  const doc = createShimDocument();
+  const container = doc.createElement("div");
+  const fullMarkdown = "## 요약\n\n최종 응답 본문입니다.\n\n- 항목 A";
+
+  renderMarkdownInto(container, fullMarkdown, doc);
+  const initialNodes = [...container.childNodes];
+  assert.equal(initialNodes.length, 3);
+
+  let removeCalls = 0;
+  let appendCalls = 0;
+  const origRemove = container.removeChild.bind(container);
+  const origAppend = container.appendChild.bind(container);
+  container.removeChild = (child) => {
+    removeCalls += 1;
+    return origRemove(child);
+  };
+  container.appendChild = (child) => {
+    appendCalls += 1;
+    return origAppend(child);
+  };
+
+  renderMarkdownInto(container, fullMarkdown, doc);
+  assert.equal(removeCalls, 0);
+  assert.equal(appendCalls, 0);
+  assert.equal(container.childNodes.length, initialNodes.length);
+  for (let i = 0; i < initialNodes.length; i += 1) {
+    assert.strictEqual(container.childNodes[i], initialNodes[i]);
+  }
+});
+
+test("renderMarkdownInto keeps fenced code blocks containing blank lines as a single pre while preserving leading paragraph", () => {
+  const doc = createShimDocument();
+  const container = doc.createElement("div");
+
+  renderMarkdownInto(container, "선행 설명 문단\n\n```js\nconst a = 1;\n\nconst b = 2;", doc);
+  assert.equal(container.childNodes.length, 2);
+  const leadingPara = container.childNodes[0];
+  assert.equal(leadingPara.tagName, "p");
+  assert.equal(container.childNodes[1].tagName, "pre");
+  assert.equal(container.childNodes[1].children[0].textContent, "const a = 1;\n\nconst b = 2;");
+
+  renderMarkdownInto(container, "선행 설명 문단\n\n```js\nconst a = 1;\n\nconst b = 2;\n```", doc);
+  assert.equal(container.childNodes.length, 2);
+  assert.strictEqual(container.childNodes[0], leadingPara);
+  assert.equal(container.childNodes[1].tagName, "pre");
+  assert.equal(container.childNodes[1].getAttribute("data-lang"), "js");
+  assert.equal(container.childNodes[1].children[0].textContent, "const a = 1;\n\nconst b = 2;");
+});
+
+test("renderMarkdownInto promotes a GFM table header from p to md-table-wrap without replacing leading blocks", () => {
+  const doc = createShimDocument();
+  const container = doc.createElement("div");
+
+  renderMarkdownInto(container, "요약 앞 문단\n\n| 항목 | 한도 |", doc);
+  assert.equal(container.childNodes.length, 2);
+  const leadingPara = container.childNodes[0];
+  assert.equal(leadingPara.tagName, "p");
+  assert.equal(container.childNodes[1].tagName, "p");
+
+  renderMarkdownInto(container, "요약 앞 문단\n\n| 항목 | 한도 |\n| :--- | :--- |\n| 식대 | 18,000원 |", doc);
+  assert.equal(container.childNodes.length, 2);
+  assert.strictEqual(container.childNodes[0], leadingPara);
+  assert.equal(container.childNodes[1].className, "md-table-wrap");
+  assert.deepEqual(
+    findAll(container.childNodes[1], (n) => n.tagName === "th").map((n) => n.textContent),
+    ["항목", "한도"]
+  );
+  assert.deepEqual(
+    findAll(container.childNodes[1], (n) => n.tagName === "td").map((n) => n.textContent),
+    ["식대", "18,000원"]
+  );
+});
+
+test("renderMarkdownInto removes trailing nodes on block shrink and clears container on empty or whitespace input", () => {
+  const doc = createShimDocument();
+  const container = doc.createElement("div");
+
+  renderMarkdownInto(container, "첫 문단\n\n둘째 문단\n\n셋째 문단", doc);
+  assert.equal(container.childNodes.length, 3);
+  const firstNode = container.childNodes[0];
+
+  renderMarkdownInto(container, "첫 문단", doc);
+  assert.equal(container.childNodes.length, 1);
+  assert.strictEqual(container.childNodes[0], firstNode);
+
+  renderMarkdownInto(container, "   \n  ", doc);
+  assert.equal(container.childNodes.length, 0);
+
+  renderMarkdownInto(container, "새 문단", doc);
+  assert.equal(container.childNodes.length, 1);
+  renderMarkdownInto(container, "", doc);
+  assert.equal(container.childNodes.length, 0);
+});
+
+test("renderMarkdownInto recovers via full rebuild when container children diverge from cached state", () => {
+  const doc = createShimDocument();
+  const container = doc.createElement("div");
+  const markdown = "첫째 블록\n\n둘째 블록";
+
+  renderMarkdownInto(container, markdown, doc);
+  assert.equal(container.childNodes.length, 2);
+
+  container.replaceChildren();
+  assert.equal(container.childNodes.length, 0);
+
+  renderMarkdownInto(container, markdown, doc);
+  assert.equal(container.childNodes.length, 2);
+  assert.deepEqual(
+    serializeChildren(container),
+    serializeChildren(renderMarkdownToFragment(markdown, doc))
+  );
+
+  container.appendChild(doc.createElement("span"));
+  assert.equal(container.childNodes.length, 3);
+  renderMarkdownInto(container, markdown, doc);
+  assert.equal(container.childNodes.length, 2);
+  assert.deepEqual(
+    serializeChildren(container),
+    serializeChildren(renderMarkdownToFragment(markdown, doc))
+  );
+});
+
+test("renderMarkdownInto normalizes CRLF incremental input identically to LF input", () => {
+  const doc = createShimDocument();
+  const crlfContainer = doc.createElement("div");
+  const lfContainer = doc.createElement("div");
+
+  renderMarkdownInto(crlfContainer, "# 제목\r\n\r\n첫 문단", doc);
+  const crlfHeading = crlfContainer.childNodes[0];
+  renderMarkdownInto(crlfContainer, "# 제목\r\n\r\n첫 문단\r\n\r\n- 항목 1\r\n- 항목 2", doc);
+  assert.strictEqual(crlfContainer.childNodes[0], crlfHeading);
+
+  const crlfNodesBeforeLf = [...crlfContainer.childNodes];
+  assert.equal(crlfNodesBeforeLf.length, 3);
+  renderMarkdownInto(crlfContainer, "# 제목\n\n첫 문단\n\n- 항목 1\n- 항목 2", doc);
+  for (let i = 0; i < crlfNodesBeforeLf.length; i += 1) {
+    assert.strictEqual(crlfContainer.childNodes[i], crlfNodesBeforeLf[i]);
+  }
+
+  renderMarkdownInto(crlfContainer, "# 제목\n\n첫 문단\n\n- 항목 1\n- 항목 2\n\n후속 문단", doc);
+  assert.equal(crlfContainer.childNodes.length, 4);
+  for (let i = 0; i < crlfNodesBeforeLf.length; i += 1) {
+    assert.strictEqual(crlfContainer.childNodes[i], crlfNodesBeforeLf[i]);
+  }
+
+  renderMarkdownInto(lfContainer, "# 제목\n\n첫 문단", doc);
+  renderMarkdownInto(lfContainer, "# 제목\n\n첫 문단\n\n- 항목 1\n- 항목 2\n\n후속 문단", doc);
+
+  assert.deepEqual(serializeChildren(crlfContainer), serializeChildren(lfContainer));
+});
+
+test("renderMarkdownInto blocks chunk-split unsafe links and raw HTML on both intermediate and final frames", () => {
+  const doc = createShimDocument();
+  const container = doc.createElement("div");
+  const chunks = [
+    "안내 문단\n\n[안전](https://example.com) ",
+    "[위험](java",
+    "script:alert(1)) ",
+    "<scr",
+    "ipt>alert(1)</script>",
+  ];
+
+  let accumulated = "";
+  for (const chunk of chunks) {
+    accumulated += chunk;
+    renderMarkdownInto(container, accumulated, doc);
+
+    assert.equal(findAll(container, (n) => n.tagName === "script").length, 0);
+    const links = findAll(container, (n) => n.tagName === "a");
+    for (const link of links) {
+      assert.equal(link.getAttribute("href"), "https://example.com/");
+      assert.equal(link.getAttribute("rel"), "noopener noreferrer");
+    }
+  }
+
+  const expected = renderMarkdownToFragment(accumulated, doc);
+  assert.deepEqual(serializeChildren(container), serializeChildren(expected));
+  assert.equal(container.textContent, expected.textContent);
 });

@@ -124,18 +124,23 @@ function isBlockStart(lines, idx) {
   return false;
 }
 
-function parseCodeFence(lines, startIdx, doc) {
-  const openLine = lines[startIdx].trim();
-  const lang = openLine.slice(3).trim();
-  const codeLines = [];
+function scanCodeFenceEnd(lines, startIdx) {
   let idx = startIdx + 1;
   while (idx < lines.length && !/^\s*```\s*$/.test(lines[idx])) {
-    codeLines.push(lines[idx]);
     idx += 1;
   }
   if (idx < lines.length) {
     idx += 1;
   }
+  return idx;
+}
+
+function buildCodeFence(lines, startIdx, nextIdx, doc) {
+  const openLine = lines[startIdx].trim();
+  const lang = openLine.slice(3).trim();
+  const hasClosingFence = nextIdx > startIdx + 1 && /^\s*```\s*$/.test(lines[nextIdx - 1]);
+  const codeEndIdx = hasClosingFence ? nextIdx - 1 : nextIdx;
+  const codeLines = lines.slice(startIdx + 1, codeEndIdx);
   const pre = doc.createElement("pre");
   pre.className = "md-code-block";
   if (lang) {
@@ -144,12 +149,19 @@ function parseCodeFence(lines, startIdx, doc) {
   const code = doc.createElement("code");
   code.textContent = codeLines.join("\n");
   pre.appendChild(code);
-  return { node: pre, nextIdx: idx };
+  return pre;
 }
 
-function parseTable(lines, startIdx, doc) {
-  const headerCells = splitTableRow(lines[startIdx]);
+function scanTableEnd(lines, startIdx) {
   let idx = startIdx + 2;
+  while (idx < lines.length && lines[idx].includes("|") && !/^\s*$/.test(lines[idx])) {
+    idx += 1;
+  }
+  return idx;
+}
+
+function buildTable(lines, startIdx, nextIdx, doc) {
+  const headerCells = splitTableRow(lines[startIdx]);
 
   const wrap = doc.createElement("div");
   wrap.className = "md-table-wrap";
@@ -168,7 +180,7 @@ function parseTable(lines, startIdx, doc) {
   table.appendChild(thead);
 
   const tbody = doc.createElement("tbody");
-  while (idx < lines.length && lines[idx].includes("|") && !/^\s*$/.test(lines[idx])) {
+  for (let idx = startIdx + 2; idx < nextIdx; idx += 1) {
     const rowCells = splitTableRow(lines[idx]);
     const tr = doc.createElement("tr");
     for (let c = 0; c < headerCells.length; c += 1) {
@@ -177,19 +189,25 @@ function parseTable(lines, startIdx, doc) {
       tr.appendChild(td);
     }
     tbody.appendChild(tr);
-    idx += 1;
   }
   table.appendChild(tbody);
   wrap.appendChild(table);
-  return { node: wrap, nextIdx: idx };
+  return wrap;
 }
 
-function parseList(lines, startIdx, ordered, doc) {
-  const listEl = doc.createElement(ordered ? "ol" : "ul");
+function scanListEnd(lines, startIdx, ordered) {
   const itemRe = ordered ? /^\s*\d+\.\s+(.*)$/ : /^\s*[-*+]\s+(.*)$/;
   let idx = startIdx;
+  while (idx < lines.length && itemRe.test(lines[idx])) {
+    idx += 1;
+  }
+  return idx;
+}
 
-  while (idx < lines.length) {
+function buildList(lines, startIdx, nextIdx, ordered, doc) {
+  const listEl = doc.createElement(ordered ? "ol" : "ul");
+  const itemRe = ordered ? /^\s*\d+\.\s+(.*)$/ : /^\s*[-*+]\s+(.*)$/;
+  for (let idx = startIdx; idx < nextIdx; idx += 1) {
     const match = itemRe.exec(lines[idx]);
     if (!match) {
       break;
@@ -197,31 +215,56 @@ function parseList(lines, startIdx, ordered, doc) {
     const li = doc.createElement("li");
     renderInlineInto(li, match[1], doc);
     listEl.appendChild(li);
-    idx += 1;
   }
-  return { node: listEl, nextIdx: idx };
+  return listEl;
 }
 
-function parseBlockquote(lines, startIdx, doc) {
-  const innerLines = [];
+function scanBlockquoteEnd(lines, startIdx) {
   let idx = startIdx;
   while (idx < lines.length && /^\s*>\s?/.test(lines[idx])) {
-    innerLines.push(lines[idx].replace(/^\s*>\s?/, ""));
     idx += 1;
+  }
+  return idx;
+}
+
+function buildBlockquote(lines, startIdx, nextIdx, doc) {
+  const innerLines = [];
+  for (let idx = startIdx; idx < nextIdx; idx += 1) {
+    innerLines.push(lines[idx].replace(/^\s*>\s?/, ""));
   }
   const bq = doc.createElement("blockquote");
   bq.appendChild(renderMarkdownToFragment(innerLines.join("\n"), doc));
-  return { node: bq, nextIdx: idx };
+  return bq;
 }
 
-export function renderMarkdownToFragment(markdown, doc = globalThis.document) {
-  const fragment = doc.createDocumentFragment();
-  const normalized = String(markdown ?? "").replace(/\r\n?/g, "\n");
-  if (!normalized.trim()) {
-    return fragment;
+function scanParagraphEnd(lines, startIdx) {
+  let idx = startIdx + 1;
+  while (idx < lines.length && !isBlockStart(lines, idx)) {
+    idx += 1;
+  }
+  return idx;
+}
+
+function buildParagraph(lines, startIdx, nextIdx, doc) {
+  const p = doc.createElement("p");
+  for (let idx = startIdx; idx < nextIdx; idx += 1) {
+    if (idx > startIdx) {
+      p.appendChild(doc.createElement("br"));
+    }
+    renderInlineInto(p, lines[idx], doc);
+  }
+  return p;
+}
+
+// INVARIANT: every scanned block builds exactly one top-level Element so
+// container.childNodes indices stay 1:1 with block keys during incremental updates.
+function scanMarkdownBlocks(normalizedMarkdown) {
+  if (!normalizedMarkdown.trim()) {
+    return [];
   }
 
-  const lines = normalized.split("\n");
+  const lines = normalizedMarkdown.split("\n");
+  const blocks = [];
   let idx = 0;
 
   while (idx < lines.length) {
@@ -232,77 +275,115 @@ export function renderMarkdownToFragment(markdown, doc = globalThis.document) {
       continue;
     }
 
+    const startIdx = idx;
+    let kind;
+    let nextIdx;
+    let build;
+
     if (/^\s*```/.test(line)) {
-      const res = parseCodeFence(lines, idx, doc);
-      fragment.appendChild(res.node);
-      idx = res.nextIdx;
-      continue;
-    }
-
-    const headingMatch = /^\s*(#{1,6})\s+(.*)$/.exec(line);
-    if (headingMatch) {
-      const level = headingMatch[1].length;
-      const heading = doc.createElement(`h${level}`);
-      renderInlineInto(heading, headingMatch[2].trim(), doc);
-      fragment.appendChild(heading);
-      idx += 1;
-      continue;
-    }
-
-    if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
-      fragment.appendChild(doc.createElement("hr"));
-      idx += 1;
-      continue;
-    }
-
-    if (isTableStart(lines, idx)) {
-      const res = parseTable(lines, idx, doc);
-      fragment.appendChild(res.node);
-      idx = res.nextIdx;
-      continue;
-    }
-
-    if (/^\s*>\s?/.test(line)) {
-      const res = parseBlockquote(lines, idx, doc);
-      fragment.appendChild(res.node);
-      idx = res.nextIdx;
-      continue;
-    }
-
-    if (/^\s*[-*+]\s+/.test(line)) {
-      const res = parseList(lines, idx, false, doc);
-      fragment.appendChild(res.node);
-      idx = res.nextIdx;
-      continue;
-    }
-
-    if (/^\s*\d+\.\s+/.test(line)) {
-      const res = parseList(lines, idx, true, doc);
-      fragment.appendChild(res.node);
-      idx = res.nextIdx;
-      continue;
-    }
-
-    const paraLines = [line];
-    idx += 1;
-    while (idx < lines.length && !isBlockStart(lines, idx)) {
-      paraLines.push(lines[idx]);
-      idx += 1;
-    }
-    const p = doc.createElement("p");
-    for (let i = 0; i < paraLines.length; i += 1) {
-      if (i > 0) {
-        p.appendChild(doc.createElement("br"));
+      kind = "code";
+      nextIdx = scanCodeFenceEnd(lines, startIdx);
+      build = (doc) => buildCodeFence(lines, startIdx, nextIdx, doc);
+    } else {
+      const headingMatch = /^\s*(#{1,6})\s+(.*)$/.exec(line);
+      if (headingMatch) {
+        const level = headingMatch[1].length;
+        const headingText = headingMatch[2].trim();
+        kind = "heading";
+        nextIdx = startIdx + 1;
+        build = (doc) => {
+          const heading = doc.createElement(`h${level}`);
+          renderInlineInto(heading, headingText, doc);
+          return heading;
+        };
+      } else if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+        kind = "hr";
+        nextIdx = startIdx + 1;
+        build = (doc) => doc.createElement("hr");
+      } else if (isTableStart(lines, startIdx)) {
+        kind = "table";
+        nextIdx = scanTableEnd(lines, startIdx);
+        build = (doc) => buildTable(lines, startIdx, nextIdx, doc);
+      } else if (/^\s*>\s?/.test(line)) {
+        kind = "blockquote";
+        nextIdx = scanBlockquoteEnd(lines, startIdx);
+        build = (doc) => buildBlockquote(lines, startIdx, nextIdx, doc);
+      } else if (/^\s*[-*+]\s+/.test(line)) {
+        kind = "ul";
+        nextIdx = scanListEnd(lines, startIdx, false);
+        build = (doc) => buildList(lines, startIdx, nextIdx, false, doc);
+      } else if (/^\s*\d+\.\s+/.test(line)) {
+        kind = "ol";
+        nextIdx = scanListEnd(lines, startIdx, true);
+        build = (doc) => buildList(lines, startIdx, nextIdx, true, doc);
+      } else {
+        kind = "p";
+        nextIdx = scanParagraphEnd(lines, startIdx);
+        build = (doc) => buildParagraph(lines, startIdx, nextIdx, doc);
       }
-      renderInlineInto(p, paraLines[i], doc);
     }
-    fragment.appendChild(p);
+
+    const raw = lines.slice(startIdx, nextIdx).join("\n");
+    blocks.push({
+      kind,
+      startIdx,
+      nextIdx,
+      raw,
+      key: `${kind}\0${raw}`,
+      build,
+    });
+    idx = nextIdx;
   }
 
+  return blocks;
+}
+
+export function renderMarkdownToFragment(markdown, doc = globalThis.document) {
+  const fragment = doc.createDocumentFragment();
+  const normalized = String(markdown ?? "").replace(/\r\n?/g, "\n");
+  const blocks = scanMarkdownBlocks(normalized);
+  for (const block of blocks) {
+    fragment.appendChild(block.build(doc));
+  }
   return fragment;
 }
 
+const incrementalState = new WeakMap();
+
 export function renderMarkdownInto(container, markdown, doc = globalThis.document) {
-  const fragment = renderMarkdownToFragment(markdown, doc);
-  container.replaceChildren(fragment);
+  const normalized = String(markdown ?? "").replace(/\r\n?/g, "\n");
+  const prev = incrementalState.get(container);
+  if (prev && prev.markdown === normalized && container.childNodes.length === prev.keys.length) {
+    return;
+  }
+
+  const blocks = scanMarkdownBlocks(normalized);
+  const nextKeys = blocks.map((block) => block.key);
+
+  let commonPrefix = 0;
+  if (prev && container.childNodes.length === prev.keys.length) {
+    const limit = Math.min(prev.keys.length, nextKeys.length);
+    while (commonPrefix < limit && prev.keys[commonPrefix] === nextKeys[commonPrefix]) {
+      commonPrefix += 1;
+    }
+  }
+
+  if (commonPrefix === nextKeys.length && container.childNodes.length === nextKeys.length) {
+    incrementalState.set(container, { markdown: normalized, keys: nextKeys });
+    return;
+  }
+
+  while (container.childNodes.length > commonPrefix && container.lastChild) {
+    container.removeChild(container.lastChild);
+  }
+
+  if (commonPrefix < blocks.length) {
+    const fragment = doc.createDocumentFragment();
+    for (let i = commonPrefix; i < blocks.length; i += 1) {
+      fragment.appendChild(blocks[i].build(doc));
+    }
+    container.appendChild(fragment);
+  }
+
+  incrementalState.set(container, { markdown: normalized, keys: nextKeys });
 }

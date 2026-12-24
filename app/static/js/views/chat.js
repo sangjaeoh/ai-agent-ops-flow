@@ -199,8 +199,31 @@ export function updateCharCounter() {
   }
 }
 
+const STICKY_SCROLL_THRESHOLD_PX = 48;
+let autoScrollPinned = true;
+let lastScrollTop = 0;
+
 function scrollChatToBottom() {
+  if (chatScrollEl.clientHeight <= 0) {
+    return;
+  }
   chatScrollEl.scrollTop = chatScrollEl.scrollHeight;
+  lastScrollTop = chatScrollEl.scrollTop;
+}
+
+function hasActiveChatSelection() {
+  const sel = window.getSelection?.();
+  if (!sel || sel.isCollapsed) {
+    return false;
+  }
+  return Boolean(
+    (sel.anchorNode && chatScrollEl.contains(sel.anchorNode)) ||
+      (sel.focusNode && chatScrollEl.contains(sel.focusNode))
+  );
+}
+
+function shouldFollowChatScroll() {
+  return autoScrollPinned && !hasActiveChatSelection();
 }
 
 function threadStorageKey() {
@@ -334,6 +357,8 @@ export function resetChatStage({ focusComposer = false, statusText = "Enter로 �
   state.currentThreadTitle = "";
   state.pendingThreadTitle = "";
   state.pendingHitl = null;
+  autoScrollPinned = true;
+  lastScrollTop = 0;
   updateThreadDisplay();
   clearChatError();
   messagesEl.replaceChildren();
@@ -345,7 +370,7 @@ export function resetChatStage({ focusComposer = false, statusText = "Enter로 �
   }
 }
 
-function appendUserMessage(text) {
+function appendUserMessage(text, { followScroll = true } = {}) {
   emptyStateEl.hidden = true;
   const turn = document.createElement("article");
   turn.className = "msg-turn user";
@@ -356,11 +381,13 @@ function appendUserMessage(text) {
 
   turn.appendChild(bubble);
   messagesEl.appendChild(turn);
-  scrollChatToBottom();
+  if (followScroll) {
+    scrollChatToBottom();
+  }
   return turn;
 }
 
-function appendAssistantMessage(initialText = "") {
+function appendAssistantMessage(initialText = "", { followScroll = true } = {}) {
   emptyStateEl.hidden = true;
   const turn = document.createElement("article");
   turn.className = "msg-turn assistant";
@@ -391,38 +418,49 @@ function appendAssistantMessage(initialText = "") {
     body,
     extras,
     rawText: initialText || "",
-    renderTimer: null,
+    renderFrameId: null,
   };
 
   if (card.rawText) {
     renderMarkdownInto(card.body, card.rawText);
   }
-  scrollChatToBottom();
+  if (followScroll && shouldFollowChatScroll()) {
+    scrollChatToBottom();
+  }
   return card;
 }
 
-function scheduleCardMarkdownRender(card) {
-  if (card.renderTimer !== null) {
+function cancelPendingCardRender(card) {
+  if (!card || card.renderFrameId === null) {
     return;
   }
-  card.renderTimer = window.setTimeout(() => {
-    card.renderTimer = null;
-    renderMarkdownInto(card.body, card.rawText);
-    scrollChatToBottom();
-  }, 60);
+  window.cancelAnimationFrame(card.renderFrameId);
+  card.renderFrameId = null;
 }
 
-function flushCardMarkdown(card, fallbackText = "") {
-  if (card.renderTimer !== null) {
-    window.clearTimeout(card.renderTimer);
-    card.renderTimer = null;
+function applyCardMarkdown(card, textToRender, { followScroll = true } = {}) {
+  renderMarkdownInto(card.body, textToRender);
+  if (followScroll && shouldFollowChatScroll()) {
+    scrollChatToBottom();
   }
-  const textToRender = card.rawText || fallbackText;
-  if (textToRender) {
-    renderMarkdownInto(card.body, textToRender);
-  } else {
-    card.body.replaceChildren();
+}
+
+function scheduleCardMarkdownRender(card) {
+  if (card.renderFrameId !== null) {
+    return;
   }
+  card.renderFrameId = window.requestAnimationFrame(() => {
+    card.renderFrameId = null;
+    if (!card.body.isConnected) {
+      return;
+    }
+    applyCardMarkdown(card, card.rawText);
+  });
+}
+
+function flushCardMarkdown(card, fallbackText = "", { followScroll = true } = {}) {
+  cancelPendingCardRender(card);
+  applyCardMarkdown(card, card.rawText || fallbackText, { followScroll });
 }
 
 function setAssistantLiveStatus(card, text, dotClass = "") {
@@ -442,7 +480,7 @@ function setAssistantLiveStatus(card, text, dotClass = "") {
   card.liveStatus.appendChild(document.createTextNode(text));
 }
 
-function renderSources(card, items) {
+function renderSources(card, items, { followScroll = true } = {}) {
   const docs = groupCitationsByDocument(items);
   if (docs.length === 0) {
     return;
@@ -527,7 +565,9 @@ function renderSources(card, items) {
   box.appendChild(head);
   box.appendChild(list);
   card.extras.appendChild(box);
-  scrollChatToBottom();
+  if (followScroll && shouldFollowChatScroll()) {
+    scrollChatToBottom();
+  }
 }
 
 function handleSseEvent(parsed, card, streamState) {
@@ -585,7 +625,7 @@ function formatHitlTitle(toolName) {
   return "작업 실행 승인";
 }
 
-function renderHitlApprovalPanel(card, approvalData) {
+function renderHitlApprovalPanel(card, approvalData, { followScroll = true } = {}) {
   state.hitlCounter += 1;
   const panelId = `hitl-${state.hitlCounter}`;
   const titleId = `${panelId}-title`;
@@ -724,7 +764,9 @@ function renderHitlApprovalPanel(card, approvalData) {
   box.appendChild(foot);
 
   card.extras.appendChild(box);
-  scrollChatToBottom();
+  if (followScroll && shouldFollowChatScroll()) {
+    scrollChatToBottom();
+  }
 
   const markResolved = (decision, memoText) => {
     box.dataset.resolved = "true";
@@ -759,6 +801,7 @@ function renderHitlApprovalPanel(card, approvalData) {
     if (state.isStreaming || box.dataset.resolved === "true") {
       return;
     }
+    autoScrollPinned = true;
     clearChatError();
     const memoText = commentInput.value.trim();
     const clickedBtn = decision === "approve" ? approveBtn : rejectBtn;
@@ -818,13 +861,14 @@ function renderHitlApprovalPanel(card, approvalData) {
       } else if (streamState.receivedError) {
         showHistoryReloadOption("처리 중 오류가 발생했습니다. 대화를 다시 불러와 실행 여부를 확인해 주세요.");
       } else {
+        flushCardMarkdown(resumedCard, "(답변이 완료되지 않았습니다)");
         showChatBanner("error", "답변이 중간에 끊겼습니다.");
         showHistoryReloadOption("답변이 중단되었습니다. 대화를 다시 불러와 상태를 확인해 주세요.");
       }
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") {
         if (resumedCard) {
-          flushCardMarkdown(resumedCard);
+          flushCardMarkdown(resumedCard, "", { followScroll: false });
           setAssistantLiveStatus(resumedCard, "응답 중단됨", "dot-warn");
         }
         streamStatusEl.textContent = "응답 중단됨";
@@ -917,11 +961,11 @@ async function loadThreadHistoryById(targetId) {
       emptyStateEl.hidden = true;
       for (const item of items) {
         if (item.role === "user") {
-          appendUserMessage(String(item.content ?? ""));
+          appendUserMessage(String(item.content ?? ""), { followScroll: false });
         } else {
-          lastAssistantCard = appendAssistantMessage(String(item.content ?? ""));
+          lastAssistantCard = appendAssistantMessage(String(item.content ?? ""), { followScroll: false });
           if (Array.isArray(item.sources_json) && item.sources_json.length > 0) {
-            renderSources(lastAssistantCard, item.sources_json);
+            renderSources(lastAssistantCard, item.sources_json, { followScroll: false });
           }
         }
       }
@@ -930,10 +974,15 @@ async function loadThreadHistoryById(targetId) {
     // 같은 세션 내 승인 대기 중인 interrupt가 캐시되어 있으면 복원
     const cachedHitl = readCachedPendingHitl(state.currentThreadId);
     if (cachedHitl) {
-      const hostCard = lastAssistantCard || appendAssistantMessage("처리 대기 중인 승인 요청이 있습니다.");
+      const hostCard =
+        lastAssistantCard ||
+        appendAssistantMessage("처리 대기 중인 승인 요청이 있습니다.", { followScroll: false });
       state.pendingHitl = cachedHitl;
-      renderHitlApprovalPanel(hostCard, cachedHitl);
+      renderHitlApprovalPanel(hostCard, cachedHitl, { followScroll: false });
     }
+
+    autoScrollPinned = true;
+    scrollChatToBottom();
 
     threadLoadInput.value = "";
     loadThreadForm.hidden = true;
@@ -952,6 +1001,7 @@ async function sendChatMessage(message, reuseUserTurn = null) {
   if (state.isStreaming || state.pendingHitl) {
     return;
   }
+  autoScrollPinned = true;
   clearChatError();
 
   if (!state.currentThreadId) {
@@ -1045,7 +1095,7 @@ async function sendChatMessage(message, reuseUserTurn = null) {
     }
   } catch (err) {
     if (err instanceof Error && err.name === "AbortError") {
-      flushCardMarkdown(assistantCard);
+      flushCardMarkdown(assistantCard, "", { followScroll: false });
       setAssistantLiveStatus(assistantCard, "응답 중단됨", "dot-warn");
       streamStatusEl.textContent = "응답 중단됨";
     } else {
@@ -1058,9 +1108,6 @@ async function sendChatMessage(message, reuseUserTurn = null) {
   } finally {
     state.activeAbortController = null;
     setComposerStreamingState(false);
-    if (!state.pendingHitl) {
-      messageInput.focus();
-    }
   }
 }
 
@@ -1084,6 +1131,24 @@ export function initChatView({
   onStreamingChangeFn = onStreamingChange;
   onCloseMobileDrawerFn = onCloseMobileDrawer;
   onHeaderUpdateFn = onHeaderUpdate;
+
+  chatScrollEl.addEventListener(
+    "scroll",
+    () => {
+      if (chatScrollEl.clientHeight <= 0) {
+        return;
+      }
+      const distanceFromBottom =
+        chatScrollEl.scrollHeight - chatScrollEl.scrollTop - chatScrollEl.clientHeight;
+      if (chatScrollEl.scrollTop < lastScrollTop && distanceFromBottom > 4) {
+        autoScrollPinned = false;
+      } else if (distanceFromBottom <= STICKY_SCROLL_THRESHOLD_PX) {
+        autoScrollPinned = true;
+      }
+      lastScrollTop = chatScrollEl.scrollTop;
+    },
+    { passive: true }
+  );
 
   sendBtn.addEventListener("click", (event) => {
     if (state.isStreaming && state.activeAbortController) {
