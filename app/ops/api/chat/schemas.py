@@ -5,6 +5,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+DEFAULT_THREAD_LIST_LIMIT = 20
+MAX_THREAD_LIST_LIMIT = 100
+
 
 def _strip_non_blank(value: str, field_name: str) -> str:
     stripped = value.strip()
@@ -114,3 +117,14 @@ class ChatHistoryItem(BaseModel):
 class ChatHistoryResponse(BaseModel):
     thread_id: str
     items: list[ChatHistoryItem] = Field(default_factory=list)
+
+
+class ChatThreadItem(BaseModel):
+    thread_id: str
+    title: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class ChatThreadListResponse(BaseModel):
+    items: list[ChatThreadItem] = Field(default_factory=list)

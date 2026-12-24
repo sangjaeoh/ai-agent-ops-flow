@@ -594,6 +594,7 @@ class TestApiImportIsolation:
         expected = [
             "ops.board_posts",
             "ops.chat_audit_logs",
+            "ops.chat_threads",
             "ops.domain_outbox",
             "ops.employees",
             "ops.policy_docs",

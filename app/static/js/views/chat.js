@@ -4,12 +4,11 @@ import {
   CHAT_COUNTER_VISIBLE_CHARS,
   CHAT_WARN_CHARS,
   MAX_CHAT_CHARS,
-  MAX_SESSION_THREADS,
+  MAX_RECENT_THREADS,
   PENDING_HITL_SESSION_PREFIX,
-  THREADS_SESSION_PREFIX,
-  THREAD_TITLE_MAX_CHARS,
   formatHitlArgEntry,
   groupCitationsByDocument,
+  normalizeThreadTitle,
   sortHitlArgEntries,
 } from "../config.js";
 import { createIcon, formatShortTime, setIconHref, showScopedBanner } from "../dom.js";
@@ -226,41 +225,92 @@ function shouldFollowChatScroll() {
   return autoScrollPinned && !hasActiveChatSelection();
 }
 
-function threadStorageKey() {
-  return `${THREADS_SESSION_PREFIX}${getUserIdFn() || "default"}`;
+let threadsFetchSeq = 0;
+let threadsLoadState = "idle"; // "idle" | "loading" | "error"
+
+function sanitizeThreadItems(rawItems) {
+  if (!Array.isArray(rawItems)) {
+    return [];
+  }
+  const clean = [];
+  for (const item of rawItems) {
+    if (!item || typeof item !== "object" || typeof item.thread_id !== "string") {
+      continue;
+    }
+    const threadId = item.thread_id.trim();
+    if (!threadId) {
+      continue;
+    }
+    clean.push({
+      thread_id: threadId,
+      title: typeof item.title === "string" ? item.title : "",
+      created_at: typeof item.created_at === "string" ? item.created_at : "",
+      updated_at: typeof item.updated_at === "string" ? item.updated_at : "",
+    });
+    if (clean.length >= MAX_RECENT_THREADS) {
+      break;
+    }
+  }
+  return clean;
 }
 
-export function loadSessionThreads() {
-  try {
-    const raw = window.sessionStorage.getItem(threadStorageKey());
-    const parsed = raw ? JSON.parse(raw) : [];
-    state.threads = Array.isArray(parsed) ? parsed : [];
-  } catch {
+export async function loadChatThreads({ silent = false } = {}) {
+  const reqSeq = ++threadsFetchSeq;
+  const reqUserId = getUserIdFn();
+  if (!silent) {
     state.threads = [];
+    threadsLoadState = "loading";
+    renderThreadHistoryList();
   }
-  renderThreadHistoryList();
-}
 
-function saveSessionThreads() {
   try {
-    window.sessionStorage.setItem(threadStorageKey(), JSON.stringify(state.threads.slice(0, MAX_SESSION_THREADS)));
+    const response = await fetch(`/api/v1/chat/threads?limit=${MAX_RECENT_THREADS}`, {
+      headers: buildUserHeaders(reqUserId),
+    });
+    if (!response.ok) {
+      throw await extractApiError(response);
+    }
+    const data = await response.json();
+    if (reqSeq !== threadsFetchSeq || reqUserId !== getUserIdFn()) {
+      return;
+    }
+    state.threads = sanitizeThreadItems(data?.items);
+    threadsLoadState = "idle";
+    if (state.currentThreadId) {
+      const matched = state.threads.find((t) => t.thread_id === state.currentThreadId);
+      if (matched?.title) {
+        state.currentThreadTitle = matched.title;
+        state.pendingThreadTitle = matched.title;
+        onHeaderUpdateFn();
+      }
+    }
+    renderThreadHistoryList();
   } catch {
-    // sessionStorage 용량 초과 오류는 무시
+    if (reqSeq !== threadsFetchSeq || reqUserId !== getUserIdFn()) {
+      return;
+    }
+    if (!silent) {
+      threadsLoadState = "error";
+      renderThreadHistoryList();
+    }
   }
 }
 
-function upsertThreadHistoryEntry(threadId, titleCandidate = "") {
+function upsertThreadHistoryEntry(threadId, titleCandidate = "", { render = true } = {}) {
   if (!threadId) {
     return;
   }
   const nowIso = new Date().toISOString();
   const existingIndex = state.threads.findIndex((t) => t.thread_id === threadId);
-  const cleanTitle = (titleCandidate || "").trim().replace(/\s+/g, " ");
+  const cleanTitle = normalizeThreadTitle(titleCandidate);
+  threadsLoadState = "idle";
+  threadsFetchSeq += 1;
 
   if (existingIndex >= 0) {
     const prev = state.threads[existingIndex];
-    const resolvedTitle = cleanTitle || prev.title || threadId;
+    const resolvedTitle = prev.title || cleanTitle || normalizeThreadTitle(state.pendingThreadTitle) || threadId;
     const updated = {
+      ...prev,
       thread_id: threadId,
       title: resolvedTitle,
       updated_at: nowIso,
@@ -269,16 +319,21 @@ function upsertThreadHistoryEntry(threadId, titleCandidate = "") {
     state.threads.unshift(updated);
     state.currentThreadTitle = resolvedTitle;
   } else {
-    const resolvedTitle = cleanTitle || state.pendingThreadTitle || threadId;
+    const resolvedTitle = cleanTitle || normalizeThreadTitle(state.pendingThreadTitle) || threadId;
     state.threads.unshift({
       thread_id: threadId,
       title: resolvedTitle,
+      created_at: nowIso,
       updated_at: nowIso,
     });
     state.currentThreadTitle = resolvedTitle;
   }
-  saveSessionThreads();
-  renderThreadHistoryList();
+  if (state.threads.length > MAX_RECENT_THREADS) {
+    state.threads.length = MAX_RECENT_THREADS;
+  }
+  if (render) {
+    renderThreadHistoryList();
+  }
 }
 
 function renderThreadHistoryList() {
@@ -289,7 +344,21 @@ function renderThreadHistoryList() {
   if (state.threads.length === 0) {
     const li = document.createElement("li");
     li.className = "thread-empty-note";
-    li.textContent = "최근 대화가 없습니다.";
+    if (threadsLoadState === "loading") {
+      li.textContent = "최근 대화를 불러오는 중…";
+    } else if (threadsLoadState === "error") {
+      const msg = document.createElement("div");
+      msg.textContent = "최근 대화를 불러오지 못했습니다.";
+      const retryBtn = document.createElement("button");
+      retryBtn.type = "button";
+      retryBtn.className = "btn btn-secondary btn-xs";
+      retryBtn.textContent = "다시 시도";
+      retryBtn.addEventListener("click", () => void loadChatThreads());
+      li.appendChild(msg);
+      li.appendChild(retryBtn);
+    } else {
+      li.textContent = "최근 대화가 없습니다.";
+    }
     threadHistoryList.appendChild(li);
     return;
   }
@@ -341,7 +410,7 @@ export function updateThreadDisplay() {
     threadIdDisplay.textContent = shortId;
     threadIdDisplay.title = state.currentThreadId;
     copyThreadBtn.hidden = false;
-    upsertThreadHistoryEntry(state.currentThreadId);
+    renderThreadHistoryList();
   } else {
     state.currentThreadTitle = "";
     threadIdDisplay.textContent = "";
@@ -574,8 +643,10 @@ function handleSseEvent(parsed, card, streamState) {
   const { event: evt, data } = parsed;
 
   if (evt === "status") {
-    if (data.thread_id) {
+    if (data.thread_id && streamState.syncedThreadId !== data.thread_id) {
+      streamState.syncedThreadId = data.thread_id;
       state.currentThreadId = data.thread_id;
+      upsertThreadHistoryEntry(data.thread_id, "", { render: false });
       updateThreadDisplay();
     }
     const statusLabel = formatNodeStatusLabel(data.node);
@@ -589,7 +660,9 @@ function handleSseEvent(parsed, card, streamState) {
   } else if (evt === "approval_required") {
     streamState.receivedApprovalRequired = true;
     if (data.thread_id) {
+      streamState.syncedThreadId = data.thread_id;
       state.currentThreadId = data.thread_id;
+      upsertThreadHistoryEntry(data.thread_id, "", { render: false });
       updateThreadDisplay();
     }
     setAssistantLiveStatus(card, "");
@@ -602,7 +675,9 @@ function handleSseEvent(parsed, card, streamState) {
   } else if (evt === "done") {
     streamState.receivedDone = true;
     if (data.thread_id) {
+      streamState.syncedThreadId = data.thread_id;
       state.currentThreadId = data.thread_id;
+      upsertThreadHistoryEntry(data.thread_id, "", { render: false });
       updateThreadDisplay();
     }
     flushCardMarkdown(card);
@@ -819,11 +894,13 @@ function renderHitlApprovalPanel(card, approvalData, { followScroll = true } = {
     const targetThreadId = approvalData.thread_id || state.currentThreadId;
     let resumedCard = null;
     let enteredSseStream = false;
+    let wasAborted = false;
     const streamState = {
       receivedDone: false,
       receivedError: false,
       receivedApprovalRequired: false,
       retryableError: false,
+      syncedThreadId: null,
     };
     let shouldReenable = false;
 
@@ -867,6 +944,7 @@ function renderHitlApprovalPanel(card, approvalData, { followScroll = true } = {
       }
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") {
+        wasAborted = true;
         if (resumedCard) {
           flushCardMarkdown(resumedCard, "", { followScroll: false });
           setAssistantLiveStatus(resumedCard, "응답 중단됨", "dot-warn");
@@ -900,6 +978,9 @@ function renderHitlApprovalPanel(card, approvalData, { followScroll = true } = {
         rejectBtn.disabled = false;
         commentInput.disabled = false;
         clickedBtn.focus();
+      }
+      if (enteredSseStream || wasAborted || targetThreadId || state.currentThreadId) {
+        void loadChatThreads({ silent: true });
       }
     }
   };
@@ -942,11 +1023,15 @@ async function loadThreadHistoryById(targetId) {
 
     const data = await response.json();
     const items = Array.isArray(data.items) ? data.items : [];
-    const firstUser = items.find((i) => i.role === "user");
+    const firstNonBlankUser = items.find((i) => i && i.role === "user" && normalizeThreadTitle(i.content));
+    const firstNonBlankItem = firstNonBlankUser || items.find((i) => i && normalizeThreadTitle(i.content));
     state.currentThreadId = data.thread_id || targetId;
-    state.pendingThreadTitle = firstUser ? String(firstUser.content || "").slice(0, THREAD_TITLE_MAX_CHARS) : "";
+    const matched = state.threads.find((t) => t.thread_id === state.currentThreadId);
+    const resolvedTitle =
+      matched?.title || normalizeThreadTitle(firstNonBlankItem?.content) || state.currentThreadId;
+    state.currentThreadTitle = resolvedTitle;
+    state.pendingThreadTitle = resolvedTitle;
     state.pendingHitl = null;
-    upsertThreadHistoryEntry(state.currentThreadId, state.pendingThreadTitle);
     updateThreadDisplay();
 
     messagesEl.replaceChildren();
@@ -1005,9 +1090,11 @@ async function sendChatMessage(message, reuseUserTurn = null) {
   clearChatError();
 
   if (!state.currentThreadId) {
-    state.pendingThreadTitle = message.slice(0, THREAD_TITLE_MAX_CHARS);
+    state.pendingThreadTitle = normalizeThreadTitle(message);
   }
 
+  let enteredSseStream = false;
+  let wasAborted = false;
   const controller = new AbortController();
   state.activeAbortController = controller;
   setComposerStreamingState(true, { abortable: true });
@@ -1077,11 +1164,13 @@ async function sendChatMessage(message, reuseUserTurn = null) {
       throw httpErr;
     }
 
+    enteredSseStream = true;
     const streamState = {
       receivedDone: false,
       receivedError: false,
       receivedApprovalRequired: false,
       retryableError: false,
+      syncedThreadId: null,
     };
     await consumeSseStream(response, (parsed) => handleSseEvent(parsed, assistantCard, streamState));
 
@@ -1095,6 +1184,7 @@ async function sendChatMessage(message, reuseUserTurn = null) {
     }
   } catch (err) {
     if (err instanceof Error && err.name === "AbortError") {
+      wasAborted = true;
       flushCardMarkdown(assistantCard, "", { followScroll: false });
       setAssistantLiveStatus(assistantCard, "응답 중단됨", "dot-warn");
       streamStatusEl.textContent = "응답 중단됨";
@@ -1108,6 +1198,9 @@ async function sendChatMessage(message, reuseUserTurn = null) {
   } finally {
     state.activeAbortController = null;
     setComposerStreamingState(false);
+    if (enteredSseStream || wasAborted || state.currentThreadId) {
+      void loadChatThreads({ silent: true });
+    }
   }
 }
 

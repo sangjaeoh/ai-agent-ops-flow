@@ -3,11 +3,10 @@ export const DEFAULT_DEPARTMENT = "총무팀";
 export const MAX_CHAT_CHARS = 4000;
 export const CHAT_WARN_CHARS = 3600;
 export const CHAT_COUNTER_VISIBLE_CHARS = 3000;
-export const THREAD_TITLE_MAX_CHARS = 60;
-export const MAX_SESSION_THREADS = 20;
+export const THREAD_TITLE_MAX_CHARS = 120;
+export const MAX_RECENT_THREADS = 20;
 export const MAX_PAYLOAD_BYTES = 204_800;
 export const ADMIN_KEY_SESSION = "ops_hub_admin_key";
-export const THREADS_SESSION_PREFIX = "ops_hub_threads_v1:";
 export const PENDING_HITL_SESSION_PREFIX = "ops_hub_hitl_v1:";
 export const POLL_INTERVAL_MS = 5000;
 export const POLL_TIMEOUT_MS = 6000;
@@ -47,6 +46,16 @@ export const HITL_ARG_LABELS = Object.freeze({
 });
 
 export const HITL_ARG_ORDER = Object.freeze(["channel_key", "title", "message"]);
+
+export function normalizeThreadTitle(rawText, maxChars = THREAD_TITLE_MAX_CHARS) {
+  const collapsed = String(rawText ?? "")
+    .trim()
+    .replace(/\s+/g, " ");
+  if (!collapsed || maxChars <= 0) {
+    return "";
+  }
+  return Array.from(collapsed).slice(0, maxChars).join("").trim();
+}
 
 export function sortHitlArgEntries(argsObj) {
   const entries = Object.entries(argsObj && typeof argsObj === "object" ? argsObj : {});

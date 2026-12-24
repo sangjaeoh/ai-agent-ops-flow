@@ -361,6 +361,10 @@
   font-size: 0.75rem;
   color: var(--ink-faint);
   line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.45rem;
 }
 
 /* Minimal Sidebar Footer — Matches 56px Detail Footer Rail */

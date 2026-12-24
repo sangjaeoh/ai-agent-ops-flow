@@ -12,7 +12,20 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.ops.common.models import OpsBase
 
 
+class ChatThread(OpsBase):
+    __tablename__ = "chat_threads"
+    __mapper_args__ = {"eager_defaults": True}  # noqa: RUF012 - SQLAlchemy 스텁 제약으로 ClassVar 불가
+    __table_args__ = (Index("idx_chat_threads_user_updated", "user_id", "updated_at", "thread_id"),)
+
+    thread_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
 class ChatAuditLog(OpsBase):
+    # WHY: chat_threads와 테이블 간 FK나 CHECK 제약을 두지 않고 스레드 관계·소유권·정규화를 애플리케이션 계층에서 관리한다.
     __tablename__ = "chat_audit_logs"
     __mapper_args__ = {"eager_defaults": True}  # noqa: RUF012 - SQLAlchemy 스텁 제약으로 ClassVar 불가
     __table_args__ = (

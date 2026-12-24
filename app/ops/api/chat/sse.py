@@ -19,7 +19,7 @@ from app.ops.api.chat.guards import (
     extract_final_ai_text,
     extract_interrupt_payload,
 )
-from app.ops.api.chat.repository import insert_chat_audit_log
+from app.ops.api.chat.repository import insert_chat_audit_log, touch_chat_thread
 from app.ops.api.chat.schemas import (
     DoneEventPayload,
     ErrorEventPayload,
@@ -103,6 +103,16 @@ async def _persist_assistant_audit_log(
 ) -> str | None:
     try:
         async with session_factory() as session, session.begin():
+            # INVARIANT: chat_threads -> chat_audit_logs 락 순서를 고정하고 미존재·소유자 불일치 시 롤백한다.
+            touched = await touch_chat_thread(
+                session,
+                thread_id=thread_id,
+                user_id=user_id,
+            )
+            if not touched:
+                raise RuntimeError(
+                    f"Thread '{thread_id}' missing or owned by another user while persisting assistant audit log."
+                )
             await insert_chat_audit_log(
                 session,
                 thread_id=thread_id,

@@ -10,7 +10,7 @@ import { state } from "./state.js";
 import {
   confirmLeavePendingHitl,
   initChatView,
-  loadSessionThreads,
+  loadChatThreads,
   resetChatStage,
   updateCharCounter,
   updateThreadDisplay,
@@ -227,7 +227,7 @@ function init() {
             ? `${nextUserId} 프로필로 전환했습니다`
             : "기본 사용자로 전환했습니다",
       });
-      loadSessionThreads();
+      void loadChatThreads();
       return true;
     },
   });
@@ -272,10 +272,10 @@ function init() {
     openDocument: (sourceType, sourceKey, title) => void openDocumentReference(sourceType, sourceKey, title),
   });
 
-  loadSessionThreads();
   updateCharCounter();
   updateThreadDisplay();
   syncTopbarHeader();
+  void loadChatThreads();
 
   void pollReady(true);
   void pollRagSyncStatus(true);

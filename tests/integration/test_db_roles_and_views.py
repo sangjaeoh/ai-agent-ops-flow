@@ -62,6 +62,7 @@ async def test_schemas_extensions_tables_and_partial_indexes(
             "board_posts",
             "policy_docs",
             "domain_outbox",
+            "chat_threads",
             "chat_audit_logs",
             "alembic_version",
             "checkpoints",
@@ -92,6 +93,7 @@ async def test_schemas_extensions_tables_and_partial_indexes(
         assert {
             ("ops", "uq_policy_docs_active"),
             ("ops", "idx_domain_outbox_pending"),
+            ("ops", "idx_chat_threads_user_updated"),
             ("ops", "idx_chat_audit_logs_thread_created"),
             ("knowledge", "idx_source_sync_state_updated"),
             ("knowledge", "idx_rag_chunks_embedding_hnsw"),
@@ -146,6 +148,7 @@ async def test_cross_schema_and_public_isolation_between_roles(
             "ops.board_posts",
             "ops.policy_docs",
             "ops.domain_outbox",
+            "ops.chat_threads",
             "ops.chat_audit_logs",
             "ops.checkpoints",
         ):
@@ -245,6 +248,7 @@ async def test_mcp_readonly_active_views_only_with_standalone_sql_fixture(
             "ops.board_posts",
             "ops.policy_docs",
             "ops.domain_outbox",
+            "ops.chat_threads",
             "ops.chat_audit_logs",
             "ops.alembic_version",
             "ops.checkpoints",

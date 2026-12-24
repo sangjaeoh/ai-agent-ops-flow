@@ -257,6 +257,16 @@ class TestAuthAndFailClosed:
         assert resp.status_code == 422
         assert resp.json()["code"] == "validation_error"
 
+    async def test_chat_threads_rejects_out_of_range_limit_with_422(self) -> None:
+        settings = OpsSettings(app_env="local", mcp_enabled=False, langfuse_public_key="", langfuse_secret_key="")
+        app = create_app(settings=settings, open_db_pool=False, open_redis=False)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                for bad_limit in (0, -1, 101):
+                    resp = await client.get(f"/api/v1/chat/threads?limit={bad_limit}")
+                    assert resp.status_code == 422
+                    assert resp.json()["code"] == "validation_error"
+
     def test_all_api_routes_auth_dependencies_csp_middleware_and_sse_contract(self) -> None:
         ops_app = create_app(
             settings=OpsSettings(_env_file=None, app_env="local"),
@@ -274,6 +284,7 @@ class TestAuthAndFailClosed:
             ("GET", "/api/v1/rag/sync-status"): set(),
             ("POST", "/api/v1/chat/stream"): {"get_current_user", "require_not_draining"},
             ("POST", "/api/v1/chat/resume"): {"get_current_user", "require_not_draining"},
+            ("GET", "/api/v1/chat/threads"): {"get_current_user"},
             ("GET", "/api/v1/chat/history/{thread_id}"): {"get_current_user"},
             ("POST", "/api/v1/posts"): {"require_admin_key"},
             ("PUT", "/api/v1/posts/{post_id}"): {"require_admin_key"},

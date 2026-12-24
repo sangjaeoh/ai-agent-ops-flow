@@ -138,7 +138,7 @@ ROUTER  | 204 반환
 ROUTER  | 서버 종료 드레인 중 → 503 server_draining
         | 사용자 ID 누락 → 401
         | 사용자 ID 형식 오류 → 400
-REPO    | 기존 스레드면 DB 체크포인트 · 감사 로그 소유자 선확인
+REPO    | 기존 스레드면 DB 체크포인트 · 스레드 소유자 선확인 (미존재 시 감사 로그 폴백)
 SERVICE |   소유자 불일치 → 403
 
 # 2. 분산 락 획득
@@ -148,10 +148,13 @@ INFRA   | Redis 분산 락 획득 (Lua CAS, thread_id 단위)
 
 # 3. 상태 재검증 · 스트림 시작
         | try:
-REPO    |   락 안에서 DB 체크포인트 · 감사 로그 소유자 재조회
+REPO    |   락 안에서 DB 체크포인트 · 스레드 소유자 재조회
 SERVICE |   소유자 불일치 → 403
         |   LangGraph 체크포인트에 HITL(사용자 쓰기 승인) 대기 중 → 409 hitl_state_conflict
-REPO    |   DB 사용자 메시지 감사 로그 저장
+        |   DB 트랜잭션:
+REPO    |     DB 스레드 마스터 UPSERT (소유자 일치 · updated_at 단조 갱신)
+SERVICE |       타인 소유 충돌 → 403
+REPO    |     DB 사용자 메시지 감사 로그 저장
 ROUTER  |   SSE 스트림 시작
 AGENT   |     ↳ 에이전트 실행 루프 (처음부터)
         | finally:
@@ -170,11 +173,11 @@ ROUTER  | 서버 종료 드레인 중 → 503 server_draining
         | 사용자 ID 누락 → 401
         | 사용자 ID 형식 오류 → 400
 SERVICE | LangGraph 체크포인터 미설정 → 409 hitl_state_conflict
-REPO    | DB 감사 로그 소유자 선확인 (존재 여부보다 먼저 검사)
+REPO    | DB 스레드 소유자 선확인 (존재 여부보다 먼저 검사, 미존재 시 감사 로그 폴백)
 SERVICE |   소유자 불일치 → 403
 REPO    | DB 체크포인트 조회
-SERVICE |   체크포인트 없음 · 감사 로그 있음 → 409 hitl_state_conflict
-        |   체크포인트 없음 · 감사 로그 없음 → 404
+SERVICE |   체크포인트 없음 · 스레드 소유자 있음 → 409 hitl_state_conflict
+        |   체크포인트 없음 · 스레드 소유자 없음 → 404
         |   소유자 불일치 → 403
 
 # 2. 분산 락 획득
@@ -184,8 +187,12 @@ INFRA   | Redis 분산 락 획득 (Lua CAS, thread_id 단위)
 
 # 3. 승인 확인 · 스트림 재개
         | try:
-REPO    |   락 안에서 DB 체크포인트 대기 승인 재조회
-SERVICE |   대기 승인 없음 또는 승인 ID 불일치 → 409 hitl_state_conflict
+REPO    |   락 안에서 DB 체크포인트 · 스레드 소유자 재조회
+SERVICE |   소유자 불일치 → 403
+        |   대기 승인 없음 또는 승인 ID 불일치 → 409 hitl_state_conflict
+        |   DB 트랜잭션:
+REPO    |     DB 스레드 마스터 UPSERT (체크포인트 제목 보정 · updated_at 단조 갱신)
+SERVICE |       타인 소유 충돌 → 403
 ROUTER  |   SSE 스트림 재개 (LangGraph Command(resume))
 AGENT   |     ↳ 에이전트 실행 루프 (승인 대기 지점부터)
         | finally:
@@ -204,8 +211,10 @@ INFRA   |   LiteLLM(ops-chat) 호출
         |   if 도구 호출 없음 or 반복 상한 도달 or 이미 거절됨 or RAG 장애 후 검색 재호출:
 AGENT   |     미실행 도구 호출이 남았으면 제거 후 LiteLLM 도구 없이 폴백 생성
 ROUTER  |     SSE token 송신
-REPO    |     DB 어시스턴트 감사 로그 저장
-        |       저장 실패 → SSE error 송신 후 종료
+SERVICE |     DB 트랜잭션:
+REPO    |       DB 스레드 마스터 updated_at 단조 갱신 (소유자 일치 검증)
+        |       DB 어시스턴트 감사 로그 저장
+        |         갱신 · 저장 실패 → SSE error 송신 후 종료
 ROUTER  |     SSE done 송신 후 종료
 
         |   if 읽기 도구 있음:
@@ -233,6 +242,19 @@ AGENT   |       남은 쓰기 도구 있고 반복 상한 미만 → 다음 쓰�
 
 SSE 이벤트: `status`(노드 전환) · `sources`(RAG 근거) · `token`(답변 조각) · `approval_required`(승인 대기) · `done`(완료) · `error`(오류)
 
+#### `GET /api/v1/chat/threads` — 최근 대화 스레드 목록 조회
+- 인증: `X-User-Id`
+- 입력: `limit`
+- 응답: `200 ChatThreadListResponse`
+
+```text
+ROUTER  | 사용자 ID 누락 → 401
+        | 사용자 ID 형식 오류 → 400
+SERVICE | DB 세션 팩토리 미초기화 → 503 service_unavailable
+REPO    | DB 본인 스레드 목록 조회 (updated_at DESC, thread_id DESC)
+ROUTER  | 200 반환
+```
+
 #### `GET /api/v1/chat/history/{thread_id}` — 대화 이력 조회
 - 인증: `X-User-Id`
 - 입력: `thread_id`
@@ -241,7 +263,7 @@ SSE 이벤트: `status`(노드 전환) · `sources`(RAG 근거) · `token`(답�
 ```text
 ROUTER  | 사용자 ID 누락 → 401
         | 사용자 ID 형식 오류 → 400
-REPO    | DB 감사 로그 소유자 조회 · 체크포인트 존재 조회
+REPO    | DB 스레드 소유자 조회 (미존재 시 감사 로그 폴백) · 체크포인트 존재 조회
 SERVICE | 둘 다 없음 → 404
         | 소유자 불일치 → 403
 REPO    | DB 대화 감사 로그 목록 조회

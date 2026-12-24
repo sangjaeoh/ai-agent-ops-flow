@@ -2,14 +2,17 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path
+from fastapi import APIRouter, Depends, Path, Query
 from fastapi.responses import StreamingResponse
 
 from app.ops.api.chat.dependencies import ChatServiceDep
 from app.ops.api.chat.schemas import (
+    DEFAULT_THREAD_LIST_LIMIT,
+    MAX_THREAD_LIST_LIMIT,
     ChatHistoryResponse,
     ChatResumeRequest,
     ChatStreamRequest,
+    ChatThreadListResponse,
 )
 from app.ops.api.core.auth import get_current_user
 from app.ops.api.core.dependencies import require_not_draining
@@ -35,6 +38,15 @@ async def resume_chat(
     service: ChatServiceDep,
 ) -> StreamingResponse:
     return await service.resume_stream(payload, user_id=user_id)
+
+
+@router.get("/threads", response_model=ChatThreadListResponse)
+async def list_chat_threads(
+    user_id: Annotated[str, Depends(get_current_user)],
+    service: ChatServiceDep,
+    limit: Annotated[int, Query(ge=1, le=MAX_THREAD_LIST_LIMIT)] = DEFAULT_THREAD_LIST_LIMIT,
+) -> ChatThreadListResponse:
+    return await service.list_threads(user_id=user_id, limit=limit)
 
 
 @router.get("/history/{thread_id}", response_model=ChatHistoryResponse)

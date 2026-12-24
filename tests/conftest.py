@@ -13,12 +13,13 @@ import pytest
 import pytest_asyncio
 from redis import asyncio as redis_asyncio
 
-_TRUNCATE_10_TABLES_SQL = """
+_TRUNCATE_TABLES_SQL = """
 TRUNCATE TABLE
     ops.employees,
     ops.board_posts,
     ops.policy_docs,
     ops.domain_outbox,
+    ops.chat_threads,
     ops.chat_audit_logs,
     ops.checkpoints,
     ops.checkpoint_blobs,
@@ -286,7 +287,7 @@ async def migrated_test_db(migration_test_db_dsn: str, ops_test_db_dsn: str) -> 
         ) as conn,
         conn.cursor() as cur,
     ):
-        await cur.execute(_TRUNCATE_10_TABLES_SQL)
+        await cur.execute(_TRUNCATE_TABLES_SQL)
     return ops_test_db_dsn
 
 

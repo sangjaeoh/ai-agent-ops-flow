@@ -6,8 +6,11 @@ import {
   APP_VERSION,
   DEFAULT_DEPARTMENT,
   MAX_PAYLOAD_BYTES,
+  MAX_RECENT_THREADS,
   POLL_INTERVAL_MS,
+  THREAD_TITLE_MAX_CHARS,
   estimateEventEnvelopeBytes,
+  normalizeThreadTitle,
   utf8ByteLength,
 } from "../../app/static/js/config.js";
 
@@ -16,6 +19,21 @@ test("centralized config constants match expected v0.1.0 defaults", () => {
   assert.equal(DEFAULT_DEPARTMENT, "총무팀");
   assert.equal(MAX_PAYLOAD_BYTES, 204_800);
   assert.equal(POLL_INTERVAL_MS, 5000);
+  assert.equal(THREAD_TITLE_MAX_CHARS, 120);
+  assert.equal(MAX_RECENT_THREADS, 20);
+});
+
+test("normalizeThreadTitle collapses whitespace and truncates cleanly at 120 chars", () => {
+  assert.equal(normalizeThreadTitle("  안녕\n\t하세요   세계  "), "안녕 하세요 세계");
+  assert.equal(normalizeThreadTitle("   \n\t  "), "");
+  assert.equal(normalizeThreadTitle(null), "");
+  assert.equal(normalizeThreadTitle(`${"a".repeat(119)} ${"b".repeat(20)}`), "a".repeat(119));
+  assert.equal(normalizeThreadTitle("가".repeat(150)).length, 120);
+  // Surrogate-pair emoji at the 120th code point must not be split into a lone UTF-16 surrogate
+  const withEmojiBoundary = `${"a".repeat(119)}🎉후속`;
+  const normalizedEmoji = normalizeThreadTitle(withEmojiBoundary);
+  assert.equal(normalizedEmoji, `${"a".repeat(119)}🎉`);
+  assert.equal(Array.from(normalizedEmoji).length, 120);
 });
 
 test("estimateEventEnvelopeBytes accounts for KnowledgeSyncEvent JSON envelope overhead", () => {

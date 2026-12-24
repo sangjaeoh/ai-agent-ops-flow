@@ -112,6 +112,16 @@ class TestChatSseStreamingAndErrors:
 
         trace_calls: list[dict[str, Any]] = []
         audit_calls: list[dict[str, Any]] = []
+        upsert_calls: list[dict[str, Any]] = []
+        touch_calls: list[dict[str, Any]] = []
+
+        async def _fake_upsert_thread(_session: Any, **kwargs: Any) -> bool:
+            upsert_calls.append(kwargs)
+            return True
+
+        async def _fake_touch_thread(_session: Any, **kwargs: Any) -> bool:
+            touch_calls.append(kwargs)
+            return True
 
         async def _fake_insert_audit(_session: Any, **kwargs: Any) -> None:
             audit_calls.append(kwargs)
@@ -138,7 +148,9 @@ class TestChatSseStreamingAndErrors:
                 return None
 
         monkeypatch.setattr(chat_service_module, "get_chat_thread_owner", _fake_get_owner)
+        monkeypatch.setattr(chat_service_module, "upsert_chat_thread", _fake_upsert_thread)
         monkeypatch.setattr(chat_service_module, "insert_chat_audit_log", _fake_insert_audit)
+        monkeypatch.setattr(sse_module, "touch_chat_thread", _fake_touch_thread)
         monkeypatch.setattr(sse_module, "insert_chat_audit_log", _fake_insert_audit)
 
         async with app.router.lifespan_context(app):
@@ -188,6 +200,8 @@ class TestChatSseStreamingAndErrors:
         assert trace_calls[0]["name"] == "chat_stream"
         assert trace_calls[0]["user_id"] == "EMP-001"
         assert trace_calls[0]["session_id"] == done["thread_id"]
+        assert upsert_calls == [{"thread_id": done["thread_id"], "user_id": "EMP-001", "title": "경비 규정 알려줘"}]
+        assert touch_calls == [{"thread_id": done["thread_id"], "user_id": "EMP-001"}]
         assert len(audit_calls) == 2
         assert all(call["route"] is None for call in audit_calls)
 
@@ -636,3 +650,302 @@ class TestChatSseStreamingAndErrors:
             assert history.items[1].sources_json == [{"source_id": "policy:POL-EXPENSE:v1#c0"}]
         finally:
             await runtime.aclose()
+
+    def test_normalize_chat_thread_title_boundaries(self) -> None:
+        from app.ops.api.chat.repository import CHAT_THREAD_TITLE_MAX_CHARS, normalize_chat_thread_title
+
+        assert CHAT_THREAD_TITLE_MAX_CHARS == 120
+        assert normalize_chat_thread_title("  안녕\n\t   하세요  ", fallback="th-1") == "안녕 하세요"
+        assert normalize_chat_thread_title("a" * 119 + " " + "b" * 10, fallback="th-1") == "a" * 119
+        assert len(normalize_chat_thread_title("가" * 150, fallback="th-1")) == 120
+        assert normalize_chat_thread_title("   \n\t  ", fallback="  th-fallback  ") == "th-fallback"
+        assert normalize_chat_thread_title("   ", fallback="   ") == "새 대화"
+
+    async def test_chat_service_list_threads_maps_dto_and_fails_closed_503(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from datetime import UTC, datetime
+        from types import SimpleNamespace
+
+        from app.shared.http.errors import ApiError
+
+        settings = OpsSettings(_env_file=None, app_env="local", langfuse_public_key="", langfuse_secret_key="")
+        runtime = OpsRuntime(settings=settings)
+        await runtime.startup(open_db_pool=False, open_redis=False)
+        try:
+            with pytest.raises(ApiError) as exc_info:
+                await ChatService(runtime).list_threads(user_id="EMP-001", limit=20)
+            assert exc_info.value.status_code == 503
+            assert exc_info.value.code == "service_unavailable"
+
+            class _SessionCtx:
+                async def __aenter__(self) -> object:
+                    return object()
+
+                async def __aexit__(self, *_args: Any) -> None:
+                    return None
+
+            created = datetime(2026, 12, 24, 1, 0, tzinfo=UTC)
+            updated = datetime(2026, 12, 24, 2, 0, tzinfo=UTC)
+            captured: dict[str, Any] = {}
+
+            async def _fake_list_threads(_session: Any, *, user_id: str, limit: int) -> list[Any]:
+                captured["user_id"] = user_id
+                captured["limit"] = limit
+                return [
+                    SimpleNamespace(
+                        thread_id="th-latest",
+                        title="연차 규정 질문",
+                        created_at=created,
+                        updated_at=updated,
+                    )
+                ]
+
+            monkeypatch.setattr(chat_service_module, "list_chat_threads", _fake_list_threads)
+            runtime.ops_session_factory = lambda: _SessionCtx()  # type: ignore[assignment]
+
+            resp = await ChatService(runtime).list_threads(user_id="EMP-001", limit=15)
+            assert captured == {"user_id": "EMP-001", "limit": 15}
+            assert len(resp.items) == 1
+            assert resp.items[0].thread_id == "th-latest"
+            assert resp.items[0].title == "연차 규정 질문"
+            assert resp.items[0].created_at == created
+            assert resp.items[0].updated_at == updated
+        finally:
+            await runtime.aclose()
+
+    async def test_start_stream_upsert_conflict_raises_403_without_audit_and_releases_lock(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from app.ops.api.chat.schemas import ChatStreamRequest
+        from app.shared.http.errors import ApiError
+
+        settings = OpsSettings(_env_file=None, app_env="local", langfuse_public_key="", langfuse_secret_key="")
+        lock = InMemoryThreadLock()
+        runtime = OpsRuntime(settings=settings)
+        await runtime.startup(thread_lock=lock, open_db_pool=False, open_redis=False)
+        try:
+            audit_called = False
+
+            class _FakeTxCtx:
+                async def __aenter__(self) -> None:
+                    return None
+
+                async def __aexit__(self, *_args: Any) -> None:
+                    return None
+
+            class _FakeSession:
+                def begin(self) -> _FakeTxCtx:
+                    return _FakeTxCtx()
+
+            class _FakeSessionCtx:
+                async def __aenter__(self) -> _FakeSession:
+                    return _FakeSession()
+
+                async def __aexit__(self, *_args: Any) -> None:
+                    return None
+
+            async def _fake_owner(_session: Any, _thread_id: str) -> str | None:
+                return None
+
+            async def _fake_upsert_conflict(_session: Any, **_kwargs: Any) -> bool:
+                return False
+
+            async def _spy_insert_audit(_session: Any, **_kwargs: Any) -> None:
+                nonlocal audit_called
+                audit_called = True
+
+            monkeypatch.setattr(chat_service_module, "get_chat_thread_owner", _fake_owner)
+            monkeypatch.setattr(chat_service_module, "upsert_chat_thread", _fake_upsert_conflict)
+            monkeypatch.setattr(chat_service_module, "insert_chat_audit_log", _spy_insert_audit)
+            runtime.ops_session_factory = lambda: _FakeSessionCtx()  # type: ignore[assignment]
+
+            with pytest.raises(ApiError) as exc_info:
+                await ChatService(runtime).start_stream(
+                    ChatStreamRequest(thread_id="th-race-403", message="충돌 시도"),
+                    user_id="EMP-002",
+                )
+            assert exc_info.value.status_code == 403
+            assert exc_info.value.code == "forbidden"
+            assert audit_called is False
+            assert await lock.is_locked("th-race-403") is False
+        finally:
+            await runtime.aclose()
+
+    async def test_resume_stream_extracts_checkpoint_title_blocks_403_and_skips_upsert_on_409(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from app.shared.http.errors import ApiError
+
+        class _FakeInterrupt:
+            def __init__(self, approval_id: str) -> None:
+                self.value = {"approval_id": approval_id}
+
+        class _FakeSnap:
+            created_at = "2026-12-24T00:00:00Z"
+
+            def __init__(self, messages: list[Any], approval_id: str = "aid-ok") -> None:
+                self.metadata = {"user_id": "EMP-001"}
+                self.values = {
+                    "iteration_count": 1,
+                    "sources": [],
+                    "turn_id": "11111111-1111-1111-1111-111111111111",
+                    "messages": messages,
+                }
+                self.interrupts = (_FakeInterrupt(approval_id),)
+
+        class _FakeResumeGraph:
+            checkpointer = object()
+
+            def __init__(self, snap: _FakeSnap) -> None:
+                self._snap = snap
+
+            async def aget_state(self, _cfg: Any) -> Any:
+                return self._snap
+
+        class _FakeTxCtx:
+            async def __aenter__(self) -> None:
+                return None
+
+            async def __aexit__(self, *_args: Any) -> None:
+                return None
+
+        class _FakeSession:
+            def begin(self) -> _FakeTxCtx:
+                return _FakeTxCtx()
+
+        class _FakeSessionCtx:
+            async def __aenter__(self) -> _FakeSession:
+                return _FakeSession()
+
+            async def __aexit__(self, *_args: Any) -> None:
+                return None
+
+        settings = OpsSettings(_env_file=None, app_env="local", langfuse_public_key="", langfuse_secret_key="")
+        lock = InMemoryThreadLock()
+        runtime = OpsRuntime(settings=settings)
+        await runtime.startup(thread_lock=lock, open_db_pool=False, open_redis=False)
+        try:
+            upsert_calls: list[dict[str, Any]] = []
+            upsert_result = True
+
+            async def _fake_owner(_session: Any, _thread_id: str) -> str | None:
+                return "EMP-001"
+
+            async def _fake_upsert(_session: Any, **kwargs: Any) -> bool:
+                upsert_calls.append(kwargs)
+                return upsert_result
+
+            async def _fake_sse(**kwargs: Any) -> Any:
+                await lock.release(kwargs["lease"])
+                return "ok-sse"
+
+            monkeypatch.setattr(chat_service_module, "get_chat_thread_owner", _fake_owner)
+            monkeypatch.setattr(chat_service_module, "upsert_chat_thread", _fake_upsert)
+            monkeypatch.setattr(chat_service_module, "create_sse_stream_response", _fake_sse)
+            runtime.ops_session_factory = lambda: _FakeSessionCtx()  # type: ignore[assignment]
+            runtime.graph = _FakeResumeGraph(
+                _FakeSnap(
+                    messages=[
+                        HumanMessage(content="   "),
+                        HumanMessage(content=[{"type": "text", "text": "  연차 확인 후\n알림 발송  "}]),
+                    ]
+                )
+            )
+            svc = ChatService(runtime)
+
+            # 1. Wrong approval_id -> 409 and MUST NOT call upsert_chat_thread
+            with pytest.raises(ApiError) as conflict_exc:
+                await svc.resume_stream(
+                    ChatResumeRequest(thread_id="th-resume", approval_id="aid-wrong", decision="approve"),
+                    user_id="EMP-001",
+                )
+            assert conflict_exc.value.status_code == 409
+            assert upsert_calls == []
+            assert await lock.is_locked("th-resume") is False
+
+            # 2. Valid resume -> extracts normalized first non-blank HumanMessage title
+            res = await svc.resume_stream(
+                ChatResumeRequest(thread_id="th-resume", approval_id="aid-ok", decision="approve"),
+                user_id="EMP-001",
+            )
+            assert res == "ok-sse"
+            assert upsert_calls == [{"thread_id": "th-resume", "user_id": "EMP-001", "title": "연차 확인 후 알림 발송"}]
+            assert await lock.is_locked("th-resume") is False
+
+            # 3. Ownership conflict inside upsert -> 403 and releases lock
+            upsert_result = False
+            with pytest.raises(ApiError) as forbidden_exc:
+                await svc.resume_stream(
+                    ChatResumeRequest(thread_id="th-resume", approval_id="aid-ok", decision="approve"),
+                    user_id="EMP-001",
+                )
+            assert forbidden_exc.value.status_code == 403
+            assert forbidden_exc.value.code == "forbidden"
+            assert await lock.is_locked("th-resume") is False
+        finally:
+            await runtime.aclose()
+
+    async def test_persist_assistant_audit_log_fails_closed_when_touch_returns_false(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        call_order: list[str] = []
+
+        class _FakeTxCtx:
+            async def __aenter__(self) -> None:
+                return None
+
+            async def __aexit__(self, *_args: Any) -> None:
+                return None
+
+        class _FakeSession:
+            def begin(self) -> _FakeTxCtx:
+                return _FakeTxCtx()
+
+        class _FakeSessionCtx:
+            async def __aenter__(self) -> _FakeSession:
+                return _FakeSession()
+
+            async def __aexit__(self, *_args: Any) -> None:
+                return None
+
+        async def _fake_touch_false(_session: Any, **_kwargs: Any) -> bool:
+            call_order.append("touch")
+            return False
+
+        async def _spy_insert_audit(_session: Any, **_kwargs: Any) -> None:
+            call_order.append("insert")
+
+        monkeypatch.setattr(sse_module, "touch_chat_thread", _fake_touch_false)
+        monkeypatch.setattr(sse_module, "insert_chat_audit_log", _spy_insert_audit)
+
+        err_frame = await sse_module._persist_assistant_audit_log(
+            lambda: _FakeSessionCtx(),  # type: ignore[arg-type]
+            thread_id="th-missing",
+            turn_id="11111111-1111-1111-1111-111111111111",
+            user_id="EMP-001",
+            content="답변",
+            trace_id="a" * 32,
+            sources_json=[],
+            latency_ms=100,
+            has_emitted_tokens=True,
+            metrics=None,
+        )
+        assert call_order == ["touch"]
+        assert err_frame is not None
+        parsed = parse_sse_events(err_frame)
+        assert parsed == [
+            (
+                "error",
+                {
+                    "code": "stream_error",
+                    "message": "Failed to persist chat audit log.",
+                    "retryable": False,
+                    "partial": True,
+                },
+            )
+        ]
