@@ -7,11 +7,11 @@ from app.ops.api.core.outbox import insert_domain_outbox, precheck_body_size, re
 from app.ops.api.domain.identity import CurrentUser
 from app.ops.api.policies.repository import (
     DEFAULT_LIST_LIMIT,
-    advance_policy_version,
+    bump_existing_policy_version,
     deactivate_policy_header,
     fetch_active_policies,
     insert_policy_revision,
-    lock_policy_by_code,
+    lock_active_policy_by_code,
     try_insert_initial_policy,
 )
 from app.ops.api.policies.schemas import PolicyCreateRequest, PolicyResponse
@@ -57,10 +57,14 @@ async def create_or_revise_policy(
     trace_id = resolve_trace_id()
 
     async with session_factory() as session, session.begin():
-        locked = await lock_policy_by_code(session, payload.doc_code)
-        if locked is not None:
-            policy_id = locked.id
-            next_version = locked.latest_version + 1
+        bumped = await bump_existing_policy_version(
+            session,
+            doc_code=payload.doc_code,
+            actor_user_id=actor.id,
+        )
+        if bumped is not None:
+            policy_id = bumped.id
+            next_version = bumped.version
             revision = await insert_policy_revision(
                 session,
                 revision_id=new_uuidv7(),
@@ -69,12 +73,6 @@ async def create_or_revise_policy(
                 title=payload.title,
                 content_md=payload.content_md,
                 effective_date=effective,
-                actor_user_id=actor.id,
-            )
-            await advance_policy_version(
-                session,
-                policy_id=policy_id,
-                next_version=next_version,
                 actor_user_id=actor.id,
             )
         else:
@@ -142,8 +140,8 @@ async def delete_policy(
     trace_id = resolve_trace_id()
 
     async with session_factory() as session, session.begin():
-        locked = await lock_policy_by_code(session, doc_code)
-        if locked is None or locked.current_version is None:
+        locked = await lock_active_policy_by_code(session, doc_code)
+        if locked is None:
             raise RepositoryNotFoundError(f"Active policy '{doc_code}' not found.")
 
         prev_current_version = locked.current_version

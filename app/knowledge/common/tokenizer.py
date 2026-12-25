@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 import threading
-from functools import lru_cache
 
 from kiwipiepy import Kiwi
 
@@ -29,12 +28,23 @@ _TSQUERY_DISALLOWED_RE = re.compile(r"[^\w가-힣-]")
 _MULTI_HYPHEN_RE = re.compile(r"-{2,}")
 _HAS_CONTENT_CHAR_RE = re.compile(r"[A-Za-z0-9가-힣]")
 
-_kiwi_lock = threading.Lock()
+_kiwi_init_lock = threading.Lock()
+_kiwi_tokenize_lock = threading.Lock()
+_kiwi_instance: Kiwi | None = None
 
 
-@lru_cache(maxsize=1)
 def get_kiwi() -> Kiwi:
-    return Kiwi(model_type="cong", num_workers=1)
+    global _kiwi_instance
+    instance = _kiwi_instance
+    if instance is not None:
+        return instance
+    with _kiwi_init_lock:
+        if _kiwi_instance is None:
+            # WHY: kiwipiepy 지연 초기화(doPrepare)까지 락 안에서 마친 뒤 발행해 콜드 스타트 중복 생성과 미준비 접근을 막는다.
+            candidate = Kiwi(model_type="cong", num_workers=1)
+            candidate.tokenize("")
+            _kiwi_instance = candidate
+        return _kiwi_instance
 
 
 def _extract_preserved_tokens(text: str) -> list[str]:
@@ -56,7 +66,7 @@ def _extract_preserved_tokens(text: str) -> list[str]:
 
 def _analyze_kiwi_tokens(text: str) -> list[str]:
     kiwi = get_kiwi()
-    with _kiwi_lock:
+    with _kiwi_tokenize_lock:
         raw_tokens = kiwi.tokenize(text)
     result: list[str] = []
     for tok in raw_tokens:

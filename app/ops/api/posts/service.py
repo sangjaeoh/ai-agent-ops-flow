@@ -11,10 +11,11 @@ from app.ops.api.domain.identity import CurrentUser
 from app.ops.api.posts.models import BoardPost
 from app.ops.api.posts.repository import (
     PostWithDepartmentRow,
+    exists_active_post,
     fetch_active_department_by_code,
+    fetch_active_post,
     fetch_active_posts,
     insert_post,
-    lock_active_post,
     soft_delete_post,
     update_post_row,
 )
@@ -159,7 +160,7 @@ async def update_post(
     trace_id = resolve_trace_id()
 
     async with session_factory() as session, session.begin():
-        existing = await lock_active_post(session, post_id)
+        existing = await fetch_active_post(session, post_id)
         if existing is None:
             raise RepositoryNotFoundError(f"Board post {post_id} not found.")
         if existing.version != payload.version:
@@ -198,6 +199,8 @@ async def update_post(
             actor_user_id=actor.id,
         )
         if updated is None:
+            if not await exists_active_post(session, post_id):
+                raise RepositoryNotFoundError(f"Board post {post_id} not found.")
             raise OptimisticLockConflictError(f"Concurrent update conflict for post {post_id}.")
 
         event = _build_board_post_upsert_event(

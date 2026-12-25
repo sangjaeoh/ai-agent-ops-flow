@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from itertools import pairwise
 from pathlib import Path
 
@@ -112,19 +115,98 @@ class TestKoreanTokenizer:
         import app.knowledge.common.tokenizer as tok_mod
 
         captured_kwargs: dict[str, object] = {}
+        warmup_inputs: list[str] = []
 
         class _FakeKiwi:
             def __init__(self, **kwargs: object) -> None:
                 captured_kwargs.update(kwargs)
 
-        tok_mod.get_kiwi.cache_clear()
+            def tokenize(self, text: str) -> list[object]:
+                warmup_inputs.append(text)
+                return []
+
+        monkeypatch.setattr(tok_mod, "_kiwi_instance", None)
         monkeypatch.setattr(tok_mod, "Kiwi", _FakeKiwi)
-        try:
-            instance = get_kiwi()
-            assert isinstance(instance, _FakeKiwi)
-            assert captured_kwargs == {"model_type": "cong", "num_workers": 1}
-        finally:
-            tok_mod.get_kiwi.cache_clear()
+        instance = get_kiwi()
+        assert isinstance(instance, _FakeKiwi)
+        assert captured_kwargs == {"model_type": "cong", "num_workers": 1}
+        assert warmup_inputs == [""]
+
+    def test_get_kiwi_initializes_and_warms_up_once_under_concurrent_cold_start(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import app.knowledge.common.tokenizer as tok_mod
+
+        count_lock = threading.Lock()
+        init_count = 0
+        warmup_count = 0
+
+        class _SlowFakeKiwi:
+            def __init__(self, **kwargs: object) -> None:
+                nonlocal init_count
+                del kwargs
+                time.sleep(0.02)
+                with count_lock:
+                    init_count += 1
+
+            def tokenize(self, text: str) -> list[object]:
+                nonlocal warmup_count
+                assert text == ""
+                time.sleep(0.02)
+                with count_lock:
+                    warmup_count += 1
+                return []
+
+        monkeypatch.setattr(tok_mod, "_kiwi_instance", None)
+        monkeypatch.setattr(tok_mod, "Kiwi", _SlowFakeKiwi)
+
+        workers = 6
+        barrier = threading.Barrier(workers)
+
+        def _call_get_kiwi() -> object:
+            barrier.wait(timeout=5.0)
+            return get_kiwi()
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            instances = list(pool.map(lambda _: _call_get_kiwi(), range(workers)))
+
+        assert init_count == 1
+        assert warmup_count == 1
+        assert len({id(inst) for inst in instances}) == 1
+
+    def test_get_kiwi_does_not_publish_instance_when_warmup_fails(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import app.knowledge.common.tokenizer as tok_mod
+
+        attempts = 0
+
+        class _FlakyWarmupKiwi:
+            def __init__(self, **kwargs: object) -> None:
+                nonlocal attempts
+                del kwargs
+                attempts += 1
+                self.attempt = attempts
+
+            def tokenize(self, text: str) -> list[object]:
+                assert text == ""
+                if self.attempt == 1:
+                    raise RuntimeError("warmup failed")
+                return []
+
+        monkeypatch.setattr(tok_mod, "_kiwi_instance", None)
+        monkeypatch.setattr(tok_mod, "Kiwi", _FlakyWarmupKiwi)
+
+        with pytest.raises(RuntimeError, match="warmup failed"):
+            get_kiwi()
+        assert tok_mod._kiwi_instance is None
+
+        recovered = get_kiwi()
+        assert isinstance(recovered, _FlakyWarmupKiwi)
+        assert recovered.attempt == 2
+        assert tok_mod._kiwi_instance is recovered
 
 
 class TestMarkdownClauseChunker:

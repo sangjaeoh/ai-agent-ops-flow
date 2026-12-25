@@ -85,7 +85,7 @@ flowchart LR
 
 ### ADR-1: 아웃박스 + 2큐 비동기 RAG 동기화 및 행 락 직렬화
 - **결정**: 쓰기 API는 원본과 `ops.domain_outbox`만 한 트랜잭션에 저장하고, `outbox-relay`는 단일 `available_at NOT NULL` 축과 단일 CTE `claim_outbox_batch`(`FOR UPDATE SKIP LOCKED`)로 선점·만료 회수·만료 `DEAD_LETTER`를 1회 DB 왕복으로 처리해 RabbitMQ(`upsert`/`delete` 2큐 분리)로 발행합니다. 런타임 코드(`app/`, `mcp_server/`)에서 `pg_advisory_xact_lock`을 전면 제거하고 테이블 행 락으로 직렬화합니다.
-  - **`ops.policies` 2테이블(단방향 FK) + 0-`SAVEPOINT` 행 락**: `policy_revisions.policy_id -> policies.id` 단방향 FK 구조에서 기존 코드는 `SELECT ... FOR UPDATE`, 최초 생성은 `INSERT ... ON CONFLICT (doc_code) DO NOTHING RETURNING id`(0건 경합 패자는 `409 version_conflict`)로 직렬화합니다.
+  - **`ops.policies` 2테이블(단방향 FK) + 0-`SAVEPOINT` 행 락**: `policy_revisions.policy_id -> policies.id` 단방향 FK 구조에서 기존 코드 개정은 단일 원자적 `UPDATE ... RETURNING`(`FOR NO KEY UPDATE`), 비활성화는 활성 행(`current_version IS NOT NULL`) 한정 `SELECT ... FOR NO KEY UPDATE`, 최초 생성은 `INSERT ... ON CONFLICT (doc_code) DO NOTHING RETURNING id`(0건 경합 패자는 `409 version_conflict`)로 직렬화합니다.
   - **`knowledge.source_documents` Fast-Path 단일 앵커 행 락 + 2축 워터마크**: `rag-worker`는 기존 문서 `SELECT ... FOR UPDATE` Fast-Path(0건 시에만 `INSERT ... ON CONFLICT DO NOTHING` 후 재조회) 안에서 물리 `DELETE + INSERT`로 `rag_chunks`를 교체하고, 서빙 축(`serving_*`)과 시도 축(`last_attempt_*`)을 직교 분리해 지연된 구버전 성공이 최신 `FAILED`/`DEAD_LETTER`를 덮어쓰지 않도록 보호합니다.
 - **이유**: 무거운 임베딩 지연이 CRUD 응답을 막지 않게 하고, 삭제가 대량 색인 뒤에 밀리지 않으며, 해시 충돌 가능성이 있는 세션/트랜잭션 advisory lock과 `is_active = FALSE` 청크 누적·GC 복잡도를 제거했습니다.
 

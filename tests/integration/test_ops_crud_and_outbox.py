@@ -164,21 +164,26 @@ async def test_directory_rbac_departments_policies_concurrency_and_outbox_cte(
             # Policies: deterministic concurrent first-create race -> one 201 and one 409 version_conflict
             from app.ops.api.policies import service as policies_service
 
-            orig_lock_policy = policies_service.lock_policy_by_code
+            orig_bump_policy = policies_service.bump_existing_policy_version
             race_arrived = 0
             race_release = asyncio.Event()
 
-            async def _synchronized_lock_policy(session: Any, doc_code: str) -> Any:
+            async def _synchronized_bump_policy(
+                session: Any,
+                *,
+                doc_code: str,
+                actor_user_id: UUID,
+            ) -> Any:
                 nonlocal race_arrived
-                locked = await orig_lock_policy(session, doc_code)
-                if doc_code == "POL-RACE" and locked is None:
+                bumped = await orig_bump_policy(session, doc_code=doc_code, actor_user_id=actor_user_id)
+                if doc_code == "POL-RACE" and bumped is None:
                     race_arrived += 1
                     if race_arrived >= 2:
                         race_release.set()
                     await asyncio.wait_for(race_release.wait(), timeout=5.0)
-                return locked
+                return bumped
 
-            monkeypatch.setattr(policies_service, "lock_policy_by_code", _synchronized_lock_policy)
+            monkeypatch.setattr(policies_service, "bump_existing_policy_version", _synchronized_bump_policy)
             try:
                 c1, c2 = await asyncio.gather(
                     client.post(
@@ -193,7 +198,7 @@ async def test_directory_rbac_departments_policies_concurrency_and_outbox_cte(
                     ),
                 )
             finally:
-                monkeypatch.setattr(policies_service, "lock_policy_by_code", orig_lock_policy)
+                monkeypatch.setattr(policies_service, "bump_existing_policy_version", orig_bump_policy)
 
             statuses = sorted([c1.status_code, c2.status_code])
             assert statuses == [201, 409], f"Expected [201, 409], got {statuses}: {c1.text} | {c2.text}"
@@ -229,6 +234,11 @@ async def test_directory_rbac_departments_policies_concurrency_and_outbox_cte(
             assert v3.status_code == 201
             assert v3.json()["version"] == 3
             assert v3.json()["id"] == winner_body["id"]
+
+            listed = (await client.get("/api/v1/policies")).json()
+            pol_race = next(item for item in listed if item["doc_code"] == "POL-RACE")
+            assert pol_race["version"] == 3
+            assert pol_race["title"] == "재활성화 v3"
 
     # 3. Production mode directory & fail-closed X-User-Id boundary
     prod_settings = make_ops_settings(
@@ -980,3 +990,414 @@ async def test_seed_wait_helper_succeeds_on_synced_and_fails_fast_on_dlq(
             timeout_sec=5.0,
             poll_interval_sec=0.01,
         )
+
+
+async def _fetch_outbox_events(
+    ops_dsn: str,
+    *,
+    source_type: str,
+    source_key: str,
+) -> list[tuple[int, str]]:
+    async with (
+        await psycopg.AsyncConnection.connect(ops_dsn, autocommit=True, prepare_threshold=None) as conn,
+        conn.cursor() as cur,
+    ):
+        await cur.execute(
+            """
+            SELECT source_version, op_type
+            FROM ops.domain_outbox
+            WHERE source_type = %s AND source_key = %s
+            ORDER BY id ASC
+            """,
+            (source_type, source_key),
+        )
+        return [(int(row[0]), str(row[1])) for row in await cur.fetchall()]
+
+
+@pytest.mark.asyncio
+async def test_post_update_lock_reduction_nonblocking_and_deterministic_races(
+    migrated_test_db: str,
+    ops_test_db_dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """게시글 PUT의 FOR UPDATE 제거 후 실패 요청 무락 거절과 PUT-PUT/PUT-DELETE 양방향 경합 정합을 검증한다."""
+    del migrated_test_db
+    from app.ops.api.posts import service as posts_service
+
+    await seed_standard_identities(ops_test_db_dsn)
+    ops_app = create_app(
+        settings=make_ops_settings(ops_test_db_dsn),
+        open_db_pool=True,
+        open_redis=False,
+    )
+    async with (
+        ops_app.router.lifespan_context(ops_app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=ops_app), base_url="http://ops-test") as client,
+    ):
+        created = await client.post(
+            "/api/v1/posts",
+            json={"title": "무락 검증 글", "content": "초기 본문", "category": "NOTICE", "dept_code": "GA"},
+            headers=OPERATOR_HEADERS,
+        )
+        assert created.status_code == 201
+        post_id = created.json()["id"]
+
+        # 1. 별도 커넥션이 해당 행에 미커밋 FOR UPDATE를 점유한 상태에서 409/422는 무락 즉시 반환, 유효 PUT은 블로킹
+        async with await psycopg.AsyncConnection.connect(
+            ops_test_db_dsn, autocommit=False, prepare_threshold=None
+        ) as holder_conn:
+            async with holder_conn.cursor() as cur:
+                await cur.execute("SELECT 1 FROM ops.board_posts WHERE id = %s FOR UPDATE", (post_id,))
+                assert await cur.fetchone() == (1,)
+
+            stale_resp = await asyncio.wait_for(
+                client.put(
+                    f"/api/v1/posts/{post_id}",
+                    json={"title": "구버전", "content": "거부", "category": "NOTICE", "version": 99},
+                    headers=OPERATOR_HEADERS,
+                ),
+                timeout=1.0,
+            )
+            assert stale_resp.status_code == 409
+            assert stale_resp.json()["code"] == "version_conflict"
+
+            bad_dept_resp = await asyncio.wait_for(
+                client.put(
+                    f"/api/v1/posts/{post_id}",
+                    json={
+                        "title": "비활성 부서",
+                        "content": "거부",
+                        "category": "NOTICE",
+                        "dept_code": "LEGACY",
+                        "version": 1,
+                    },
+                    headers=OPERATOR_HEADERS,
+                ),
+                timeout=1.0,
+            )
+            assert bad_dept_resp.status_code == 422
+            assert bad_dept_resp.json()["code"] == "invalid_department"
+
+            valid_put_task = asyncio.create_task(
+                client.put(
+                    f"/api/v1/posts/{post_id}",
+                    json={"title": "정상 수정 v2", "content": "본문 v2", "category": "OPS", "version": 1},
+                    headers=OPERATOR_HEADERS,
+                )
+            )
+            await asyncio.sleep(0.15)
+            assert not valid_put_task.done()
+            await holder_conn.commit()
+
+            valid_resp = await asyncio.wait_for(valid_put_task, timeout=5.0)
+            assert valid_resp.status_code == 200
+            assert valid_resp.json()["version"] == 2
+
+        # 2. 결정론적 PUT(v2) vs PUT(v2) 경합: [200(v3), 409 version_conflict] + 아웃박스 v3 단 1건
+        orig_fetch_post = posts_service.fetch_active_post
+        put_arrived = 0
+        put_barrier = asyncio.Event()
+
+        async def _barrier_fetch_post(session: Any, pid: UUID) -> Any:
+            nonlocal put_arrived
+            snap = await orig_fetch_post(session, pid)
+            if str(pid) == post_id:
+                put_arrived += 1
+                if put_arrived >= 2:
+                    put_barrier.set()
+                await asyncio.wait_for(put_barrier.wait(), timeout=5.0)
+            return snap
+
+        monkeypatch.setattr(posts_service, "fetch_active_post", _barrier_fetch_post)
+        try:
+            r1, r2 = await asyncio.gather(
+                client.put(
+                    f"/api/v1/posts/{post_id}",
+                    json={"title": "경합 A", "content": "본문 A", "category": "OPS", "version": 2},
+                    headers=OPERATOR_HEADERS,
+                ),
+                client.put(
+                    f"/api/v1/posts/{post_id}",
+                    json={"title": "경합 B", "content": "본문 B", "category": "OPS", "version": 2},
+                    headers=OPS_CONSOLE_HEADERS,
+                ),
+            )
+        finally:
+            monkeypatch.setattr(posts_service, "fetch_active_post", orig_fetch_post)
+
+        assert sorted([r1.status_code, r2.status_code]) == [200, 409]
+        winner = r1 if r1.status_code == 200 else r2
+        loser = r2 if r1.status_code == 200 else r1
+        assert winner.json()["version"] == 3
+        assert loser.json()["code"] == "version_conflict"
+        assert (await _fetch_outbox_events(ops_test_db_dsn, source_type="BOARD_POST", source_key=post_id)) == [
+            (1, "UPSERT"),
+            (2, "UPSERT"),
+            (3, "UPSERT"),
+        ]
+
+        # 3. PUT vs DELETE 방향 A: PUT 조회 직후 DELETE 선커밋 -> PUT 404, (v2, UPSERT) 미발행
+        post_del_first = (
+            await client.post(
+                "/api/v1/posts",
+                json={"title": "삭제 선행 글", "content": "본문", "category": "NOTICE", "dept_code": "GA"},
+                headers=OPERATOR_HEADERS,
+            )
+        ).json()["id"]
+        put_read_done = asyncio.Event()
+        delete_committed = asyncio.Event()
+
+        async def _pause_after_fetch(session: Any, pid: UUID) -> Any:
+            snap = await orig_fetch_post(session, pid)
+            if str(pid) == post_del_first:
+                put_read_done.set()
+                await asyncio.wait_for(delete_committed.wait(), timeout=5.0)
+            return snap
+
+        monkeypatch.setattr(posts_service, "fetch_active_post", _pause_after_fetch)
+        try:
+            put_task = asyncio.create_task(
+                client.put(
+                    f"/api/v1/posts/{post_del_first}",
+                    json={"title": "뒤늦은 수정", "content": "본문2", "category": "NOTICE", "version": 1},
+                    headers=OPERATOR_HEADERS,
+                )
+            )
+            await asyncio.wait_for(put_read_done.wait(), timeout=5.0)
+            del_resp = await client.delete(f"/api/v1/posts/{post_del_first}", headers=OPERATOR_HEADERS)
+            assert del_resp.status_code == 204
+            delete_committed.set()
+            put_after_del = await asyncio.wait_for(put_task, timeout=5.0)
+        finally:
+            monkeypatch.setattr(posts_service, "fetch_active_post", orig_fetch_post)
+
+        assert put_after_del.status_code == 404
+        assert put_after_del.json()["code"] == "not_found"
+        assert (await _fetch_outbox_events(ops_test_db_dsn, source_type="BOARD_POST", source_key=post_del_first)) == [
+            (1, "UPSERT"),
+            (1, "DELETE"),
+        ]
+
+        # 4. PUT vs DELETE 방향 B: PUT UPDATE 락 점유 중 DELETE 진입 -> EPQ로 v2 확인 후 (v2, DELETE) 발행
+        post_put_first = (
+            await client.post(
+                "/api/v1/posts",
+                json={"title": "수정 선행 글", "content": "본문", "category": "NOTICE", "dept_code": "GA"},
+                headers=OPERATOR_HEADERS,
+            )
+        ).json()["id"]
+        orig_update_row = posts_service.update_post_row
+        put_updated = asyncio.Event()
+        release_put_commit = asyncio.Event()
+
+        async def _pause_after_update(session: Any, **kwargs: Any) -> Any:
+            updated = await orig_update_row(session, **kwargs)
+            if str(kwargs["post_id"]) == post_put_first:
+                put_updated.set()
+                await asyncio.wait_for(release_put_commit.wait(), timeout=5.0)
+            return updated
+
+        monkeypatch.setattr(posts_service, "update_post_row", _pause_after_update)
+        try:
+            put_first_task = asyncio.create_task(
+                client.put(
+                    f"/api/v1/posts/{post_put_first}",
+                    json={"title": "선행 수정 v2", "content": "본문 v2", "category": "OPS", "version": 1},
+                    headers=OPERATOR_HEADERS,
+                )
+            )
+            await asyncio.wait_for(put_updated.wait(), timeout=5.0)
+            del_waiting_task = asyncio.create_task(
+                client.delete(f"/api/v1/posts/{post_put_first}", headers=OPERATOR_HEADERS)
+            )
+            await asyncio.sleep(0.15)
+            assert not del_waiting_task.done()
+            release_put_commit.set()
+
+            put_first_resp, del_second_resp = await asyncio.gather(put_first_task, del_waiting_task)
+        finally:
+            monkeypatch.setattr(posts_service, "update_post_row", orig_update_row)
+
+        assert put_first_resp.status_code == 200
+        assert put_first_resp.json()["version"] == 2
+        assert del_second_resp.status_code == 204
+        assert (await _fetch_outbox_events(ops_test_db_dsn, source_type="BOARD_POST", source_key=post_put_first)) == [
+            (1, "UPSERT"),
+            (2, "UPSERT"),
+            (2, "DELETE"),
+        ]
+
+
+@pytest.mark.asyncio
+async def test_policy_lock_reduction_nonblocking_delete_and_bidirectional_races(
+    migrated_test_db: str,
+    ops_test_db_dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """규정 비활성 행 무락 DELETE(404)와 POST-DELETE 양방향 EPQ·아웃박스 워터마크·조회 정합을 검증한다."""
+    del migrated_test_db
+    from app.ops.api.policies import service as policies_service
+
+    await seed_standard_identities(ops_test_db_dsn)
+    ops_app = create_app(
+        settings=make_ops_settings(ops_test_db_dsn),
+        open_db_pool=True,
+        open_redis=False,
+    )
+    async with (
+        ops_app.router.lifespan_context(ops_app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=ops_app), base_url="http://ops-test") as client,
+    ):
+        # 1. 비활성 규정 행에 별도 커넥션 FOR UPDATE 점유 중 DELETE는 무락 404 즉시 반환, 활성 규정은 블로킹
+        create_pol = await client.post(
+            "/api/v1/policies",
+            json={"doc_code": "POL-LOCK-NONBLOCK", "title": "v1", "content_md": "# v1"},
+            headers=OPERATOR_HEADERS,
+        )
+        assert create_pol.status_code == 201
+        assert (await client.delete("/api/v1/policies/POL-LOCK-NONBLOCK", headers=OPERATOR_HEADERS)).status_code == 204
+
+        async with await psycopg.AsyncConnection.connect(
+            ops_test_db_dsn, autocommit=False, prepare_threshold=None
+        ) as holder_conn:
+            async with holder_conn.cursor() as cur:
+                await cur.execute(
+                    "SELECT 1 FROM ops.policies WHERE doc_code = 'POL-LOCK-NONBLOCK' FOR UPDATE",
+                )
+                assert await cur.fetchone() == (1,)
+
+            inactive_del = await asyncio.wait_for(
+                client.delete("/api/v1/policies/POL-LOCK-NONBLOCK", headers=OPERATOR_HEADERS),
+                timeout=1.0,
+            )
+            assert inactive_del.status_code == 404
+            await holder_conn.commit()
+
+        # 재활성화 v2 후 GET /api/v1/policies 및 DB 헤더-리비전 버전 일치 확인 (오프바이원 방지)
+        reactivated = await client.post(
+            "/api/v1/policies",
+            json={"doc_code": "POL-LOCK-NONBLOCK", "title": "재활성화 v2", "content_md": "# v2"},
+            headers=OPERATOR_HEADERS,
+        )
+        assert reactivated.status_code == 201
+        assert reactivated.json()["version"] == 2
+
+        listed = (await client.get("/api/v1/policies")).json()
+        matched = next(item for item in listed if item["doc_code"] == "POL-LOCK-NONBLOCK")
+        assert matched["version"] == 2
+        assert matched["title"] == "재활성화 v2"
+
+        # 대조군: 활성 규정 행에 FOR UPDATE 점유 중 DELETE는 커밋 전까지 블로킹 후 204
+        async with await psycopg.AsyncConnection.connect(
+            ops_test_db_dsn, autocommit=False, prepare_threshold=None
+        ) as active_holder:
+            async with active_holder.cursor() as cur:
+                await cur.execute(
+                    "SELECT 1 FROM ops.policies WHERE doc_code = 'POL-LOCK-NONBLOCK' FOR UPDATE",
+                )
+                assert await cur.fetchone() == (1,)
+
+            active_del_task = asyncio.create_task(
+                client.delete("/api/v1/policies/POL-LOCK-NONBLOCK", headers=OPERATOR_HEADERS)
+            )
+            await asyncio.sleep(0.15)
+            assert not active_del_task.done()
+            await active_holder.commit()
+
+            active_del_resp = await asyncio.wait_for(active_del_task, timeout=5.0)
+            assert active_del_resp.status_code == 204
+
+        # 2. POST vs DELETE 방향 A: POST가 v1->v2 락 점유 중 DELETE 진입 -> EPQ로 v2 확인 후 (v2, DELETE) 발행
+        assert (
+            await client.post(
+                "/api/v1/policies",
+                json={"doc_code": "POL-PD-A", "title": "v1", "content_md": "# v1"},
+                headers=OPERATOR_HEADERS,
+            )
+        ).status_code == 201
+
+        orig_bump = policies_service.bump_existing_policy_version
+        post_bumped = asyncio.Event()
+        release_post = asyncio.Event()
+
+        async def _pause_after_bump(session: Any, *, doc_code: str, actor_user_id: UUID) -> Any:
+            bumped = await orig_bump(session, doc_code=doc_code, actor_user_id=actor_user_id)
+            if doc_code == "POL-PD-A" and bumped is not None:
+                post_bumped.set()
+                await asyncio.wait_for(release_post.wait(), timeout=5.0)
+            return bumped
+
+        monkeypatch.setattr(policies_service, "bump_existing_policy_version", _pause_after_bump)
+        try:
+            rev_task = asyncio.create_task(
+                client.post(
+                    "/api/v1/policies",
+                    json={"doc_code": "POL-PD-A", "title": "v2", "content_md": "# v2"},
+                    headers=OPERATOR_HEADERS,
+                )
+            )
+            await asyncio.wait_for(post_bumped.wait(), timeout=5.0)
+            del_task = asyncio.create_task(client.delete("/api/v1/policies/POL-PD-A", headers=OPERATOR_HEADERS))
+            await asyncio.sleep(0.15)
+            assert not del_task.done()
+            release_post.set()
+            rev_resp, del_resp = await asyncio.gather(rev_task, del_task)
+        finally:
+            monkeypatch.setattr(policies_service, "bump_existing_policy_version", orig_bump)
+
+        assert rev_resp.status_code == 201 and rev_resp.json()["version"] == 2
+        assert del_resp.status_code == 204
+        assert (await _fetch_outbox_events(ops_test_db_dsn, source_type="POLICY_DOC", source_key="POL-PD-A")) == [
+            (1, "UPSERT"),
+            (2, "UPSERT"),
+            (2, "DELETE"),
+        ]
+
+        # 3. POST vs DELETE 방향 B: DELETE가 v1 락 점유 중 POST 진입 -> DELETE 커밋 후 POST가 v2 재활성화
+        assert (
+            await client.post(
+                "/api/v1/policies",
+                json={"doc_code": "POL-PD-B", "title": "v1", "content_md": "# v1"},
+                headers=OPERATOR_HEADERS,
+            )
+        ).status_code == 201
+
+        orig_lock_active = policies_service.lock_active_policy_by_code
+        del_locked = asyncio.Event()
+        release_del = asyncio.Event()
+
+        async def _pause_after_lock(session: Any, doc_code: str) -> Any:
+            locked = await orig_lock_active(session, doc_code)
+            if doc_code == "POL-PD-B" and locked is not None:
+                del_locked.set()
+                await asyncio.wait_for(release_del.wait(), timeout=5.0)
+            return locked
+
+        monkeypatch.setattr(policies_service, "lock_active_policy_by_code", _pause_after_lock)
+        try:
+            del_first_task = asyncio.create_task(client.delete("/api/v1/policies/POL-PD-B", headers=OPERATOR_HEADERS))
+            await asyncio.wait_for(del_locked.wait(), timeout=5.0)
+            post_second_task = asyncio.create_task(
+                client.post(
+                    "/api/v1/policies",
+                    json={"doc_code": "POL-PD-B", "title": "재활성화 v2", "content_md": "# v2"},
+                    headers=OPERATOR_HEADERS,
+                )
+            )
+            await asyncio.sleep(0.15)
+            assert not post_second_task.done()
+            release_del.set()
+            del_first_resp, post_second_resp = await asyncio.gather(del_first_task, post_second_task)
+        finally:
+            monkeypatch.setattr(policies_service, "lock_active_policy_by_code", orig_lock_active)
+
+        assert del_first_resp.status_code == 204
+        assert post_second_resp.status_code == 201 and post_second_resp.json()["version"] == 2
+        listed_after = (await client.get("/api/v1/policies")).json()
+        pol_b = next(item for item in listed_after if item["doc_code"] == "POL-PD-B")
+        assert pol_b["version"] == 2 and pol_b["title"] == "재활성화 v2"
+        assert (await _fetch_outbox_events(ops_test_db_dsn, source_type="POLICY_DOC", source_key="POL-PD-B")) == [
+            (1, "UPSERT"),
+            (1, "DELETE"),
+            (2, "UPSERT"),
+        ]

@@ -72,15 +72,18 @@ ROUTER  | 201 반환
 ```text
 ROUTER  | 단명 세션 사용자 조회 · OPERATOR 권한 확인 (미등록 401 · 비활성 또는 비운영자 403)
 SERVICE | DB 트랜잭션:
-REPO    |   활성 게시글 조회 (deleted_at IS NULL, FOR UPDATE)
-        |     없음 → 404
-SERVICE |   요청 버전 != DB 버전 → 409 version_conflict
+REPO    |   활성 게시글 조회 (deleted_at IS NULL, 무락)
+SERVICE |     없음 → 404
+        |   요청 버전 != DB 버전 → 409 version_conflict
 REPO    |   부서 변경 지정 시 활성 부서 조회 (미지정 시 기존 부서 유지)
 SERVICE |     미존재 또는 비활성 부서 → 422 invalid_department
         |   부서 한글명 기반 본문 해시 계산 · 이벤트 크기 상한 초과 → 413
-REPO    |   조건부 UPDATE + 버전 증가 + 수정자 FK 갱신
-        |     동시 충돌 → 409 version_conflict
-        |   아웃박스 생성 (UPSERT · DB DEFAULT NOW)
+REPO    |   조건부 UPDATE + 버전 증가 + 수정자 FK 갱신 (PG 행 락 획득)
+SERVICE |   if 갱신 0건 (동시 경합):
+REPO    |     활성 게시글 존재 재확인 (deleted_at IS NULL)
+SERVICE |       없음 → 404
+        |       있음 → 409 version_conflict
+REPO    |   아웃박스 생성 (UPSERT · DB DEFAULT NOW)
 ROUTER  | 200 반환
 ```
 
@@ -122,15 +125,13 @@ SERVICE | 본문 크기 상한 초과 → 413
         | 본문 해시 계산 · 시행일 기본값 보정
 
 SERVICE | DB 트랜잭션 (0-SAVEPOINT 행 락 직렬화):
-REPO    |   ops.policies 행 잠금 조회 (doc_code, FOR UPDATE)
-SERVICE |   if 기존 규정 없음 (최초 생성):
+REPO    |   ops.policies 기존 규정 버전 원자적 증가 (doc_code, UPDATE RETURNING, FOR NO KEY UPDATE)
+SERVICE |   if 반환 0건 (최초 생성):
 REPO    |     ops.policies 투기적 삽입 (latest_version=1, current_version=1, ON CONFLICT DO NOTHING RETURNING)
 SERVICE |       반환 0건 (동시 최초 생성 경합 패자) → 409 version_conflict
 REPO    |     ops.policy_revisions v1 삽입
 SERVICE |   else (기존 규정 개정 또는 재활성화):
-        |     다음 버전 계산 (latest_version + 1)
-REPO    |     ops.policy_revisions 새 리비전 삽입
-        |     ops.policies 버전 갱신 (latest_version, current_version)
+REPO    |     ops.policy_revisions 새 리비전 삽입 (반환된 latest_version 사용)
 REPO    |   아웃박스 생성 (UPSERT · DB DEFAULT NOW)
 ROUTER  | 201 반환
 ```
@@ -143,8 +144,8 @@ ROUTER  | 201 반환
 ```text
 ROUTER  | 단명 세션 사용자 조회 · OPERATOR 권한 확인 (미등록 401 · 비활성 또는 비운영자 403)
 SERVICE | DB 트랜잭션:
-REPO    |   ops.policies 행 잠금 조회 (doc_code, FOR UPDATE)
-SERVICE |     없음 또는 current_version IS NULL → 404
+REPO    |   ops.policies 활성 행 잠금 조회 (doc_code, current_version IS NOT NULL, FOR NO KEY UPDATE)
+SERVICE |     없음 → 404
 REPO    |   ops.policies 비활성화 (current_version = NULL, latest_version 유지)
         |   아웃박스 생성 (DELETE · source_version = 비활성화 직전 current_version)
 ROUTER  | 204 반환

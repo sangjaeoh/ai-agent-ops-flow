@@ -31,10 +31,15 @@ class ActivePolicyRow:
 
 
 @dataclass(frozen=True, slots=True)
-class LockedPolicyRow:
+class BumpedPolicyRow:
     id: UUID
-    latest_version: int
-    current_version: int | None
+    version: int
+
+
+@dataclass(frozen=True, slots=True)
+class ActivePolicyLockRow:
+    id: UUID
+    current_version: int
 
 
 async def fetch_active_policies(
@@ -88,20 +93,44 @@ async def fetch_active_policies(
     ]
 
 
-async def lock_policy_by_code(session: AsyncSession, doc_code: str) -> LockedPolicyRow | None:
+async def bump_existing_policy_version(
+    session: AsyncSession,
+    *,
+    doc_code: str,
+    actor_user_id: UUID,
+) -> BumpedPolicyRow | None:
     row = (
         await session.execute(
-            select(Policy.id, Policy.latest_version, Policy.current_version)
+            update(Policy)
             .where(Policy.doc_code == doc_code)
-            .with_for_update()
+            .values(
+                latest_version=Policy.latest_version + 1,
+                current_version=Policy.latest_version + 1,
+                updated_by_user_id=actor_user_id,
+                updated_at=func.now(),
+            )
+            .returning(Policy.id, Policy.latest_version)
         )
     ).one_or_none()
     if row is None:
         return None
-    return LockedPolicyRow(
+    return BumpedPolicyRow(id=row.id, version=int(row.latest_version))
+
+
+async def lock_active_policy_by_code(session: AsyncSession, doc_code: str) -> ActivePolicyLockRow | None:
+    # WHY: 키 컬럼(id, doc_code)을 수정하지 않으므로 key_share=True(PostgreSQL FOR NO KEY UPDATE)로 불필요한 FK 락 차단을 피한다.
+    row = (
+        await session.execute(
+            select(Policy.id, Policy.current_version)
+            .where(Policy.doc_code == doc_code, Policy.current_version.is_not(None))
+            .with_for_update(key_share=True)
+        )
+    ).one_or_none()
+    if row is None or row.current_version is None:
+        return None
+    return ActivePolicyLockRow(
         id=row.id,
-        latest_version=int(row.latest_version),
-        current_version=int(row.current_version) if row.current_version is not None else None,
+        current_version=int(row.current_version),
     )
 
 
@@ -127,25 +156,6 @@ async def try_insert_initial_policy(
         .returning(Policy.id)
     )
     return (await session.execute(stmt)).scalar_one_or_none()
-
-
-async def advance_policy_version(
-    session: AsyncSession,
-    *,
-    policy_id: UUID,
-    next_version: int,
-    actor_user_id: UUID,
-) -> None:
-    await session.execute(
-        update(Policy)
-        .where(Policy.id == policy_id)
-        .values(
-            latest_version=next_version,
-            current_version=next_version,
-            updated_by_user_id=actor_user_id,
-            updated_at=func.now(),
-        )
-    )
 
 
 async def insert_policy_revision(

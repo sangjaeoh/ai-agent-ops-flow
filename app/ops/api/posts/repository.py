@@ -33,7 +33,7 @@ class PostWithDepartmentRow:
 
 
 @dataclass(frozen=True, slots=True)
-class LockedPostRow:
+class ActivePostSnapshot:
     id: UUID
     version: int
     department_id: UUID
@@ -136,7 +136,7 @@ async def insert_post(
     return inserted
 
 
-async def lock_active_post(session: AsyncSession, post_id: UUID) -> LockedPostRow | None:
+async def fetch_active_post(session: AsyncSession, post_id: UUID) -> ActivePostSnapshot | None:
     row = (
         await session.execute(
             select(
@@ -148,18 +148,24 @@ async def lock_active_post(session: AsyncSession, post_id: UUID) -> LockedPostRo
             )
             .join(Department, Department.id == BoardPost.department_id)
             .where(BoardPost.id == post_id, BoardPost.deleted_at.is_(None))
-            .with_for_update(of=BoardPost)
         )
     ).one_or_none()
     if row is None:
         return None
-    return LockedPostRow(
+    return ActivePostSnapshot(
         id=row.id,
         version=int(row.version),
         department_id=row.department_id,
         dept_code=str(row.dept_code),
         department_name=str(row.department_name),
     )
+
+
+async def exists_active_post(session: AsyncSession, post_id: UUID) -> bool:
+    found_id = (
+        await session.execute(select(BoardPost.id).where(BoardPost.id == post_id, BoardPost.deleted_at.is_(None)))
+    ).scalar_one_or_none()
+    return found_id is not None
 
 
 async def update_post_row(
