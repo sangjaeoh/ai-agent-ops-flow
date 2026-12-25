@@ -1,6 +1,6 @@
 """공용 psycopg_pool 팩토리.
 
-런타임에서는 LangGraph 체크포인터(ADR-5)만 사용하며, `create_ops_pool` · `create_knowledge_pool`은 통합 테스트 전용이다.
+런타임에서는 LangGraph 체크포인터(ADR-5)만 사용하며, `create_ops_pool` · `create_knowledge_pool` · `check_db_health`는 테스트 전용이다.
 """
 
 from __future__ import annotations
@@ -36,7 +36,6 @@ def create_ops_pool(
     max_size: int = 6,
     timeout: float = DEFAULT_POOL_TIMEOUT_SEC,
 ) -> AsyncConnectionPool[Any]:
-    # 통합 테스트 전용 풀. 런타임 ops 서비스는 SQLAlchemy Async 엔진을 사용한다.
     return AsyncConnectionPool(
         conninfo=dsn,
         min_size=min_size,
@@ -84,7 +83,6 @@ def create_knowledge_pool(
     max_size: int = 6,
     timeout: float = DEFAULT_POOL_TIMEOUT_SEC,
 ) -> AsyncConnectionPool[Any]:
-    # 통합 테스트 전용 풀. 런타임 knowledge 서비스(index-worker·knowledge-api)는 SQLAlchemy Async 엔진을 사용한다.
     return AsyncConnectionPool(
         conninfo=dsn,
         min_size=min_size,

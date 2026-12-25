@@ -1,23 +1,15 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any
 
 from shared.contracts.retrieval import SearchItem, SearchResponse
 
 
-def normalize_doc_key(item: SearchItem | dict[str, Any]) -> str:
-    if isinstance(item, SearchItem):
-        source_type = str(item.source_type)
-        doc_key = item.doc_key
-        source_key = item.source_key
-        metadata: dict[str, Any] = item.metadata or {}
-    else:
-        source_type = str(item.get("source_type") or "")
-        doc_key = str(item.get("doc_key") or "")
-        source_key = str(item.get("source_key") or "")
-        raw_meta = item.get("metadata")
-        metadata = raw_meta if isinstance(raw_meta, dict) else {}
+def normalize_doc_key(item: SearchItem) -> str:
+    source_type = str(item.source_type)
+    doc_key = item.doc_key
+    source_key = item.source_key
+    metadata = item.metadata or {}
 
     doc_key_clean = doc_key.strip()
     if source_type == "POLICY_DOC" or doc_key_clean.startswith("policy:"):
@@ -41,7 +33,6 @@ def normalize_doc_key(item: SearchItem | dict[str, Any]) -> str:
 
 
 def to_scoring_doc_key(doc_key: str, alias_to_uuid: Mapping[str, str] | None = None) -> str:
-    """Resolve post:<eval_alias> to post:<uuid> for UUID-based retrieval scoring."""
     if not alias_to_uuid or not doc_key.startswith("post:"):
         return doc_key
     suffix = doc_key.split(":", 1)[1].strip()
@@ -50,7 +41,6 @@ def to_scoring_doc_key(doc_key: str, alias_to_uuid: Mapping[str, str] | None = N
 
 
 def to_display_doc_key(doc_key: str, uuid_to_alias: Mapping[str, str] | None = None) -> str:
-    """Restore post:<uuid> to post:<eval_alias> for human-readable benchmark details."""
     if not uuid_to_alias or not doc_key.startswith("post:"):
         return doc_key
     suffix = doc_key.split(":", 1)[1].strip()
@@ -95,14 +85,11 @@ def compute_mrr(
     return 0.0
 
 
-def is_abstained_response(response: SearchResponse | dict[str, Any]) -> bool:
-    if isinstance(response, SearchResponse):
-        return bool(response.abstained or response.signal == "NO_RELEVANT_DOCUMENTS" or len(response.items) == 0)
-    items = response.get("items") or []
-    return bool(response.get("abstained") or response.get("signal") == "NO_RELEVANT_DOCUMENTS" or len(items) == 0)
+def is_abstained_response(response: SearchResponse) -> bool:
+    return bool(response.abstained or response.signal == "NO_RELEVANT_DOCUMENTS" or len(response.items) == 0)
 
 
-def compute_negative_abstention_rate(responses: Sequence[SearchResponse | dict[str, Any]]) -> float:
+def compute_negative_abstention_rate(responses: Sequence[SearchResponse]) -> float:
     if not responses:
         return 0.0
     abstained_count = sum(1 for res in responses if is_abstained_response(res))

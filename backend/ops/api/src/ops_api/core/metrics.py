@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from fastapi import Request
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
@@ -110,9 +109,8 @@ class MetricsRegistry:
         return generate_latest(self.registry), CONTENT_TYPE_LATEST
 
 
-def normalize_route_path(request_or_scope: Request | Mapping[str, Any]) -> str:
+def normalize_route_path(scope: Mapping[str, Any]) -> str:
     # 라벨 카디널리티 폭증을 막기 위해 FastAPI 라우트 템플릿으로 정규화한다.
-    scope = request_or_scope.scope if isinstance(request_or_scope, Request) else request_or_scope
     route = scope.get("route")
     template = getattr(route, "path", None)
     if isinstance(template, str) and template:

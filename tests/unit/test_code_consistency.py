@@ -15,7 +15,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _INITIAL_MIGRATION_REL = "db/migrations/src/db_migrations/versions/0001_v0_1_0_initial.py"
-_INITIAL_MIGRATION_SHA256 = "7463ee7b68bd9993ab253beb23d80974f4c3eae566e276ad87b55ffa5047cc1c"
+_INITIAL_MIGRATION_SHA256 = "4f96336354339c523e47cd409da24fc7c640427030409759f7be6bb9ff8d3022"
 _FORBIDDEN_UNIT_SKIP_MARKERS: frozenset[str] = frozenset({"skip", "skipif", "xfail"})
 _FORBIDDEN_UNIT_SKIP_CALLS: frozenset[str] = frozenset({"skip", "xfail"})
 
@@ -359,7 +359,6 @@ def _normalize_http_methods(raw_methods: Iterable[str] | None) -> set[str]:
 
 def _collect_fastapi_routes(routes: Iterable[Any], *, prefix: str = "") -> set[tuple[str, str]]:
     from fastapi.routing import APIRoute
-    from fastapi.staticfiles import StaticFiles
     from starlette.routing import Mount, Route
 
     found: set[tuple[str, str]] = set()
@@ -373,7 +372,7 @@ def _collect_fastapi_routes(routes: Iterable[Any], *, prefix: str = "") -> set[t
                     full_path = _join_route_path(prefix, str(ctx_path))
                     if full_path not in _FASTAPI_BUILTIN_DOC_PATHS:
                         found.update((m, full_path) for m in _normalize_http_methods(orig.methods))
-                elif isinstance(orig, Mount) and not isinstance(orig.app, StaticFiles):
+                elif isinstance(orig, Mount):
                     found.update(_collect_fastapi_routes(orig.routes, prefix=_join_route_path(prefix, str(ctx_path))))
             continue
 
@@ -381,7 +380,7 @@ def _collect_fastapi_routes(routes: Iterable[Any], *, prefix: str = "") -> set[t
             full_path = _join_route_path(prefix, route.path)
             if full_path not in _FASTAPI_BUILTIN_DOC_PATHS:
                 found.update((m, full_path) for m in _normalize_http_methods(route.methods))
-        elif isinstance(route, Mount) and not isinstance(route.app, StaticFiles):
+        elif isinstance(route, Mount):
             found.update(_collect_fastapi_routes(route.routes, prefix=_join_route_path(prefix, route.path)))
     return found
 

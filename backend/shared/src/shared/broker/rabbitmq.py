@@ -90,7 +90,7 @@ def decide_consumer_failure_action(exc: Exception, ctx: DeliveryContext) -> Cons
 
 
 def _load_aio_pika() -> Any:
-    # api 프로세스 sys.modules 오염을 막기 위해 지연 임포트한다.
+    # ops-api·knowledge-api 프로세스 sys.modules 오염을 막기 위해 지연 임포트한다.
     import aio_pika
 
     return aio_pika

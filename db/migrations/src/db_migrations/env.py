@@ -29,16 +29,12 @@ EXCLUDED_OPS_TABLES: frozenset[str] = frozenset(
         "checkpoint_blobs",
         "checkpoint_writes",
         "checkpoint_migrations",
-        "store",
-        "store_migrations",
-        "store_vectors",
-        "vector_migrations",
         "v_active_board_posts",
         "v_active_policies",
         "v_employee_ops_profile",
     }
 )
-EXCLUDED_OPS_PREFIXES: tuple[str, ...] = ("checkpoint_", "store_", "v_")
+EXCLUDED_OPS_PREFIXES: tuple[str, ...] = ("checkpoint_", "v_")
 
 
 def _is_excluded_ops_table(name: str | None) -> bool:

@@ -22,7 +22,6 @@ from shared.http.schemas import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, compute_page_m
 
 
 def sanitize_sync_error_code(raw: str | None) -> SyncErrorCode | None:
-    # 외부 응답에는 표준 오류 코드만 노출한다.
     if raw is None:
         return None
     cleaned = raw.strip()

@@ -890,25 +890,11 @@ class TestApiImportIsolation:
         ]
         assert violations == [], f"SRP layering boundary violations detected: {violations}"
 
-    def test_workspace_members_zero_byte_inits_and_no_legacy_paths(self) -> None:
-        """구 경로 완전 제거, uv workspace 멤버 정합 및 모든 패키지 `__init__.py` 0바이트 규칙을 검증한다."""
+    def test_workspace_members_and_zero_byte_inits(self) -> None:
         pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         ws = pyproject["tool"]["uv"]["workspace"]
         assert tuple(ws["members"]) == EXPECTED_WORKSPACE_MEMBERS
         assert tuple(ws["exclude"]) == ("backend/ops/mcp",)
-
-        legacy_paths = (
-            "app",
-            "mcp_server",
-            "migrations",
-            "scripts",
-            "docker",
-            "web",
-            "Dockerfile",
-            "alembic.ini",
-        )
-        existing_legacy = [rel for rel in legacy_paths if (REPO_ROOT / rel).exists()]
-        assert existing_legacy == [], f"Legacy paths still exist: {existing_legacy}"
 
         non_empty_inits: list[str] = []
         for root_name in ("backend", "db/migrations/src", "tools"):

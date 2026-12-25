@@ -33,7 +33,6 @@ from ops_api.chat.agent.nodes.tool_execution import make_approval_id
 from ops_api.chat.schemas import ChatResumeRequest, ChatStreamRequest
 from ops_api.chat.service import ChatService
 from ops_api.chat.sse import GraphStreamTranslator, create_sse_stream_response
-from ops_api.chat.sse_protocol import LockReleasingStreamingResponse
 from ops_api.core.auth import get_current_user
 from ops_api.core.runtime import OpsRuntime
 from ops_api.domain.identity import ActorRole, CurrentUser, EmploymentStatus
@@ -80,7 +79,7 @@ class TestStreamableNodesAndFiltering:
     def test_streamable_nodes_and_text_extraction_guards(self) -> None:
         chunk = AIMessageChunk(content="hello")
         assert STREAMABLE_NODES == frozenset({"agent_reasoner", "finalize_turn"})
-        for blocked in ("prepare_turn", "execute_read_tools", "execute_write_tool", "intent_router", None):
+        for blocked in ("prepare_turn", "execute_read_tools", "execute_write_tool", "unknown_node", None):
             assert should_stream_chunk(blocked, chunk) == ""
         for allowed in ("agent_reasoner", "finalize_turn"):
             assert should_stream_chunk(allowed, chunk) == "hello"
@@ -242,7 +241,6 @@ class TestChatSseStreamingAndErrors:
         assert upsert_calls == [{"thread_id": done_thread_uuid, "user_id": user.id, "title": "경비 규정 알려줘"}]
         assert touch_calls == [{"thread_id": done_thread_uuid, "user_id": user.id}]
         assert len(audit_calls) == 2
-        assert all("route" not in call for call in audit_calls)
 
     @pytest.mark.parametrize("fail_on", ["start", "mid_stream"])
     async def test_asgi_24_disconnect_oserror_releases_thread_lock_once(self, fail_on: str) -> None:
@@ -610,7 +608,6 @@ class TestChatSseStreamingAndErrors:
         )
         translator.final_assistant_text = "다른 문자열"
         assert translator.assistant_content == "최종 답변"
-        assert LockReleasingStreamingResponse is not None
 
     async def test_rag_sync_status_service_releases_db_before_http_and_fails_open(
         self,
@@ -737,7 +734,6 @@ class TestChatSseStreamingAndErrors:
             assert len(history.items) == 2
             assert history.items[0].role == "user"
             assert history.items[0].content == "경비 규정 알려줘"
-            assert not hasattr(history.items[0], "route")
             assert history.items[1].role == "assistant"
             assert history.items[1].latency_ms == 420
             assert [s.model_dump() for s in history.items[1].sources_json] == [snap_dict]

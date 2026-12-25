@@ -1,4 +1,4 @@
-"""ops 도메인 핵심 SQLAlchemy ORM 엔티티 모델 8종.
+"""ops 도메인 핵심 SQLAlchemy ORM 엔티티 모델.
 
 `ops_outbox_publisher`가 아웃박스(`ops_common.models.outbox`)만 참조하고 업무 엔티티는 임포트하지 않도록 분리한 모듈.
 """

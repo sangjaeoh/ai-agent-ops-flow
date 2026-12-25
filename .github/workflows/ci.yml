@@ -71,7 +71,7 @@ jobs:
       - name: Start Postgres, Redis, and RabbitMQ via Docker Compose
         env:
           APP_ENV: local
-        run: docker compose up -d --build --wait postgres redis rabbitmq
+        run: docker compose up -d --wait postgres redis rabbitmq
 
       - name: Wait for Postgres ops_flow_test TCP readiness
         run: |

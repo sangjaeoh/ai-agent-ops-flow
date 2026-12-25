@@ -55,12 +55,10 @@
   --color-ink-faint: #71717a;
   --color-ink-zero: #a1a1aa;
 
-  --color-ok-dot: #16a34a;
   --color-ok-text: #15803d;
   --color-ok-bg: #f0fdf4;
   --color-ok-border: #bbf7d0;
 
-  --color-warn-dot: #d97706;
   --color-warn-text: #b45309;
   --color-warn-bg: #fffbeb;
   --color-warn-border: #fde68a;
@@ -69,7 +67,6 @@
   --color-danger-text: #dc2626;
   --color-danger-text-strong: #b91c1c;
   --color-danger-bg: #fef2f2;
-  --color-danger-row-bg: #fff5f5;
   --color-danger-border: #fecaca;
   --color-danger-solid: #dc2626;
   --color-danger-solid-hover: #b91c1c;
@@ -81,17 +78,13 @@
   --bg-surface: #ffffff;
   --bg-subtle: #f4f4f5;
   --bg-nav-active: #eaecef;
-  --bg-hover: #f0f1f3;
   --bg-recessed: #fafafa;
 
   --border: #e5e7eb;
   --border-subtle: #f0f0f2;
   --border-strong: #d4d4d8;
-  --border-focus: #18181b;
 
   --ink: #18181b;
-  --ink-hover: #27272a;
-  --ink-secondary: #3f3f46;
   --ink-muted: #52525b;
   --ink-subtle: #6b7280;
   --ink-faint: #71717a;
@@ -99,31 +92,17 @@
   --on-ink: #ffffff;
 
   --ok-dot: #16a34a;
-  --ok-text: #15803d;
-  --ok-bg: #f0fdf4;
-  --ok-border: #bbf7d0;
-
   --warn-dot: #d97706;
-  --warn-text: #b45309;
-  --warn-bg: #fffbeb;
-  --warn-border: #fde68a;
-
   --danger-dot: #dc2626;
-  --danger-text: #dc2626;
-  --danger-text-strong: #b91c1c;
   --danger-bg: #fef2f2;
   --danger-row-bg: #fff5f5;
-  --danger-border: #fecaca;
-  --danger-solid: #dc2626;
-  --danger-solid-hover: #b91c1c;
 
   --focus-ring: #18181b;
   --backdrop-scrim: rgba(24, 24, 27, 0.32);
-  --shadow-subtle: 0 1px 3px rgba(24, 24, 27, 0.04), 0 1px 2px rgba(24, 24, 27, 0.03);
-  --shadow-card: 0 2px 10px rgba(24, 24, 27, 0.05);
   --shadow-popover: 0 10px 30px rgba(24, 24, 27, 0.1), 0 2px 6px rgba(24, 24, 27, 0.04);
   --shadow-dialog: 0 20px 48px rgba(24, 24, 27, 0.16);
 
+  /* WHY: overrides Tailwind v4 @layer theme --radius-* tokens consumed by rounded-* utilities */
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -220,9 +199,6 @@
   background: var(--danger-dot);
 }
 
-/* ======================================================
-   APP SHELL (232px Rail + 48px Topbar)
-   ====================================================== */
 .app-shell {
   display: grid;
   grid-template-columns: var(--rail-width) minmax(0, 1fr);
@@ -272,7 +248,6 @@
   gap: 0.75rem;
 }
 
-/* Native Popover Anchor Positioning + Progressive Enhancement Fallback */
 .profile-trigger-anchor {
   anchor-name: --profile-trigger;
 }
@@ -295,7 +270,7 @@
   transition-behavior: allow-discrete;
 }
 
-.profile-popover:is(:popover-open, .\:popover-open) {
+.profile-popover:popover-open {
   display: flex;
   flex-direction: column;
   opacity: 1;
@@ -343,7 +318,6 @@
   }
 }
 
-/* Native Modal Dialog — Modern Web Guidance scroll containment */
 dialog.confirm-dialog {
   padding: 0;
   margin: auto;
@@ -410,9 +384,6 @@ dialog[open]::backdrop {
   }
 }
 
-/* ======================================================
-   EDITORIAL MARKDOWN BODY
-   ====================================================== */
 .md-body > *:first-child {
   margin-block-start: 0;
 }
@@ -543,9 +514,6 @@ dialog[open]::backdrop {
   border-block-end: 0;
 }
 
-/* ======================================================
-   CHAT LAYOUT
-   ====================================================== */
 .chat-layout {
   flex: 1;
   display: flex;
@@ -578,9 +546,6 @@ dialog[open]::backdrop {
   display: none;
 }
 
-/* ======================================================
-   UNIFIED MASTER-DETAIL SPLIT (Posts & Policies)
-   ====================================================== */
 .split-workspace {
   flex: 1;
   display: grid;
@@ -608,7 +573,6 @@ dialog[open]::backdrop {
   }
 
   .split-workspace[data-detail-open="false"] .pane-toolbar,
-  .split-workspace[data-detail-open="false"] .pane-banner-slot,
   .split-workspace[data-detail-open="false"] .pagination-bar {
     inline-size: min(calc(100% - 3.5rem), 58.5rem);
     margin-inline: auto;
@@ -665,7 +629,6 @@ dialog[open]::backdrop {
   flex: none;
 }
 
-/* Container-Aware Hairline Data Table */
 .table-scroll {
   flex: 1;
   min-block-size: 0;
@@ -786,7 +749,6 @@ table.hairline-table td.cell-title {
   background: var(--danger-bg) !important;
 }
 
-/* Container Query Responsive Stacked Table (< 460px) */
 @container (width < 460px) {
   table.hairline-table,
   table.hairline-table tbody,
@@ -844,9 +806,6 @@ table.hairline-table td.cell-title {
   display: none;
 }
 
-/* ======================================================
-   RESPONSIVE BREAKPOINTS (<= 1024px, <= 960px, <= 640px)
-   ====================================================== */
 @media (max-width: 1024px) {
   .split-workspace {
     grid-template-columns: minmax(0, 1fr);

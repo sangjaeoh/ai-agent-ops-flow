@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { usePathname, useSelectedLayoutSegments } from "next/navigation";
+import { useSelectedLayoutSegments } from "next/navigation";
 import { useGuardedRouter } from "@/providers/navigation-guard-provider";
 
 export interface MasterDetailShellProps {
@@ -16,14 +16,12 @@ export function MasterDetailShell({
   detailPane,
 }: MasterDetailShellProps) {
   const segments = useSelectedLayoutSegments();
-  const pathname = usePathname();
   const guardedRouter = useGuardedRouter();
 
   const detailOpen = segments.length > 0;
   const isEditOrCreate =
     segments[0] === "new" || segments[segments.length - 1] === "edit";
 
-  // Escape closes read/preview detail pane when no modal/popover/input is active.
   React.useEffect(() => {
     if (!detailOpen || isEditOrCreate) {
       return;
@@ -47,7 +45,7 @@ export function MasterDetailShell({
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [detailOpen, isEditOrCreate, basePath, pathname, guardedRouter]);
+  }, [detailOpen, isEditOrCreate, basePath, guardedRouter]);
 
   return (
     <div

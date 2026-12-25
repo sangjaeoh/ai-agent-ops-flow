@@ -10,7 +10,6 @@ from ops_api.core.validators import reject_nul_char, require_non_blank, strip_no
 from shared.http.schemas import BaseRequest, BaseResponse, CursorPageRequest, CursorPageResponse
 
 DEFAULT_THREAD_LIST_LIMIT = 20
-MAX_THREAD_LIST_LIMIT = 100
 DEFAULT_HISTORY_LIST_LIMIT = 100
 MAX_HISTORY_LIST_LIMIT = 500
 

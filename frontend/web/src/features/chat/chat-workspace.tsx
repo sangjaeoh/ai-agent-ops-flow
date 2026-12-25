@@ -266,7 +266,6 @@ export function ChatWorkspace() {
     }
   }, [effectiveVisitEpoch, activeAbortControllerRef, setIsStreaming]);
 
-  // Abort any in-flight SSE stream and clear in-memory HITL lock when leaving /chat/*
   React.useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -283,7 +282,6 @@ export function ChatWorkspace() {
     return `msg-${msgSeqRef.current}`;
   };
 
-  // Reactive sessionStorage read for pending HITL card restored across F5 reload (SSR-safe)
   const hitlStorageKey =
     routeThreadId && activeUserKey
       ? `${PENDING_HITL_SESSION_PREFIX}${activeUserKey}:${routeThreadId}`
@@ -355,14 +353,12 @@ export function ChatWorkspace() {
     }
   }, [historyPageCount]);
 
-  // Focus composer when requested by "새 대화"
   React.useEffect(() => {
     if (chatResetSignal.focusComposer && chatResetSignal.seq > 0) {
       window.requestAnimationFrame(() => composerInputRef.current?.focus());
     }
   }, [chatResetSignal.seq, chatResetSignal.focusComposer]);
 
-  // Sync topbar active thread meta when navigating between threads
   const historyData = historyQuery.data;
   React.useEffect(() => {
     if (!routeThreadId) {
@@ -404,7 +400,6 @@ export function ChatWorkspace() {
     scrollToBottom,
   ]);
 
-  // Keep ConsoleSession pendingHitl synced to current route thread (restore on F5, drop stale cross-thread lock)
   React.useEffect(() => {
     if (isStreaming) {
       return;

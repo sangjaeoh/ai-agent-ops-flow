@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
@@ -11,8 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ops_common.models.entities import ChatAuditLog, ChatThread
 from shared.contracts.ids import new_uuidv7
-
-logger = logging.getLogger(__name__)
 
 DEFAULT_LIST_LIMIT = 100
 MAX_LIST_LIMIT = 500

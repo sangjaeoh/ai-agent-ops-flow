@@ -42,8 +42,14 @@ def _format_failed_queries_section(ret: dict[str, Any]) -> list[str]:
 
 
 def _format_retrieval_section(ret: dict[str, Any]) -> list[str]:
+    query_count = ret.get("golden_set_size") or len(ret["modes"]["hybrid_rerank"].get("queries") or [])
+    header_suffix = (
+        f" ({query_count}-Query {len(REQUIRED_BUCKETS)}-Bucket Golden Set)"
+        if query_count
+        else f" ({len(REQUIRED_BUCKETS)}-Bucket Golden Set)"
+    )
     lines = [
-        "\n[1] Hybrid RAG 3-Mode Retrieval Comparison (20-Query 5-Bucket Golden Set)",
+        f"\nHybrid RAG 3-Mode Retrieval Comparison{header_suffix}",
         "-" * 84,
         f"{'Mode':<16} {'Hit@5':>8} {'MRR':>8} {'Neg.Abst':>10} {'MultiDocAll':>12} {'AvgLat(ms)':>12}",
         "-" * 84,
@@ -89,8 +95,7 @@ def format_report_text(report: dict[str, Any]) -> str:
         f"ai-agent-ops-flow {APP_VERSION_SHORT} Hybrid RAG Retrieval Benchmark Report",
         "=" * 84,
     ]
-    if "retrieval" in report:
-        lines.extend(_format_retrieval_section(report["retrieval"]))
+    lines.extend(_format_retrieval_section(report["retrieval"]))
     lines.extend(
         [
             "\n" + "=" * 84,

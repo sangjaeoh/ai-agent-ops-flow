@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
+import sys
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -12,7 +14,7 @@ import pytest
 from shared.contracts.enums import RetrievalSignal, SearchMode, SourceType
 from shared.contracts.ids import new_uuidv7
 from shared.contracts.retrieval import SearchItem, SearchResponse
-from tools.eval_benchmark import (
+from tools.eval.config import (
     DEFAULT_GOLDEN_SET_PATH,
     DEFAULT_SEED_POSTS_PATH,
     HYBRID_HIT_AT_5_MIN_RATE,
@@ -22,25 +24,28 @@ from tools.eval_benchmark import (
     SEARCH_MODES,
     GoldenQuery,
     _BenchmarkEnvSettings,
+    load_golden_set,
+    load_post_alias_maps,
+    resolve_retrieval_url,
+    validate_golden_set_aliases,
+)
+from tools.eval.metrics import (
     compute_all_expected_hit_at_k,
     compute_hit_at_k,
     compute_mrr,
     compute_negative_abstention_rate,
-    evaluate_retrieval_gates,
-    format_report_text,
     is_abstained_response,
-    load_golden_set,
-    load_post_alias_maps,
-    main,
     normalize_doc_key,
-    resolve_retrieval_url,
-    run_retrieval_benchmark,
-    run_retrieval_benchmarks,
-    summarize_retrieval_mode,
     to_display_doc_key,
     to_scoring_doc_key,
-    validate_golden_set_aliases,
 )
+from tools.eval.report import format_report_text
+from tools.eval.retrieval import (
+    evaluate_retrieval_gates,
+    run_retrieval_benchmark,
+    summarize_retrieval_mode,
+)
+from tools.eval.runner import main, run_retrieval_benchmarks
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 SEED_DIR = ROOT_DIR / "data" / "seed"
@@ -94,14 +99,12 @@ class TestRagEvalBenchmark:
         assert len(uuid_to_title) == 15
         validate_golden_set_aliases(queries, alias_to_uuid)
 
-        # Verify posts.json uses monotonic RFC 9562 UUIDv7 IDs and eval_alias (no seed_key)
         posts = json.loads((SEED_DIR / "posts.json").read_text(encoding="utf-8"))
         post_uuids = [UUID(p["id"]) for p in posts]
         assert post_uuids == sorted(post_uuids)
         assert all(u.version == 7 for u in post_uuids)
-        assert all("seed_key" not in p and "eval_alias" in p for p in posts)
+        assert all("eval_alias" in p for p in posts)
 
-        # Fail-fast validation rejects unknown post:<eval_alias>
         bad_query = GoldenQuery(
             id="Q_BAD",
             bucket="pure_semantic",
@@ -124,9 +127,6 @@ class TestRagEvalBenchmark:
         s = _BenchmarkEnvSettings(_env_file=None, retrieval_service_url="http://knowledge-api:8002")
         assert resolve_retrieval_url(s) == "http://localhost:8012"
         assert resolve_retrieval_url(s, retrieval_url_override="http://knowledge-api:9002") == "http://localhost:9002"
-        assert (
-            resolve_retrieval_url(s, retrieval_url_override="http://retrieval-service:9002") == "http://localhost:9002"
-        )
 
     def test_doc_key_normalization_bidirectional_alias_metrics_and_gates(self) -> None:
         alias_to_uuid, uuid_to_alias, _ = load_post_alias_maps(DEFAULT_SEED_POSTS_PATH)
@@ -137,7 +137,9 @@ class TestRagEvalBenchmark:
         )
         assert normalize_doc_key(_make_item("policy:POL-EXPENSE")) == "policy:POL-EXPENSE"
         assert (
-            normalize_doc_key({"source_type": "BOARD_POST", "doc_key": "", "source_key": dinner_uuid})
+            normalize_doc_key(
+                _make_item("post:seed_dec_dinner", alias_to_uuid=alias_to_uuid).model_copy(update={"doc_key": ""})
+            )
             == f"post:{dinner_uuid}"
         )
 
@@ -338,3 +340,14 @@ class TestRagEvalBenchmark:
         assert exit_info.value.code == 0
         assert out_json.is_file()
         assert "OVERALL BENCHMARK GATE: PASS" in capsys.readouterr().out
+
+    def test_eval_benchmark_cli_entrypoint_help_exits_zero(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, str(ROOT_DIR / "tools" / "eval_benchmark.py"), "--help"],
+            cwd=str(ROOT_DIR),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0
+        assert "--golden-set" in proc.stdout

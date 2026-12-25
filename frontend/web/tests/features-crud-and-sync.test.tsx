@@ -36,7 +36,6 @@ function parseMockCall(input: RequestInfo | URL, init?: RequestInit) {
       url: u.pathname,
       searchParams: u.searchParams,
       method: input.method.toUpperCase(),
-      signal: input.signal,
       readJson: async () => (await input.clone().json()) as Record<string, unknown>,
     };
   }
@@ -45,7 +44,6 @@ function parseMockCall(input: RequestInfo | URL, init?: RequestInit) {
     url: u.pathname,
     searchParams: u.searchParams,
     method: (init?.method ?? "GET").toUpperCase(),
-    signal: init?.signal ?? undefined,
     readJson: async () =>
       typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {},
   };

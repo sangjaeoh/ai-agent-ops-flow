@@ -133,10 +133,6 @@ class McpClient:
         return self._enabled
 
     @property
-    def server_url(self) -> str:
-        return self._server_url
-
-    @property
     def timeout(self) -> httpx.Timeout:
         return httpx.Timeout(
             connect=self._connect_timeout_sec,
@@ -178,7 +174,7 @@ class McpClient:
         return {self._server_name: connection}
 
     async def load_tools(self) -> list[BaseTool]:
-        # 일시 연결 장애 시 빈 목록을 반환해 api 기동을 막지 않는다.
+        # 일시 연결 장애 시 빈 목록을 반환해 ops-api 기동을 막지 않는다.
         if not self._enabled or self._client is None:
             return []
 

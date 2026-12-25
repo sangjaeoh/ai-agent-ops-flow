@@ -41,11 +41,9 @@ _DOTENV_INFRA_KEYS: frozenset[str] = frozenset(
         "REDIS_HOST_PORT",
         "RABBITMQ_HOST_PORT",
         "RABBITMQ_MGMT_HOST_PORT",
-        "RABBITMQ_MGMT_PORT",
         "LITELLM_HOST_PORT",
         "POSTGRES_USER",
         "POSTGRES_PASSWORD",
-        "POSTGRES_DB",
         "OPS_API_RW_PASSWORD",
         "KNOWLEDGE_RW_PASSWORD",
         "MCP_RO_PASSWORD",
@@ -111,7 +109,7 @@ def _default_rabbitmq_port() -> int:
 
 
 def _default_rabbitmq_mgmt_port() -> int:
-    raw = (os.environ.get("RABBITMQ_MGMT_HOST_PORT") or os.environ.get("RABBITMQ_MGMT_PORT") or "15672").strip()
+    raw = (os.environ.get("RABBITMQ_MGMT_HOST_PORT") or "15672").strip()
     return int(raw) if raw.isdigit() else 15672
 
 

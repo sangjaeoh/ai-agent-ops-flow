@@ -13,8 +13,7 @@ x-worker-healthcheck: &worker-healthcheck
 
 services:
   postgres:
-    build:
-      context: ./infra/postgres
+    image: pgvector/pgvector:0.8.0-pg17
     ports:
       - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
     mem_limit: 512m
@@ -86,7 +85,7 @@ services:
       redis:
         condition: service_healthy
     volumes:
-      - ./infra/litellm/${LITELLM_CONFIG_FILE:-litellm_config.yaml}:/app/config.yaml:ro
+      - ./infra/litellm/litellm_config.yaml:/app/config.yaml:ro
     environment:
       MALLOC_ARENA_MAX: "2"
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-dev-litellm-master-key}

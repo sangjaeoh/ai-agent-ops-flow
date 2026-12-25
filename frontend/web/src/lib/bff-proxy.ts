@@ -14,7 +14,7 @@ export interface AllowedRouteSpec {
   readonly segments: readonly (string | ":param")[];
 }
 
-// 15 REST /api/v1/* endpoints forwarded by /api/v1/[...path]
+// REST /api/v1/* endpoints forwarded by /api/v1/[...path]
 export const ALLOWED_REST_ROUTES: readonly AllowedRouteSpec[] = Object.freeze([
   { method: "GET", openApiPath: "/api/v1/departments", segments: ["departments"] },
   { method: "GET", openApiPath: "/api/v1/users/me", segments: ["users", "me"] },
@@ -33,7 +33,7 @@ export const ALLOWED_REST_ROUTES: readonly AllowedRouteSpec[] = Object.freeze([
   { method: "GET", openApiPath: "/api/v1/rag/sync-status", segments: ["rag", "sync-status"] },
 ]);
 
-// 2 SSE /api/v1/chat/* endpoints handled by dedicated unbuffered Route Handlers
+// SSE /api/v1/chat/* endpoints handled by dedicated unbuffered Route Handlers
 export const ALLOWED_SSE_ROUTES: readonly AllowedRouteSpec[] = Object.freeze([
   { method: "POST", openApiPath: "/api/v1/chat/stream", segments: ["chat", "stream"] },
   { method: "POST", openApiPath: "/api/v1/chat/resume", segments: ["chat", "resume"] },

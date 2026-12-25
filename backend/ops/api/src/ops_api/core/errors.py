@@ -28,7 +28,6 @@ DB_POOL_TIMEOUT_ERRORS: tuple[type[Exception], ...] = (PoolTimeout, SQLAlchemyTi
 
 __all__ = [
     "DB_POOL_TIMEOUT_ERRORS",
-    "InvalidCursorError",
     "InvalidDepartmentError",
     "OptimisticLockConflictError",
     "RepositoryNotFoundError",

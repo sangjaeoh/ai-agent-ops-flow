@@ -18,7 +18,7 @@ const TEST_ENV = {
 };
 
 describe("BFF proxy allowlist, security guards, streaming, and nonce CSP", () => {
-  it("matches web/openapi.json /api/v1/* routes 1:1 (15 REST + 2 SSE = 17 total)", () => {
+  it("matches frontend/web/openapi.json /api/v1/* routes 1:1 (15 REST + 2 SSE = 17 total)", () => {
     const openApiPath = path.resolve(__dirname, "../openapi.json");
     const spec = JSON.parse(fs.readFileSync(openApiPath, "utf8")) as {
       paths: Record<string, Record<string, unknown>>;

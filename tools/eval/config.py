@@ -10,15 +10,8 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from tools._common import (
-    ROOT_DIR,
-    ensure_root_on_sys_path,
-    rewrite_docker_host_url,
-)
-
-ensure_root_on_sys_path()
-
 from shared.contracts.enums import SearchMode
+from tools._common import ROOT_DIR, rewrite_docker_host_url
 
 DEFAULT_GOLDEN_SET_PATH = ROOT_DIR / "data" / "eval_golden_set.json"
 DEFAULT_SEED_POSTS_PATH = ROOT_DIR / "data" / "seed" / "posts.json"
@@ -109,7 +102,6 @@ def validate_golden_set_aliases(
     golden_queries: Sequence[GoldenQuery],
     alias_to_uuid: Mapping[str, str],
 ) -> None:
-    """Fail-fast check that every post:<eval_alias> in the golden set resolves to a seed post UUID."""
     missing: list[str] = []
     for query in golden_queries:
         for doc_key in query.expected_doc_keys:
@@ -123,8 +115,7 @@ def validate_golden_set_aliases(
 
 
 def _rewrite_knowledge_api_host(url: str, *, host_port: int | None = None) -> str:
-    rewritten = rewrite_docker_host_url(url, docker_host="knowledge-api", host_port=host_port)
-    return rewrite_docker_host_url(rewritten, docker_host="retrieval-service", host_port=host_port)
+    return rewrite_docker_host_url(url, docker_host="knowledge-api", host_port=host_port)
 
 
 def resolve_retrieval_url(

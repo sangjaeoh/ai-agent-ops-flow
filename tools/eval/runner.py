@@ -61,7 +61,7 @@ def main() -> None:
     parser.add_argument(
         "--golden-set",
         default=str(DEFAULT_GOLDEN_SET_PATH),
-        help="Path to 5-bucket 20-query eval_golden_set.json.",
+        help="Path to eval_golden_set.json.",
     )
     parser.add_argument(
         "--seed-posts",

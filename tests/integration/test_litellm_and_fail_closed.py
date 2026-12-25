@@ -139,12 +139,10 @@ async def test_infinity_outage_fail_closed_preserves_api_ready_simple_chat_and_m
 
     try:
         async with httpx.AsyncClient(timeout=15.0) as http:
-            # 1. api /ready MUST remain 200 OK (isolated from Infinity / retrieval-service)
             ready_resp = await http.get("http://127.0.0.1:8000/ready")
             assert ready_resp.status_code == 200
             assert ready_resp.json() == {"status": "ready", "ops_db": "ok", "draining": False}
 
-            # 2. Direct retrieval-service /v1/search MUST fail fast with 503 (ML num_retries=0)
             started = time.monotonic()
             search_resp = await http.post(
                 "http://127.0.0.1:8002/v1/search",
@@ -153,10 +151,8 @@ async def test_infinity_outage_fail_closed_preserves_api_ready_simple_chat_and_m
             )
             elapsed = time.monotonic() - started
             assert search_resp.status_code == 503
-            # Fast failure confirms LiteLLM ML num_retries=0 (no repeated 4s+8s retry loops)
             assert elapsed < 10.0, f"Expected fast fail-closed on Infinity outage, took {elapsed:.2f}s"
 
-        # 3. MCP RDB path (live mcp-server:8001) MUST remain fully operational during Infinity outage
         live_mcp = McpClient(
             server_url="http://127.0.0.1:8001/mcp",
             api_token=_mcp_api_token(),
@@ -173,7 +169,6 @@ async def test_infinity_outage_fail_closed_preserves_api_ready_simple_chat_and_m
         finally:
             await live_mcp.aclose()
 
-        # 4. Simple chat path MUST remain fully operational during Infinity outage
         settings = OpsSettings(
             _env_file=None,
             app_env="local",
@@ -216,8 +211,6 @@ async def test_infinity_outage_fail_closed_preserves_api_ready_simple_chat_and_m
             simple_events = parse_sse_events(simple_resp.text)
             assert any(name == "done" and data["stop_reason"] == "completed" for name, data in simple_events)
 
-        # 5. Agent RAG tool hitting live retrieval-service:8002 returns RAG_SERVICE_UNAVAILABLE (NOT NO_RELEVANT_DOCUMENTS)
-        #    with api_rag_unavailable_total incremented and 0 search retries
         metrics = MetricsRegistry()
         retrieval_client = RetrievalClient(
             base_url="http://127.0.0.1:8002",
@@ -297,7 +290,6 @@ async def test_infinity_outage_fail_closed_preserves_api_ready_simple_chat_and_m
             text=True,
         )
         await asyncio.to_thread(_wait_for_container_healthy, "infinity", timeout_sec=90.0)
-        # Also verify retrieval-service recovers to 200 on /v1/search
         async with httpx.AsyncClient(timeout=15.0) as http:
             recover_resp = await http.post(
                 "http://127.0.0.1:8002/v1/search",

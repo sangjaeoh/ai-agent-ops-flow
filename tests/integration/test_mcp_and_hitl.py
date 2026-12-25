@@ -141,7 +141,7 @@ def live_test_mcp_server(
         while time.monotonic() < deadline:
             if proc.poll() is not None:
                 stderr_out = proc.stderr.read() if proc.stderr else ""
-                raise RuntimeError(f"Test mcp-server exited prematurely ({proc.returncode}): {stderr_out}")
+                raise RuntimeError(f"Test ops-mcp exited prematurely ({proc.returncode}): {stderr_out}")
             try:
                 resp = httpx.get(health_url, timeout=1.0)
                 if resp.status_code == 200:
@@ -149,7 +149,7 @@ def live_test_mcp_server(
             except httpx.HTTPError:
                 time.sleep(0.15)
         else:
-            raise RuntimeError("Timed out waiting for test mcp-server /health.")
+            raise RuntimeError("Timed out waiting for test ops-mcp /health.")
 
         yield {
             "base_url": f"http://127.0.0.1:{port}",
@@ -875,7 +875,7 @@ async def test_mcp_ready_503_zero_prepared_statements_and_views_information_sche
     migration_test_db_dsn: str,
     mcp_readonly_test_dsn: str,
 ) -> None:
-    """Verify mcp-server /ready 503 when DB engine uninitialized, pg_prepared_statements==0, and views.py parity."""
+    """Verify ops-mcp /ready 503 when DB engine uninitialized, pg_prepared_statements==0, and views.py parity."""
     del migrated_test_db
 
     ready_503_script = (
@@ -1101,7 +1101,6 @@ async def test_chat_threads_api_ordering_isolation_title_preservation_fk_23503_a
             assert [item["thread_id"] for item in followup_items] == [thread_a, thread_b]
             assert followup_items[0]["title"] == "첫번째 대화 제목"
 
-            # 4. IDOR on thread_a is blocked with 403; history normalizes uppercase UUID and omits route
             idor_hist = await client.get(f"/api/v1/chat/history/{thread_a}", headers={"X-User-Id": "EMP-002"})
             assert idor_hist.status_code == 403
             idor_stream = await client.post(
@@ -1119,7 +1118,6 @@ async def test_chat_threads_api_ordering_isolation_title_preservation_fk_23503_a
             hist_body = own_hist.json()
             assert hist_body["thread_id"] == thread_a
             assert len(hist_body["items"]) == 4
-            assert all("route" not in item for item in hist_body["items"])
 
             # 5. fk_chat_audit_logs_thread_id blocks orphan audit log inserts (SQLSTATE 23503)
             async with await psycopg.AsyncConnection.connect(

@@ -2,7 +2,6 @@ import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/
 import {
   fetchChatHistoryPage,
   fetchChatThreads,
-  fetchCurrentUser,
   fetchDepartments,
   fetchPoliciesPage,
   fetchPolicyByCode,
@@ -18,7 +17,6 @@ import { MAX_RECENT_THREADS } from "@/lib/config";
 export const queryKeys = {
   directory: {
     all: ["directory"] as const,
-    me: (userKey: string) => ["directory", "me", userKey] as const,
     users: (userKey: string) => ["directory", "users", userKey] as const,
     departments: (userKey: string) => ["directory", "departments", userKey] as const,
   },
@@ -46,13 +44,6 @@ export const queryKeys = {
     ready: () => ["sync", "ready"] as const,
   },
 } as const;
-
-export function currentUserQueryOptions(userKey: string) {
-  return queryOptions({
-    queryKey: queryKeys.directory.me(userKey),
-    queryFn: ({ signal }) => fetchCurrentUser({ userIdOverride: userKey || "", signal }),
-  });
-}
 
 export function usersListQueryOptions(userKey: string, enabled: boolean) {
   return queryOptions({
@@ -100,10 +91,8 @@ export function chatHistoryInfiniteQueryOptions(
       const chronologicalItems: ChatHistoryItem[] = [...data.pages]
         .reverse()
         .flatMap((page) => page.items);
-      const latestPage = data.pages[0];
       const oldestLoadedPage = data.pages[data.pages.length - 1];
       return {
-        threadId: latestPage?.thread_id ?? threadId,
         items: chronologicalItems,
         hasMore: Boolean(oldestLoadedPage?.has_more && oldestLoadedPage?.next_cursor),
         pageCount: data.pages.length,

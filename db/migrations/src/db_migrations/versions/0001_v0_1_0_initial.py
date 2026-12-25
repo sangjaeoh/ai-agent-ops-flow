@@ -1,7 +1,7 @@
 """v0.1.0 클린 베이스라인 스키마(`ops`, `knowledge` DDL).
 
 권한 중복 적용이나 일시적 권한 누출 구간을 없애기 위해 역할 GRANT·REVOKE는
-여기서 실행하지 않고 `migrations/runner.py`에서 일괄 적용한다.
+여기서 실행하지 않고 `db_migrations/runner.py`에서 일괄 적용한다.
 
 Revision ID: 0001_v0_1_0_initial
 Revises:
@@ -355,10 +355,6 @@ _INITIAL_DDL_STATEMENTS: tuple[str, ...] = (
     """
     CREATE INDEX idx_rag_chunks_tsv_gin
         ON knowledge.rag_chunks USING gin (tsv_content)
-    """,
-    """
-    CREATE INDEX idx_rag_chunks_bigm_gin
-        ON knowledge.rag_chunks USING gin (LOWER(content) extensions.gin_bigm_ops)
     """,
 )
 

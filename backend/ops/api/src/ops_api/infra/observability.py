@@ -42,7 +42,6 @@ def normalize_model_name(raw_name: str | None) -> str | None:
 class LiteLLMAwareCallbackHandler(CallbackHandler):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.last_raw_model: str | None = None
         self.last_resolved_model: str | None = None
 
     def on_llm_end(self, response: LLMResult, *, run_id: UUID, parent_run_id: UUID | None = None, **kwargs: Any) -> Any:
@@ -69,7 +68,7 @@ class LiteLLMAwareCallbackHandler(CallbackHandler):
                 copied_meta = getattr(getattr(patched.generations[-1][-1], "message", None), "response_metadata", None)
                 if isinstance(copied_meta, dict):
                     copied_meta["model_name"] = normalized
-            self.last_raw_model, self.last_resolved_model = raw_model, normalized
+            self.last_resolved_model = normalized
         return super().on_llm_end(patched, run_id=run_id, parent_run_id=parent_run_id, **kwargs)
 
 

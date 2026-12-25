@@ -176,7 +176,6 @@ async def insert_rag_chunks(
     *,
     batch_size: int = UPSERT_CHUNK_BATCH_SIZE,
 ) -> None:
-    # 생성 컬럼 tsv_content는 DB가 자동 갱신하므로 명시적으로 제외한다.
     for start in range(0, len(chunk_rows), batch_size):
         batch = chunk_rows[start : start + batch_size]
         stmt = insert(RagChunk).values(batch)

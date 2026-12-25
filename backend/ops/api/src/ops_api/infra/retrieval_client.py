@@ -63,12 +63,12 @@ class RetrievalClient:
             raise RetrievalServiceUnavailableError("RETRIEVAL_SERVICE_URL is not configured.")
         return f"{self._base_url}{path}"
 
-    async def _execute_search(
+    async def search(
         self,
         query: str,
         *,
-        top_k: int,
-        mode: SearchMode,
+        top_k: int = 5,
+        mode: SearchMode = SearchMode.HYBRID_RERANK,
     ) -> SearchResponse:
         url = self._url("/v1/search")
         client = self._get_client()
@@ -93,15 +93,6 @@ class RetrievalClient:
             return SearchResponse.model_validate(response.json())
         except (ValueError, ValidationError) as exc:
             raise RetrievalServiceUnavailableError(f"knowledge-api /v1/search returned invalid payload: {exc}") from exc
-
-    async def search(
-        self,
-        query: str,
-        *,
-        top_k: int = 5,
-        mode: SearchMode = SearchMode.HYBRID_RERANK,
-    ) -> SearchResponse:
-        return await self._execute_search(query, top_k=top_k, mode=mode)
 
     async def get_sync_status(
         self,

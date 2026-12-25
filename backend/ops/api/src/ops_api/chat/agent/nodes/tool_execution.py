@@ -356,7 +356,6 @@ class ToolExecutionNodes:
                 user_key=ctx.user_key,
                 emp_code=ctx.emp_code,
                 employment_status=ctx.employment_status,
-                search_mode=ctx.search_mode,
                 idempotency_key="",
             ):
                 results = await asyncio.gather(
@@ -420,7 +419,6 @@ class ToolExecutionNodes:
         remaining_calls: list[dict[str, Any]],
         new_iteration: int,
     ) -> dict[str, Any]:
-        # 승인 확정 직후 결정적 SHA-256 멱등성 키를 바인딩해 쓰기 도구 1건을 실행한다.
         tools_by_name = {t.name: t for t in await self._tool_provider()}
         tool_msg = await _execute_approved_write_tool(
             tool=tools_by_name.get(tool_name),

@@ -51,7 +51,6 @@ class ToolExecutionContext:
     user_key: str = ""
     emp_code: str | None = None
     employment_status: EmploymentStatus | None = None
-    search_mode: SearchMode = SearchMode.HYBRID_RERANK
     idempotency_key: str = ""
 
 
@@ -73,7 +72,6 @@ def bind_tool_context(
     user_key: str | _Unset = _UNSET,
     emp_code: str | _Unset | None = _UNSET,
     employment_status: EmploymentStatus | _Unset | None = _UNSET,
-    search_mode: SearchMode | _Unset = _UNSET,
     idempotency_key: str | _Unset = _UNSET,
 ) -> Iterator[ToolExecutionContext]:
     current = get_tool_context()
@@ -82,7 +80,6 @@ def bind_tool_context(
         user_key=current.user_key if isinstance(user_key, _Unset) else user_key,
         emp_code=current.emp_code if isinstance(emp_code, _Unset) else emp_code,
         employment_status=(current.employment_status if isinstance(employment_status, _Unset) else employment_status),
-        search_mode=current.search_mode if isinstance(search_mode, _Unset) else search_mode,
         idempotency_key=current.idempotency_key if isinstance(idempotency_key, _Unset) else idempotency_key,
     )
     token = _tool_context_var.set(next_ctx)
@@ -291,12 +288,11 @@ def create_search_workspace_knowledge_tool(
     metrics: MetricsRegistry | None = None,
 ) -> StructuredTool:
     async def _search_workspace_knowledge(query: str, top_k: int = 5) -> tuple[str, dict[str, Any]]:
-        mode = get_tool_context().search_mode
         try:
             response = await retrieval_client.search(
                 query=query,
                 top_k=top_k,
-                mode=mode,
+                mode=SearchMode.HYBRID_RERANK,
             )
         except RetrievalServiceUnavailableError as exc:
             if metrics is not None:
@@ -333,7 +329,6 @@ def create_search_workspace_knowledge_tool(
 
 
 def wrap_employee_profile_tool(raw_tool: BaseTool) -> StructuredTool:
-    # LLM 스키마에서 emp_code를 제거하고 서버 측 활성 직원 emp_code를 강제 주입한다.
     async def _call_employee_profile(**_ignored_llm_args: Any) -> str:
         ctx = get_tool_context()
         user_id = ctx.user_id.strip()
@@ -383,7 +378,6 @@ def wrap_employee_profile_tool(raw_tool: BaseTool) -> StructuredTool:
 
 
 def wrap_send_team_webhook_tool(raw_tool: BaseTool) -> StructuredTool:
-    # MCP 허용 채널 스키마를 계승하면서 idempotency_key는 HITL 실행기가 주입하도록 감싼다.
     allowed_channels = _extract_channel_key_enum(raw_tool)
     args_schema = _build_send_webhook_args_schema(allowed_channels)
     if allowed_channels:

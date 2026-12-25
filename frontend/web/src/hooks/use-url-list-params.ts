@@ -71,10 +71,6 @@ export function useUrlListParams<T extends Record<string, string | number>>({
   };
 }
 
-/**
- * Clamps out-of-range page numbers (including page > 1 when totalPages === 0)
- * back into the valid [1, max(1, totalPages)] range via router.replace.
- */
 export function useClampListPage<T extends { page: number }>(
   totalPages: number | undefined,
   currentPage: number,

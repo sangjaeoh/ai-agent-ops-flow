@@ -9,7 +9,6 @@ export const MAX_PAYLOAD_BYTES = 204_800;
 export const PENDING_HITL_SESSION_PREFIX = "ops_hub_hitl_v1:";
 export const USER_SESSION_STORAGE_KEY = "ops_hub_user_key_v1";
 export const POLL_INTERVAL_MS = 5000;
-export const POLL_TIMEOUT_MS = 6000;
 export const OP_RANK_DELETE = 1;
 
 const UUID_HYPHENATED_RE =

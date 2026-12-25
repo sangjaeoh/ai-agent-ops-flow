@@ -70,7 +70,7 @@ async def run_relay(
 
         # 하트비트 기록 전 백오프로 초기 연결을 재시도한다.
         # 기동 직후 포트 경합은 복구하고, 잘못된 브로커 URL은 비정상 상태로 남긴다.
-        backoff_sec = min(1.0, cfg.backoff_max_sec) if cfg.backoff_min_sec <= 0 else cfg.backoff_min_sec
+        backoff_sec = cfg.backoff_min_sec
         while not stop_signal.is_set():
             try:
                 await pub.connect()

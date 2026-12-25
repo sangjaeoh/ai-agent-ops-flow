@@ -5,7 +5,6 @@ import threading
 
 from kiwipiepy import Kiwi
 
-# kiwipiepy 형태소 분석 결과에서 유지할 품사 태그
 ALLOWED_POS_TAGS: frozenset[str] = frozenset(
     {
         "NNG",  # 일반 명사

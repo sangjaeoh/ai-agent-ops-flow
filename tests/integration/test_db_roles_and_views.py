@@ -22,7 +22,6 @@ from shared.db.pool import (
 async def test_schemas_extensions_tables_and_partial_indexes(
     migrated_test_db: str,
     migration_test_db_dsn: str,
-    knowledge_test_db_dsn: str,
 ) -> None:
     del migrated_test_db
     async with (
@@ -31,7 +30,7 @@ async def test_schemas_extensions_tables_and_partial_indexes(
     ):
         await su_cur.execute("SHOW shared_preload_libraries")
         shared_preload = (await su_cur.fetchone())[0]
-        assert "pg_bigm" in [lib.strip() for lib in shared_preload.split(",")]
+        assert "pg_bigm" not in [lib.strip() for lib in shared_preload.split(",")]
 
         await su_cur.execute("SHOW max_connections")
         assert (await su_cur.fetchone())[0] == "50"
@@ -46,7 +45,6 @@ async def test_schemas_extensions_tables_and_partial_indexes(
         await su_cur.execute("SHOW autovacuum_max_workers")
         assert (await su_cur.fetchone())[0] == "2"
 
-        # Verify extensions are installed specifically inside the `extensions` schema
         await su_cur.execute(
             """
             SELECT e.extname, n.nspname
@@ -56,7 +54,7 @@ async def test_schemas_extensions_tables_and_partial_indexes(
             """
         )
         ext_map = dict(await su_cur.fetchall())
-        assert ext_map == {"vector": "extensions", "pg_bigm": "extensions"}
+        assert ext_map == {"vector": "extensions"}
 
         # Verify ops schema tables (9 domain + migration + LangGraph Saver)
         await su_cur.execute(
@@ -82,7 +80,6 @@ async def test_schemas_extensions_tables_and_partial_indexes(
             "checkpoint_blobs",
             "checkpoint_writes",
         }.issubset(ops_tables)
-        assert "policy_docs" not in ops_tables
 
         # Verify knowledge schema tables (2 tables, no views)
         await su_cur.execute(
@@ -128,17 +125,8 @@ async def test_schemas_extensions_tables_and_partial_indexes(
             ("knowledge", "idx_source_documents_attempt_status"),
             ("knowledge", "idx_rag_chunks_embedding_hnsw"),
             ("knowledge", "idx_rag_chunks_tsv_gin"),
-            ("knowledge", "idx_rag_chunks_bigm_gin"),
         }.issubset(indexes)
-
-    # show_bigm verification runs via knowledge_rw (search_path = knowledge, extensions)
-    async with (
-        await psycopg.AsyncConnection.connect(knowledge_test_db_dsn, prepare_threshold=None) as kn_conn,
-        kn_conn.cursor() as kn_cur,
-    ):
-        await kn_cur.execute("SELECT show_bigm('연차 규정')")
-        bigrams = (await kn_cur.fetchone())[0]
-        assert "연차" in bigrams and "규정" in bigrams
+        assert ("knowledge", "idx_rag_chunks_bigm_gin") not in indexes
 
 
 @pytest.mark.asyncio
@@ -226,7 +214,6 @@ async def test_mcp_readonly_active_views_only_with_standalone_sql_fixture(
     pol_active_id = new_uuidv7()
     pol_inactive_id = new_uuidv7()
 
-    # Standalone SQL fixture (independent of scripts/seed_data.py)
     async with (
         await psycopg.AsyncConnection.connect(ops_test_db_dsn, autocommit=False, prepare_threshold=None) as rw_conn,
         rw_conn.transaction(),

@@ -99,7 +99,6 @@ class RetrievalSettings(BaseKnowledgeSettings):
     db_statement_timeout_ms: int = 3000
 
     internal_api_token: str = "dev-internal-token"  # noqa: S105  # local dev fallback; validated in production
-    # 운영 안전을 위해 평가용 검색 모드는 기본 비활성화한다.
     allow_eval_search_mode: bool = False
 
     def validate_common_startup(self) -> None:

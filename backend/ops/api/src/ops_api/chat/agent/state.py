@@ -10,7 +10,6 @@ from langgraph.graph.message import add_messages
 from langgraph.runtime import Runtime
 
 from ops_api.domain.identity import EmploymentStatus
-from shared.contracts.enums import SearchMode
 
 StopReason = Literal["completed", "max_iterations_exceeded", "hitl_rejected"]
 
@@ -42,7 +41,6 @@ class AgentContext:
     employment_status: EmploymentStatus | None = None
     turn_id: str = ""
     trace_id: str = ""
-    search_mode: SearchMode = SearchMode.HYBRID_RERANK
     max_iterations: int = 3
     history_window_turns: int = 8
 

@@ -202,19 +202,16 @@ async function main() {
   serverProc.stderr.on("data", (d) => stderrChunks.push(d.toString()));
 
   try {
-    // 1. /api/web-health returns 200 + all 6 global static security headers
     const healthRes = await waitForHealth(`${baseUrl}/api/web-health`);
     const healthJson = await healthRes.json();
     assert.deepEqual(healthJson, { status: "ok", service: "web" });
     assertStaticSecurityHeaders(healthRes, "/api/web-health");
 
-    // 2. Self-hosted Pretendard font serves 200 non-empty woff2
     const fontRes = await fetch(`${baseUrl}/fonts/Pretendard-Regular.subset.woff2`);
     assert.equal(fontRes.status, 200);
     const fontBuf = await fontRes.arrayBuffer();
     assert.ok(fontBuf.byteLength > 10_000, "Expected non-empty Pretendard woff2 binary");
 
-    // 3. /chat HTML serves per-request nonce CSP matching rendered <script nonce="...">
     const chatRes1 = await fetch(`${baseUrl}/chat`);
     assert.equal(chatRes1.status, 200);
     const csp1 = chatRes1.headers.get("content-security-policy") || "";
@@ -231,7 +228,14 @@ async function main() {
     const nonce2 = /'nonce-([^']+)'/.exec(chatRes2.headers.get("content-security-policy") || "")?.[1];
     assert.ok(nonce2 && nonce2 !== nonce1, "Expected distinct per-request CSP nonce");
 
-    // 3b. Real /_next/static/* asset referenced by /chat HTML still serves 200 bypassing proxy, and nonexistent /_next/static/* returns non-HTML 404
+    for (const consoleRoute of ["/posts", "/policies", "/sync"]) {
+      const routeRes = await fetch(`${baseUrl}${consoleRoute}`);
+      assert.equal(routeRes.status, 200, `Expected 200 for ${consoleRoute}, got ${routeRes.status}`);
+      assertStaticSecurityHeaders(routeRes, consoleRoute);
+      const routeNonce = /'nonce-([^']+)'/.exec(routeRes.headers.get("content-security-policy") || "")?.[1];
+      assert.ok(routeNonce, `Missing CSP nonce on ${consoleRoute}`);
+    }
+
     const staticAssetMatch = /src="(\/_next\/static\/[^"]+)"/.exec(html1);
     assert.ok(staticAssetMatch?.[1], "Expected at least one /_next/static/* script asset in /chat HTML");
     const staticAssetRes = await fetch(`${baseUrl}${staticAssetMatch[1]}`);
@@ -251,7 +255,6 @@ async function main() {
       "Expected missing /_next/static/* response to be non-HTML",
     );
 
-    // 4. Undefined routes (including /docs/*, /health, /api/*, /ready/*, /_next/image*, /_next/static*, /fonts/nonexistent, /favicon.ico) render 404 HTML with security headers & per-request nonce CSP
     const notFoundRoutes = [
       "/non-existent-route-smoke-404",
       "/docs/nonexistent",
@@ -292,7 +295,6 @@ async function main() {
       }
     }
 
-    // 4b. Proxied Swagger UI routes (/docs and /docs/oauth2-redirect) receive all 6 static security headers without strict Nonce CSP
     for (const docsRoute of ["/docs", "/docs/oauth2-redirect"]) {
       const docsRes = await fetch(`${baseUrl}${docsRoute}`);
       assert.equal(docsRes.status, 200, `Expected 200 for ${docsRoute}, got ${docsRes.status}`);
@@ -304,7 +306,6 @@ async function main() {
       );
     }
 
-    // 5. Path traversal attempts blocked before reaching upstream /metrics
     const rawTraversalStatus = await new Promise((resolve, reject) => {
       const req = http.request(
         {
@@ -333,12 +334,10 @@ async function main() {
     );
     assert.equal(metricsHitCount, 0, "Upstream /metrics must never be reachable through web BFF");
 
-    // 6. /ready proxied cleanly
     const readyRes = await fetch(`${baseUrl}/ready`);
     assert.equal(readyRes.status, 200);
     assert.deepEqual(await readyRes.json(), { status: "ready", ops_db: "ok", draining: false });
 
-    // 7. SSE unbuffered first-chunk flush + client abort propagation to upstream
     const sseAbort = new AbortController();
     const sseRes = await fetch(`${baseUrl}/api/v1/chat/stream`, {
       method: "POST",
@@ -368,7 +367,6 @@ async function main() {
     ]);
     assert.equal(closedInTime && sseUpstreamClosed, true, "Upstream SSE connection must close promptly on client abort");
 
-    // 8. Non-2xx SSE error-body socket drop returns 502 RFC 9457 Problem Details (no unhandled 500)
     const errDropRes = await fetch(`${baseUrl}/api/v1/chat/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -379,7 +377,6 @@ async function main() {
     const errDropJson = await errDropRes.json();
     assert.equal(errDropJson.code, "bad_gateway");
 
-    // 9. Mid-stream SSE upstream TCP drop propagates a stream error to the client (never masked as clean 200 EOF)
     const midDropRes = await fetch(`${baseUrl}/api/v1/chat/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -408,11 +405,10 @@ async function main() {
       "Mid-stream upstream TCP drop must surface as a stream error to the HTTP client, not clean 200 EOF",
     );
 
-    // Confirm standalone server remains healthy after upstream stream error propagation
     const postErrorHealth = await fetch(`${baseUrl}/api/web-health`);
     assert.equal(postErrorHealth.status, 200);
 
-    console.log("Standalone Next.js smoke verification PASSED (10/10 checks).");
+    console.log("Standalone Next.js smoke verification PASSED.");
   } catch (err) {
     if (stderrChunks.length > 0) {
       console.error("Standalone server stderr:\n", stderrChunks.join(""));

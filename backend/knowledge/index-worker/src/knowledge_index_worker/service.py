@@ -180,7 +180,6 @@ class KnowledgeIndexer:
         max_chunk_chars: int = 500,
         chunk_overlap: int = 80,
         shutdown_event: asyncio.Event | None = None,
-        cpu_executor: ThreadPoolExecutor | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._embeddings = embeddings
@@ -189,15 +188,13 @@ class KnowledgeIndexer:
         self._max_chunk_chars = max(1, max_chunk_chars)
         self._chunk_overlap = max(0, chunk_overlap)
         self._shutdown_event = shutdown_event
-        self._cpu_executor = cpu_executor or ThreadPoolExecutor(
+        self._cpu_executor = ThreadPoolExecutor(
             max_workers=1,
             thread_name_prefix="index-worker-cpu",
         )
-        self._owns_executor = cpu_executor is None
 
     def close(self) -> None:
-        if self._owns_executor:
-            self._cpu_executor.shutdown(wait=False, cancel_futures=False)
+        self._cpu_executor.shutdown(wait=False, cancel_futures=False)
 
     async def handle_event(self, event: KnowledgeSyncEvent, ctx: DeliveryContext) -> None:
         try:
@@ -229,7 +226,6 @@ class KnowledgeIndexer:
         return decision.translated
 
     async def _is_stale_pre_embed(self, event: KnowledgeSyncEvent) -> bool:
-        # 커밋된 서빙 워터마크가 이벤트 버전 이상일 때만 임베딩 전에 건너뛴다.
         async with self._session_factory() as session:
             committed_order = await fetch_sync_watermark(
                 session,
@@ -366,7 +362,6 @@ class KnowledgeIndexer:
         )
 
     async def _handle_delete(self, event: KnowledgeSyncEvent) -> None:
-        # DELETE는 ML 호출과 토크나이징을 건너뛰어 UPSERT 적체와 무관하게 처리한다.
         async with self._session_factory() as session, session.begin():
             doc = await lock_or_create_source_document(
                 session,
@@ -424,7 +419,6 @@ class KnowledgeIndexer:
         error_code: str,
         non_retryable: bool,
     ) -> None:
-        # 서빙 축은 유지한 채 시도 축(last_attempt_*)에만 FAILED 또는 DEAD_LETTER를 기록한다.
         with suppress(SQLAlchemyError, PsycopgError, OSError, TimeoutError):
             async with self._session_factory() as session, session.begin():
                 doc = await lock_or_create_source_document(

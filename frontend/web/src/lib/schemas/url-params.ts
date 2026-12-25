@@ -9,7 +9,7 @@ export const postCategoryParamSchema = z
 
 export const syncStatusParamSchema = z.enum(["all", "issues"]).catch("all");
 
-// Matches backend app/shared/http/schemas.py MAX_PAGE_NUMBER = 1000
+// INVARIANT: matches backend/shared/src/shared/http/schemas.py MAX_PAGE_NUMBER
 export const MAX_PAGE_NUMBER = 1000;
 
 export const positivePageSchema = z.coerce

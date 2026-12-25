@@ -192,14 +192,7 @@ def row_to_retrieved_chunk(
         doc_title=doc_title,
     )
 
-    resolved_ranks: dict[str, int] = {}
-    if channel_ranks is not None:
-        resolved_ranks = {str(k): int(v) for k, v in channel_ranks.items()}
-    else:
-        for key, col in (("dense", "dense_rank"), ("fts", "fts_rank")):
-            val = row.get(col)
-            if val is not None:
-                resolved_ranks[key] = int(val)
+    resolved_ranks = {str(k): int(v) for k, v in channel_ranks.items()} if channel_ranks is not None else {}
 
     return RetrievedChunk(
         chunk_id=chunk_id,
@@ -218,30 +211,6 @@ def row_to_retrieved_chunk(
         channel_ranks=resolved_ranks,
         metadata=metadata,
     )
-
-
-def filter_vector_candidates(
-    rows: Sequence[Mapping[str, Any]],
-    *,
-    threshold: float,
-    top_k: int,
-) -> list[RetrievedChunk]:
-    if top_k <= 0 or not rows:
-        return []
-
-    items: list[RetrievedChunk] = []
-    for idx, row in enumerate(rows, start=1):
-        sim = float(row["cosine_sim"])
-        if not (math.isfinite(sim) and sim >= threshold):
-            continue
-        items.append(row_to_retrieved_chunk(row, score=sim, channel_ranks={"dense": idx}))
-        if len(items) >= top_k:
-            break
-    return items
-
-
-def _tokenize_query(query: str) -> str:
-    return build_tsquery(query)
 
 
 @runtime_checkable
@@ -350,7 +319,7 @@ class PostgresHybridRetriever:
         return RetrievalResult.from_items(query, SearchMode.VECTOR, items)
 
     async def _search_lexical(self, query: str, *, top_k: int) -> RetrievalResult:
-        tsquery_str = await asyncio.to_thread(_tokenize_query, query)
+        tsquery_str = await asyncio.to_thread(build_tsquery, query)
         if not tsquery_str:
             return RetrievalResult.abstained_empty(query, SearchMode.LEXICAL)
 
@@ -398,7 +367,7 @@ class PostgresHybridRetriever:
     ) -> RetrievalResult:
         raw_vec, tsquery_str = await asyncio.gather(
             self._embeddings.aembed_query(query),
-            asyncio.to_thread(_tokenize_query, query),
+            asyncio.to_thread(build_tsquery, query),
         )
         query_vec = HalfVector(raw_vec)
         candidate_limit = max(self._rerank_top_k, top_k)

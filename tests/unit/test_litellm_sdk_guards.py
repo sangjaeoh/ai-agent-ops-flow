@@ -258,7 +258,7 @@ class TestChatOpenAISdkGuardsAndYamlConfig:
             ).get_chat_model()
 
     async def test_httpx_hooks_and_sdk_signature_contracts(self) -> None:
-        slot = _LiteLLMHeaderSlot(value="stale", managed=True)
+        slot = _LiteLLMHeaderSlot(value="stale")
         s_tok = _litellm_header_slot_var.set(slot)
         t_tok = trace_id_var.set("abcdef0123456789abcdef0123456789")
         try:
@@ -284,7 +284,6 @@ class TestChatOpenAISdkGuardsAndYamlConfig:
 
     def test_litellm_config_enforces_ops_chat_fallbacks_drop_params_and_ml_zero_retry(self) -> None:
         root = Path(__file__).resolve().parents[2]
-        assert not (root / "infra" / "litellm" / "litellm_config.test.yaml").exists()
         config_text = (root / "infra" / "litellm" / "litellm_config.yaml").read_text(encoding="utf-8")
         compose_text = (root / "docker-compose.yml").read_text(encoding="utf-8")
         env_text = (root / ".env.example").read_text(encoding="utf-8")

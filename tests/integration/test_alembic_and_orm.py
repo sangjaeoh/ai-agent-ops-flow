@@ -69,7 +69,6 @@ async def _create_ephemeral_db(migration_dsn: str, db_name: str) -> str:
         await conn.execute("CREATE SCHEMA IF NOT EXISTS knowledge")
         await conn.execute("CREATE SCHEMA IF NOT EXISTS extensions")
         await conn.execute("CREATE EXTENSION IF NOT EXISTS vector SCHEMA extensions")
-        await conn.execute("CREATE EXTENSION IF NOT EXISTS pg_bigm SCHEMA extensions")
         await conn.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
     return target_dsn
 
@@ -81,7 +80,7 @@ async def _drop_ephemeral_db(migration_dsn: str, db_name: str) -> None:
 
 
 def _expected_pg_udt(col_type: object) -> str:
-    from pgvector.sqlalchemy import HALFVEC, Vector
+    from pgvector.sqlalchemy import HALFVEC
 
     if isinstance(col_type, BigInteger):
         return "int8"
@@ -105,8 +104,6 @@ def _expected_pg_udt(col_type: object) -> str:
         return "tsvector"
     if isinstance(col_type, HALFVEC):
         return "halfvec"
-    if isinstance(col_type, Vector):
-        return "vector"
     raise AssertionError(f"Unsupported SQLAlchemy type in parity check: {col_type!r}")
 
 
@@ -202,10 +199,10 @@ async def test_four_app_sqlalchemy_engines_zero_prepared_statements_and_health(
 ) -> None:
     del migrated_test_db
     engines = [
-        ("api", create_async_pg_engine(ops_test_db_dsn, pool_size=6, max_overflow=4)),
-        ("outbox-relay", create_async_pg_engine(ops_test_db_dsn, pool_size=1, max_overflow=1)),
-        ("rag-worker", create_async_pg_engine(knowledge_test_db_dsn, pool_size=2, max_overflow=2)),
-        ("retrieval-service", create_async_pg_engine(knowledge_test_db_dsn, pool_size=6, max_overflow=0)),
+        ("ops-api", create_async_pg_engine(ops_test_db_dsn, pool_size=6, max_overflow=4)),
+        ("outbox-publisher", create_async_pg_engine(ops_test_db_dsn, pool_size=1, max_overflow=1)),
+        ("index-worker", create_async_pg_engine(knowledge_test_db_dsn, pool_size=2, max_overflow=2)),
+        ("knowledge-api", create_async_pg_engine(knowledge_test_db_dsn, pool_size=6, max_overflow=0)),
     ]
     try:
         for name, engine in engines:
@@ -275,7 +272,6 @@ async def test_knowledge_base_orm_matches_information_schema_columns(
 async def test_alembic_begin_hook_enforces_5s_lock_timeout_and_releases_advisory_lock(
     migration_test_db_dsn: str,
 ) -> None:
-    """Verify migrations/env.py `begin` hook sets `lock_timeout='5s'`, fails fast (55P03) under ACCESS EXCLUSIVE lock, and unlocks advisory lock."""
     import shutil
     import tempfile
     import time
@@ -323,7 +319,6 @@ async def test_alembic_begin_hook_enforces_5s_lock_timeout_and_releases_advisory
                 assert 4.5 <= elapsed <= 9.0, f"Expected ~5s lock_timeout fail-fast, got {elapsed:.2f}s"
                 await blocker.rollback()
 
-        # Verify migrations/runner.py finally block cleanly released the session advisory lock
         async with await psycopg.AsyncConnection.connect(
             target_dsn, autocommit=True, prepare_threshold=None
         ) as verify_conn:

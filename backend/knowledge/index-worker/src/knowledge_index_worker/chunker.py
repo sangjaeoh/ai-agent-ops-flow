@@ -5,7 +5,6 @@ from dataclasses import dataclass
 
 from shared.contracts.content import (
     compute_content_hash,
-    format_board_post_content,
     normalize_content,
 )
 
@@ -100,10 +99,7 @@ def _split_long_section(text: str, *, max_chars: int, overlap: int) -> list[str]
         if end >= text_len:
             break
 
-        next_start = max(end - overlap, start + 1)
-        if next_start <= start:
-            next_start = start + min_step
-        start = next_start
+        start = max(end - overlap, start + 1)
 
     return chunks
 
@@ -145,7 +141,4 @@ def chunk_document(
 __all__ = [
     "TextChunk",
     "chunk_document",
-    "compute_content_hash",
-    "format_board_post_content",
-    "normalize_content",
 ]

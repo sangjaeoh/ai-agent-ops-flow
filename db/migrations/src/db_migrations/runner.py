@@ -52,7 +52,6 @@ class _MigrationSettings(BaseServiceSettings):
 
 
 def validate_migration_dsn(settings: _MigrationSettings, dsn: str) -> None:
-    """운영 환경에서 기본·취약 마이그레이션 DB 비밀번호를 Fail-Closed로 차단한다."""
     settings.validate_common_startup()
     if settings.is_production:
         validate_production_dsn(
@@ -63,7 +62,6 @@ def validate_migration_dsn(settings: _MigrationSettings, dsn: str) -> None:
 
 
 def resolve_migration_dsn(cli_dsn: str | None = None) -> str:
-    """CLI 인자, 환경변수, `.env` 순으로 MIGRATION_DB_DSN을 결정한다."""
     if cli_dsn and cli_dsn.strip():
         return cli_dsn.strip()
     env_dsn = os.environ.get("MIGRATION_DB_DSN", "").strip()

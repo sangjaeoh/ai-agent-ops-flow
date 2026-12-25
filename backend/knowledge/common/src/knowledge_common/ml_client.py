@@ -22,10 +22,6 @@ class MLServiceUnavailableError(RuntimeError):
 class EmbeddingsProtocol(Protocol):
     """Knowledge 도메인을 LangChain 코어와 분리하기 위한 임베딩 프로토콜."""
 
-    def embed_documents(self, texts: list[str]) -> list[list[float]]: ...
-
-    def embed_query(self, text: str) -> list[float]: ...
-
     def aembed_documents(self, texts: list[str]) -> Awaitable[list[list[float]]]: ...
 
     def aembed_query(self, text: str) -> Awaitable[list[float]]: ...
@@ -33,8 +29,6 @@ class EmbeddingsProtocol(Protocol):
 
 @runtime_checkable
 class RerankerProtocol(Protocol):
-    def score(self, query: str, documents: list[str]) -> list[float]: ...
-
     async def ascore(self, query: str, documents: list[str]) -> list[float]: ...
 
 
@@ -57,12 +51,6 @@ def _validate_positive_timeout(name: str, value: float) -> float:
 def _format_http_error(exc: Exception) -> str:
     detail = str(exc).strip()
     return f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
-
-
-def _inject_trace_id_header_sync(request: httpx.Request) -> None:
-    trace_id = (trace_id_var.get() or "").strip()
-    if trace_id and "x-trace-id" not in request.headers:
-        request.headers["X-Trace-Id"] = trace_id
 
 
 def _build_request_headers(api_key: str) -> dict[str, str]:
@@ -193,7 +181,6 @@ class _LiteLLMHttpTransport:
         connect_timeout_sec: float,
         default_read_timeout_sec: float,
         http_async_client: httpx.AsyncClient | None = None,
-        http_client: httpx.Client | None = None,
     ) -> None:
         self._base_url = _normalize_ml_base_url(base_url)
         self._api_key = api_key
@@ -203,8 +190,6 @@ class _LiteLLMHttpTransport:
         self._default_read_timeout_sec = default_read_timeout_sec
         self._http_async_client = http_async_client
         self._owns_async_client = http_async_client is None
-        self._http_client = http_client
-        self._owns_sync_client = http_client is None
 
     def _endpoint_url(self) -> str:
         if not self._base_url:
@@ -229,15 +214,6 @@ class _LiteLLMHttpTransport:
             self._owns_async_client = True
         return self._http_async_client
 
-    def _get_sync_client(self) -> httpx.Client:
-        if self._http_client is None:
-            self._http_client = httpx.Client(
-                timeout=self._make_timeout(),
-                event_hooks={"request": [_inject_trace_id_header_sync]},
-            )
-            self._owns_sync_client = True
-        return self._http_client
-
     def _decode_response(self, response: httpx.Response) -> Any:
         if response.status_code != 200:
             snippet = _extract_error_snippet(response)
@@ -246,25 +222,6 @@ class _LiteLLMHttpTransport:
             return response.json()
         except ValueError as exc:
             raise MLServiceUnavailableError(f"{self._label} service returned invalid JSON: {exc}") from exc
-
-    def post_json(
-        self,
-        body: dict[str, Any],
-        *,
-        read_timeout_sec: float | None = None,
-    ) -> Any:
-        url = self._endpoint_url()
-        client = self._get_sync_client()
-        try:
-            response = client.post(
-                url,
-                json=body,
-                headers=_build_request_headers(self._api_key),
-                timeout=self._make_timeout(read_timeout_sec),
-            )
-        except (httpx.HTTPError, httpx.InvalidURL) as exc:
-            raise MLServiceUnavailableError(f"{self._label} HTTP request failed: {_format_http_error(exc)}") from exc
-        return self._decode_response(response)
 
     async def apost_json(
         self,
@@ -285,16 +242,10 @@ class _LiteLLMHttpTransport:
             raise MLServiceUnavailableError(f"{self._label} HTTP request failed: {_format_http_error(exc)}") from exc
         return self._decode_response(response)
 
-    def close(self) -> None:
-        if self._owns_sync_client and self._http_client is not None:
-            self._http_client.close()
-            self._http_client = None
-
     async def aclose(self) -> None:
         if self._owns_async_client and self._http_async_client is not None:
             await self._http_async_client.aclose()
             self._http_async_client = None
-        self.close()
 
 
 class LiteLLMEmbeddings:
@@ -310,7 +261,6 @@ class LiteLLMEmbeddings:
         batch_timeout_sec: float = 30.0,
         dimension: int = EMBEDDING_DIMENSION,
         http_async_client: httpx.AsyncClient | None = None,
-        http_client: httpx.Client | None = None,
     ) -> None:
         if embed_batch_size <= 0:
             raise ValueError("embed_batch_size must be positive.")
@@ -330,12 +280,7 @@ class LiteLLMEmbeddings:
             connect_timeout_sec=connect_timeout,
             default_read_timeout_sec=self._batch_timeout_sec,
             http_async_client=http_async_client,
-            http_client=http_client,
         )
-
-    @property
-    def dimension(self) -> int:
-        return self._dimension
 
     def _build_body(self, texts: list[str]) -> dict[str, Any]:
         return {
@@ -344,14 +289,6 @@ class LiteLLMEmbeddings:
             "num_retries": 0,
         }
 
-    def _request_batch_sync(self, texts: list[str], *, read_timeout_sec: float) -> list[list[float]]:
-        payload = self._transport.post_json(self._build_body(texts), read_timeout_sec=read_timeout_sec)
-        return _parse_embeddings_response(
-            payload,
-            expected_count=len(texts),
-            expected_dim=self._dimension,
-        )
-
     async def _request_batch_async(self, texts: list[str], *, read_timeout_sec: float) -> list[list[float]]:
         payload = await self._transport.apost_json(self._build_body(texts), read_timeout_sec=read_timeout_sec)
         return _parse_embeddings_response(
@@ -359,19 +296,6 @@ class LiteLLMEmbeddings:
             expected_count=len(texts),
             expected_dim=self._dimension,
         )
-
-    def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        if not texts:
-            return []
-        vectors: list[list[float]] = []
-        for start in range(0, len(texts), self.embed_batch_size):
-            batch = texts[start : start + self.embed_batch_size]
-            vectors.extend(self._request_batch_sync(batch, read_timeout_sec=self._batch_timeout_sec))
-        return vectors
-
-    def embed_query(self, text: str) -> list[float]:
-        vectors = self._request_batch_sync([text], read_timeout_sec=self._query_timeout_sec)
-        return vectors[0]
 
     async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
         if not texts:
@@ -386,17 +310,8 @@ class LiteLLMEmbeddings:
         vectors = await self._request_batch_async([text], read_timeout_sec=self._query_timeout_sec)
         return vectors[0]
 
-    def close(self) -> None:
-        self._transport.close()
-
     async def aclose(self) -> None:
         await self._transport.aclose()
-
-    def __enter__(self) -> LiteLLMEmbeddings:
-        return self
-
-    def __exit__(self, *_exc_info: object) -> None:
-        self.close()
 
     async def __aenter__(self) -> LiteLLMEmbeddings:
         return self
@@ -415,7 +330,6 @@ class LiteLLMReranker:
         connect_timeout_sec: float = 2.0,
         read_timeout_sec: float = 8.0,
         http_async_client: httpx.AsyncClient | None = None,
-        http_client: httpx.Client | None = None,
     ) -> None:
         connect_timeout = _validate_positive_timeout("connect_timeout_sec", connect_timeout_sec)
         read_timeout = _validate_positive_timeout("read_timeout_sec", read_timeout_sec)
@@ -428,7 +342,6 @@ class LiteLLMReranker:
             connect_timeout_sec=connect_timeout,
             default_read_timeout_sec=read_timeout,
             http_async_client=http_async_client,
-            http_client=http_client,
         )
 
     def _build_body(self, query: str, documents: list[str]) -> dict[str, Any]:
@@ -441,29 +354,14 @@ class LiteLLMReranker:
             "num_retries": 0,
         }
 
-    def score(self, query: str, documents: list[str]) -> list[float]:
-        if not documents:
-            return []
-        payload = self._transport.post_json(self._build_body(query, documents))
-        return _parse_rerank_response(payload, expected_count=len(documents))
-
     async def ascore(self, query: str, documents: list[str]) -> list[float]:
         if not documents:
             return []
         payload = await self._transport.apost_json(self._build_body(query, documents))
         return _parse_rerank_response(payload, expected_count=len(documents))
 
-    def close(self) -> None:
-        self._transport.close()
-
     async def aclose(self) -> None:
         await self._transport.aclose()
-
-    def __enter__(self) -> LiteLLMReranker:
-        return self
-
-    def __exit__(self, *_exc_info: object) -> None:
-        self.close()
 
     async def __aenter__(self) -> LiteLLMReranker:
         return self

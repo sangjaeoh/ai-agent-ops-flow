@@ -16,9 +16,6 @@ class EvalSearchModeDisabledError(Exception):
     """평가용 검색 모드가 비활성화된 상태에서 비표준 검색 모드를 요청할 때 발생한다."""
 
 
-__all__ = ["EvalSearchModeDisabledError", "register_error_handlers"]
-
-
 def register_error_handlers(app: FastAPI) -> None:
     register_common_error_handlers(app, csp_policy=None, vary_header=None)
 

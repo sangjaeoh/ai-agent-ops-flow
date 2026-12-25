@@ -114,7 +114,7 @@ async def run_worker(settings: KnowledgeWorkerSettings | None = None) -> None:
                     "index-worker RabbitMQ 초기 연결 실패; %.1f초 후 재시도: %s",
                     backoff_sec,
                     exc,
-                    extra={"event": "rag_worker_connect_retry"},
+                    extra={"event": "index_worker_connect_retry"},
                 )
                 await asyncio.gather(
                     upsert_consumer.stop(),
@@ -136,13 +136,13 @@ async def run_worker(settings: KnowledgeWorkerSettings | None = None) -> None:
             "index-worker 준비 완료 (upsert prefetch=1, delete prefetch=8, embed_batch=%d, embed_concurrency=%d)",
             cfg.embed_batch_size,
             cfg.embed_max_concurrency,
-            extra={"event": "rag_worker_started"},
+            extra={"event": "index_worker_started"},
         )
 
         await shutdown_event.wait()
         logger.info(
             "index-worker 종료 신호 수신; 진행 중인 메시지 마무리 중",
-            extra={"event": "rag_worker_draining"},
+            extra={"event": "index_worker_draining"},
         )
     finally:
         shutdown_event.set()
@@ -161,7 +161,7 @@ async def run_worker(settings: KnowledgeWorkerSettings | None = None) -> None:
             await embeddings.aclose()
         with suppress(Exception):
             await worker_engine.dispose()
-        logger.info("index-worker 정상 종료", extra={"event": "rag_worker_stopped"})
+        logger.info("index-worker 정상 종료", extra={"event": "index_worker_stopped"})
 
 
 def main() -> None:

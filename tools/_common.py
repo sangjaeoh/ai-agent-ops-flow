@@ -1,17 +1,10 @@
 from __future__ import annotations
 
 import os
-import sys
 from pathlib import Path
 from urllib.parse import urlparse, urlunparse
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-
-
-def ensure_root_on_sys_path() -> Path:
-    if str(ROOT_DIR) not in sys.path:
-        sys.path.insert(0, str(ROOT_DIR))
-    return ROOT_DIR
 
 
 def is_in_docker() -> bool:

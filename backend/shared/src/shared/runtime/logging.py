@@ -145,7 +145,6 @@ def _make_stdlib_extractor(service_name: str) -> structlog.typing.Processor:
                 continue
             merged[key] = value
 
-        # ProcessorFormatter 메타데이터와 예외, 스택 정보를 유지한다.
         for meta_key in ("_record", "_from_structlog", "exc_info", "stack_info"):
             if meta_key in event_dict:
                 merged[meta_key] = event_dict[meta_key]

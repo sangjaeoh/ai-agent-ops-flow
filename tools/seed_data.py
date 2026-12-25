@@ -18,10 +18,6 @@ _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-from tools._common import ROOT_DIR, ensure_root_on_sys_path, resolve_postgres_dsn
-
-ensure_root_on_sys_path()
-
 from shared.contracts.content import compute_content_hash, format_board_post_content
 from shared.contracts.enums import OpType, SourceType
 from shared.contracts.events import (
@@ -31,6 +27,7 @@ from shared.contracts.events import (
     serialize_event_checked,
 )
 from shared.contracts.ids import new_uuidv7
+from tools._common import ROOT_DIR, resolve_postgres_dsn
 
 DEFAULT_SEED_DIR = ROOT_DIR / "data" / "seed"
 _SEED_ACTOR_USER_KEY = "EMP-002"

@@ -35,7 +35,6 @@ from ops_api.chat.sse_protocol import (
     SseRuntimeConfig,
     build_stream_error_frame,
     format_sse,
-    is_stream_interruption_error,
 )
 from ops_api.core.errors import DB_POOL_TIMEOUT_ERRORS
 from ops_api.core.metrics import MetricsRegistry
@@ -50,11 +49,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "GraphStreamTranslator",
     "GuardedSseStreamRunner",
-    "LockReleasingStreamingResponse",
-    "SseRuntimeConfig",
     "create_sse_stream_response",
-    "format_sse",
-    "is_stream_interruption_error",
 ]
 
 

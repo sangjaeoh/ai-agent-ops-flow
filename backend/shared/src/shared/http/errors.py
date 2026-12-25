@@ -272,4 +272,4 @@ def install_problem_details_openapi(app: FastAPI) -> None:
         app.openapi_schema = openapi_schema
         return app.openapi_schema
 
-    app.openapi = custom_openapi  # type: ignore[method-assign]
+    app.openapi = custom_openapi  # type: ignore[method-assign]  # FastAPI 공식 OpenAPI 커스터마이징 패턴

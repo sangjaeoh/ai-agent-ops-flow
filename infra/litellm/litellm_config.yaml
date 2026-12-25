@@ -50,7 +50,7 @@ router_settings:
   allowed_fails: 2
   allowed_fails_policy:
     TimeoutErrorAllowedFails: 5
-  cooldown_time: 30 # Production litellm-ml Deployment applies disable_cooldowns: true
+  cooldown_time: 30
   fallbacks:
     - ops-chat: ["ops-chat-fallback"]
 

@@ -72,7 +72,7 @@ async def run_bounded_obs_shutdown(
 
 @dataclass
 class OpsRuntime:
-    """api 프로세스의 영속 런타임 컨테이너.
+    """ops-api 프로세스의 영속 런타임 컨테이너.
 
     create_app()에서 한 번 생성해 app.state.runtime에 두고, lifespan()은 같은 인스턴스를 in-place 초기화한다.
     드레인 상태(is_draining, drain_event, sse_cancel_event)는 재할당하지 않는다.

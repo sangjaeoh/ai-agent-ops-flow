@@ -115,7 +115,6 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
   const [threadLookupError, setThreadLookupError] = React.useState("");
   const [copiedFeedback, setCopiedFeedback] = React.useState(false);
 
-  // Profile switcher popover state
   const popoverId = React.useId();
   const popoverRef = React.useRef<HTMLDivElement | null>(null);
   const customDetailsRef = React.useRef<HTMLDetailsElement | null>(null);
@@ -137,7 +136,6 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
 
   const threads = threadsQuery.data?.items ?? [];
 
-  // Derive sidebar sync badge from syncBadgeQuery
   const syncBadge = React.useMemo(() => {
     const data = syncBadgeQuery.data;
     if (syncBadgeQuery.isError) {
@@ -393,7 +391,6 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
         본문으로 건너뛰기
       </a>
 
-      {/* Left Navigation Rail (232px, #F7F7F8) */}
       <aside
         className="sidebar"
         data-mobile-drawer={mobileDrawerOpen ? "history" : ""}
@@ -422,7 +419,6 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
 
-        {/* 4 Main Navigation Views */}
         <nav className="primary-nav px-2 pt-1.5 pb-2.5 flex flex-col gap-0.5 flex-none" aria-label="주요 화면">
           {[
             { key: "chat", href: "/chat", label: "채팅", Icon: MessageSquare },
@@ -479,7 +475,6 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        {/* Collapsible Recent Conversations Section */}
         <section
           className="history-section flex-1 min-h-0 border-t border-line px-2 pt-3 pb-2 flex flex-col gap-2"
           data-collapsed={String(historyCollapsed)}
@@ -636,7 +631,6 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           </div>
         </section>
 
-        {/* Quiet Version & API Docs Footer */}
         <div className="sidebar-footer min-h-14 h-14 border-t border-line px-3.5 flex items-center justify-between gap-2 flex-none">
           <span className="text-xs num-tabular text-ink-faint">{APP_VERSION}</span>
           <a
@@ -652,7 +646,6 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
 
-      {/* Main Workspace Column */}
       <div className="workspace-col">
         <header className="topbar">
           <div className="flex items-center gap-2 min-w-0">
@@ -725,7 +718,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        {/* Native Popover: User Account Switcher (Button group, not ARIA menu) */}
+        {/* WHY: popover embeds a custom-key <form>/<input>, so use a button group instead of ARIA menu */}
         <div
           ref={popoverRef}
           id={popoverId}

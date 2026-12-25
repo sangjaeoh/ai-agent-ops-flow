@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from ops_common.config import OpsSettings, RelaySettings
-from ops_common.models import entities as _entities  # noqa: F401
+from ops_common.models import entities as _entities  # noqa: F401 - OpsBase.metadata 테이블 등록용
 from ops_common.models.outbox import DomainOutbox, OpsBase
 
 

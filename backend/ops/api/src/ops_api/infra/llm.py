@@ -21,7 +21,6 @@ LITELLM_MODEL_METADATA_KEY = "litellm_model_name"
 @dataclass
 class _LiteLLMHeaderSlot:
     value: str | None = None
-    managed: bool = False
 
 
 _litellm_header_slot_var: ContextVar[_LiteLLMHeaderSlot | None] = ContextVar("litellm_header_slot", default=None)
@@ -41,14 +40,14 @@ class LLMConfigurationError(RuntimeError):
 
 async def _on_litellm_request(request: httpx.Request) -> None:
     slot = _litellm_header_slot_var.get()
-    if slot is not None and slot.managed:
+    if slot is not None:
         slot.value = None
     await inject_trace_id_header(request)
 
 
 async def _on_litellm_response(response: httpx.Response) -> None:
     slot = _litellm_header_slot_var.get()
-    if slot is None or not slot.managed:
+    if slot is None:
         return
     for header_name in _AUXILIARY_MODEL_HEADERS:
         value = response.headers.get(header_name)
@@ -71,7 +70,7 @@ class LiteLLMChatOpenAI(ChatOpenAI):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> ChatResult:
-        slot = _LiteLLMHeaderSlot(managed=True)
+        slot = _LiteLLMHeaderSlot()
         slot_token = _litellm_header_slot_var.set(slot)
         try:
             result = await super()._agenerate(messages, stop=stop, run_manager=run_manager, **kwargs)
@@ -93,7 +92,7 @@ class LiteLLMChatOpenAI(ChatOpenAI):
         run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[ChatGenerationChunk]:
-        slot = _LiteLLMHeaderSlot(managed=True)
+        slot = _LiteLLMHeaderSlot()
         slot_token = _litellm_header_slot_var.set(slot)
         header_attached = False
         try:

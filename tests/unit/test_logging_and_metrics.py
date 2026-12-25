@@ -150,9 +150,7 @@ class TestTraceIdMiddlewareSecurityHeadersAndEightMetrics:
             ] == valid_hex
         assert recorded[0][0] == "/ping"
 
-        # MetricsRegistry exposes exactly the 8 retained metrics (no api_lock_lost_total)
         reg = MetricsRegistry()
-        assert not hasattr(reg, "lock_lost_total")
         reg.active_sse_connections.set(0)
         reg.http_requests_total.labels(method="GET", path="/health", status="200").inc()
         reg.rag_unavailable_total.inc(0)
@@ -162,7 +160,6 @@ class TestTraceIdMiddlewareSecurityHeadersAndEightMetrics:
         reg.sse_stream_duration_seconds.labels(path="/api/v1/chat/stream").observe(1.0)
         reg.sse_ttft_seconds.labels(path="/api/v1/chat/stream").observe(0.2)
         text = reg.render()[0].decode("utf-8")
-        assert "api_lock_lost_total" not in text
         for prefix in (
             "api_active_sse_connections",
             "api_http_requests_total",
@@ -209,7 +206,6 @@ class TestTraceIdMiddlewareSecurityHeadersAndEightMetrics:
                 ).status_code == 200
                 m = (await client.get("/metrics")).text
                 assert 'path="/metrics"' not in m
-                assert "api_lock_lost_total" not in m
                 assert 'api_sse_stream_duration_seconds_count{path="/api/v1/chat/stream"} 2.0' in m
                 assert 'api_sse_ttft_seconds_count{path="/api/v1/chat/stream"} 1.0' in m
 

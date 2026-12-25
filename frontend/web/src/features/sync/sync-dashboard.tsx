@@ -132,7 +132,6 @@ export function SyncDashboard() {
     refetchIntervalInBackground: false,
   });
 
-  // Background title enrichment: fetch posts/policies page 1 lazily if any row lacks title
   const rawItems = syncQuery.data?.items ?? [];
   const hasUntitledPost = rawItems.some(
     (r) => r.source_type === "BOARD_POST" && !String(r.title ?? "").trim(),
@@ -203,7 +202,6 @@ export function SyncDashboard() {
     }
   };
 
-  // Determine displayed data with 2-strike debounce protection
   const isTransientDebounced =
     !forceShowDegraded && Boolean(healthySnapshot) && consecutiveErrors < 2;
 
@@ -229,7 +227,6 @@ export function SyncDashboard() {
     setParams,
   );
 
-  // Ready status derivation
   const readyState = (() => {
     if (readyQuery.isError) {
       return {
@@ -328,7 +325,6 @@ export function SyncDashboard() {
   return (
     <section className="flex-1 overflow-y-auto" aria-label="동기화 상태">
       <div className="px-7 pt-8 pb-12 max-w-[1000px] w-full mx-auto flex flex-col gap-6 max-md:px-3.5 max-md:pt-5 max-md:pb-8">
-        {/* Hero */}
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div className="flex flex-col gap-1.5 min-w-0">
             <div className="inline-flex items-center gap-1.5 text-xs text-ink-subtle">
@@ -370,7 +366,6 @@ export function SyncDashboard() {
           </div>
         </div>
 
-        {/* Degraded / Error Banner */}
         {isFetchHardError ? (
           <StatusBanner
             tone="error"
@@ -385,7 +380,6 @@ export function SyncDashboard() {
           />
         ) : null}
 
-        {/* Unified 4-Column Metric Strip */}
         <div
           role="region"
           aria-label="검색 반영 요약"
@@ -467,7 +461,6 @@ export function SyncDashboard() {
           </button>
         </div>
 
-        {/* Actionable Sync History Ledger */}
         <div className="flex flex-col">
           <div className="flex items-end justify-between gap-3 flex-wrap border-b border-line">
             <HairlineTabs
@@ -709,7 +702,6 @@ export function SyncDashboard() {
           ) : null}
         </div>
 
-        {/* Collapsible Technical System Details */}
         <details className="system-details border-t border-line-subtle pt-3.5">
           <summary className="text-xs font-medium text-ink-subtle cursor-pointer list-none inline-flex items-center gap-1.5 hover:text-ink">
             <ChevronRight className="h-3 w-3 chevron" aria-hidden="true" />

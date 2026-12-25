@@ -57,10 +57,6 @@ def _detect_quantization_arch() -> QuantArch:
     return "avx2"
 
 
-def _needs_trust_remote_code(model_name: str) -> bool:
-    return model_name.startswith("jinaai/")
-
-
 def _list_repo_files_safe(model_name: str) -> set[str]:
     local_path = Path(model_name)
     if local_path.exists():
@@ -106,7 +102,7 @@ def _export_fp32_onnx_to_staging(
     task: TaskType,
     staging_dir: Path,
     omp_num_threads: int = 4,
-) -> Path:
+) -> None:
     # Gemm 정규화와 INT8 양자화 전에 OS가 PyTorch 변환 메모리를 회수할 수 있도록 단명 서브프로세스에서 실행한다.
     _configure_cpu_threads(omp_num_threads)
     from optimum.exporters.onnx import main_export
@@ -116,7 +112,6 @@ def _export_fp32_onnx_to_staging(
     fp32_dir = staging_dir / "_fp32_src"
     fp32_dir.mkdir(parents=True, exist_ok=True)
 
-    trust_remote_code = _needs_trust_remote_code(model_name)
     optimum_task = "feature-extraction" if task == "embedding" else "text-classification"
 
     logger.info("FP32 ONNX 내보내기 시작 (%s, optimum task=%s)...", model_name, optimum_task)
@@ -125,12 +120,11 @@ def _export_fp32_onnx_to_staging(
         output=fp32_dir,
         task=optimum_task,
         device="cpu",
-        trust_remote_code=trust_remote_code,
     )
 
-    config = AutoConfig.from_pretrained(model_name, trust_remote_code=trust_remote_code)
+    config = AutoConfig.from_pretrained(model_name)
     config.save_pretrained(str(staging_dir))
-    tokenizer = AutoTokenizer.from_pretrained(model_name, trust_remote_code=trust_remote_code)
+    tokenizer = AutoTokenizer.from_pretrained(model_name)
     tokenizer.save_pretrained(str(staging_dir))
 
     # 임베딩 모델은 SentenceTransformer 모듈 설정(modules.json, 1_Pooling, 2_Normalize)을 함께 보존한다.
@@ -165,15 +159,13 @@ def _export_fp32_onnx_to_staging(
     onnx_candidates = list(fp32_dir.glob("*.onnx"))
     if not onnx_candidates:
         raise RuntimeError(f"ONNX export for '{model_name}' produced no .onnx files in {fp32_dir}.")
-    return onnx_candidates[0]
 
 
 def _stage_prebuilt_fp32_onnx(
     *,
     model_name: str,
     staging_dir: Path,
-) -> Path:
-    # PyTorch나 ORT를 로드하지 않고 사전 변환된 FP32 onnx/와 메타데이터만 내려받는다.
+) -> None:
     staging_dir.mkdir(parents=True, exist_ok=True)
     fp32_dir = staging_dir / "_fp32_src"
     fp32_dir.mkdir(parents=True, exist_ok=True)
@@ -219,12 +211,8 @@ def _stage_prebuilt_fp32_onnx(
                     shutil.copyfile(resolved, target)
 
     onnx_path = fp32_dir / "model.onnx"
-    if not onnx_path.exists():
-        candidates = list(fp32_dir.glob("*.onnx"))
-        if not candidates:
-            raise RuntimeError(f"Pre-exported ONNX not found in {fp32_dir}")
-        onnx_path = candidates[0]
-    return onnx_path
+    if not onnx_path.exists() and not list(fp32_dir.glob("*.onnx")):
+        raise RuntimeError(f"Pre-exported ONNX not found in {fp32_dir}")
 
 
 def _normalize_embedding_onnx_output_names(onnx_path: Path) -> None:
@@ -315,7 +303,7 @@ def _quantize_onnx_file_in_staging(
     output_dir: Path,
     arch: QuantArch,
     omp_num_threads: int = 4,
-) -> Path:
+) -> None:
     _configure_cpu_threads(omp_num_threads)
     import onnx
     from onnxruntime.quantization import (
@@ -424,7 +412,6 @@ def _quantize_onnx_file_in_staging(
             shutil.rmtree(backup_dir, ignore_errors=True)
 
     logger.info("Infinity ONNX INT8 캐시 준비 완료 (%s, %.1f MiB)", output_dir, ready_payload["size_mb"])
-    return output_dir
 
 
 def _run_helper_subprocess(args: list[str], *, omp_num_threads: int) -> None:
@@ -445,7 +432,7 @@ def _is_ready_cache(
     *,
     model_name: str,
     arch: QuantArch,
-    task: TaskType | None = None,
+    task: TaskType,
 ) -> bool:
     ready_marker = target_dir / ".quantized_ready"
     model_onnx = target_dir / "model.onnx"
@@ -463,9 +450,8 @@ def _is_ready_cache(
         or meta.get("model_name") != model_name
         or meta.get("arch") != arch
         or meta.get("file_name") != "model.onnx"
+        or meta.get("task") != task
     ):
-        return False
-    if task is not None and meta.get("task") != task:
         return False
     files = meta.get("files")
     if not isinstance(files, list) or "model.onnx" not in files:

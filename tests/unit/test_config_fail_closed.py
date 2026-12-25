@@ -70,24 +70,11 @@ class TestAppEnvAndDsnValidation:
 
 
 class TestServiceFailClosedMatrix:
-    def test_ops_settings_slimmed_fields_and_startup_bounds(self) -> None:
+    def test_ops_settings_defaults_and_startup_bounds(self) -> None:
         base = OpsSettings(_env_file=None, app_env="local", langfuse_public_key="", langfuse_secret_key="")
         assert base.llm_chat_alias == "ops-chat"
         assert base.chat_history_window_turns == 8
         assert base.lock_ttl_ms == 120_000
-        for removed in (
-            "llm_fast_alias",
-            "llm_main_alias",
-            "compression_enabled",
-            "prune_trigger_messages",
-            "prune_keep_messages",
-            "simple_prune_threshold",
-            "max_summary_tokens",
-            "lock_heartbeat_interval_sec",
-            "lock_safety_margin_sec",
-            "bg_drain_timeout_sec",
-        ):
-            assert removed not in OpsSettings.model_fields
         base.validate_startup()
 
         for field, val, pattern in (
@@ -228,7 +215,7 @@ class TestRuntimeContractsComposeAndStaticHygiene:
         monkeypatch.setattr(shared_config, "now_kst", lambda: fake_now)
         assert shared_config.today_kst() == date(2026, 5, 2)
 
-        client = RetrievalClient(base_url="http://retrieval-service:8002", internal_api_token="tok")
+        client = RetrievalClient(base_url="http://knowledge-api:8002", internal_api_token="tok")
         assert client._timeout.read == 16.0 and client._sync_status_timeout.read == 5.0
         await client.aclose()
 
@@ -425,7 +412,6 @@ class TestRuntimeContractsComposeAndStaticHygiene:
         assert services["migration"]["build"]["target"] == "db-migrations"
         assert services["ops-mcp"]["build"]["context"] == "./backend/ops/mcp"
         assert services["web"]["build"]["context"] == "./frontend/web"
-        assert "api-2" not in services
         assert services["ops-api"]["ports"] == ["${API_BIND_ADDR:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"]
         assert services["web"]["ports"] == ["${WEB_BIND_ADDR:-127.0.0.1}:${WEB_HOST_PORT:-3000}:3000"]
         assert services["web"]["environment"]["API_INTERNAL_URL"] == "${DOCKER_API_INTERNAL_URL:-http://ops-api:8000}"
@@ -447,11 +433,9 @@ class TestRuntimeContractsComposeAndStaticHygiene:
         }
         assert not (non_docker_vars - declared_vars)
 
-        # Keep EMP-001 hardcoded check and zero-XSS sink hygiene check across frontend/web/src/**/*.{ts,tsx}
         web_src_dir = ROOT_DIR / "frontend" / "web" / "src"
         web_files = sorted(p for p in web_src_dir.rglob("*") if p.is_file() and p.suffix.lower() in {".ts", ".tsx"})
         assert web_files
-        assert not (ROOT_DIR / "app").exists()
         forbidden_dom_sinks = (
             "dangerouslySetInnerHTML",
             "innerHTML",

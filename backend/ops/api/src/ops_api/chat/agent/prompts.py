@@ -9,7 +9,6 @@ from ops_api.chat.agent.tools import (
     SEARCH_TOOL_NAME,
     SEND_WEBHOOK_TOOL_NAME,
 )
-from shared.runtime.config import KST as KST
 from shared.runtime.config import now_kst
 
 _KOREAN_WEEKDAYS: tuple[str, ...] = ("월", "화", "수", "목", "금", "토", "일")

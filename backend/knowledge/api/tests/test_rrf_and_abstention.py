@@ -22,7 +22,6 @@ from knowledge_api.search.service import (
     RetrievalResult,
     RetrievedChunk,
     apply_rerank_cutoff,
-    filter_vector_candidates,
     fuse_rrf_candidates,
     row_to_retrieved_chunk,
 )
@@ -87,7 +86,6 @@ class TestHybridRrfSqlAndProtocolDI:
         assert "ts_rank_cd(" in fts_sql
         assert "@@" in fts_sql
         assert "LIMIT %(limit)s" in fts_sql
-        assert "bigm" not in fts_sql.lower()
 
         hydrate_sql = str(build_chunks_by_ids_stmt().compile(dialect=dialect))
         assert "JOIN knowledge.source_documents" in hydrate_sql
@@ -249,11 +247,10 @@ class TestVectorCutoffRowConversionAndSyncStatusAggregation:
                 "content": "월 5만원",
                 "content_hash": "a" * 64,
                 "metadata": {"doc_code": "POL-EXPENSE-ALT"},
-                "dense_rank": 1,
-                "fts_rank": 3,
             },
             score=0.88,
             rrf_score=0.042,
+            channel_ranks={"dense": 1, "fts": 3},
         )
         assert policy_chunk.chunk_id == _chunk_uuid(10)
         assert policy_chunk.source_id == "policy:POL-EXPENSE-ALT:v2#c1"
@@ -283,99 +280,97 @@ class TestVectorCutoffRowConversionAndSyncStatusAggregation:
         assert post_chunk.metadata == {}
         assert post_chunk.channel_ranks == {}
 
-    def test_filter_vector_candidates_applies_threshold_skips_non_finite_preserves_dense_rank_and_guards_top_k(
+    async def test_postgres_hybrid_retriever_vector_mode_applies_cutoff_skips_non_finite_and_preserves_dense_rank(
         self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        raw_rows = [
-            {
-                "id": _chunk_uuid(1),
-                "source_type": "POLICY_DOC",
-                "source_key": "POL-1",
-                "source_version": 1,
-                "chunk_index": 0,
-                "doc_title": "규정 1",
-                "section_title": "",
-                "content": "내용 1",
-                "content_hash": "1" * 64,
-                "metadata": {},
-                "cosine_sim": float("nan"),
-            },
-            {
-                "id": _chunk_uuid(2),
-                "source_type": "POLICY_DOC",
-                "source_key": "POL-2",
-                "source_version": 1,
-                "chunk_index": 0,
-                "doc_title": "규정 2",
-                "section_title": "",
-                "content": "내용 2",
-                "content_hash": "2" * 64,
-                "metadata": {},
-                "cosine_sim": 0.3499,
-            },
-            {
-                "id": _chunk_uuid(3),
-                "source_type": "POLICY_DOC",
-                "source_key": "POL-3",
-                "source_version": 1,
-                "chunk_index": 0,
-                "doc_title": "규정 3",
-                "section_title": "",
-                "content": "내용 3",
-                "content_hash": "3" * 64,
-                "metadata": {},
-                "cosine_sim": 0.35,
-            },
-            {
-                "id": _chunk_uuid(4),
-                "source_type": "POLICY_DOC",
-                "source_key": "POL-4",
-                "source_version": 1,
-                "chunk_index": 0,
-                "doc_title": "규정 4",
-                "section_title": "",
-                "content": "내용 4",
-                "content_hash": "4" * 64,
-                "metadata": {},
-                "cosine_sim": float("inf"),
-            },
-            {
-                "id": _chunk_uuid(5),
-                "source_type": "POLICY_DOC",
-                "source_key": "POL-5",
-                "source_version": 1,
-                "chunk_index": 0,
-                "doc_title": "규정 5",
-                "section_title": "",
-                "content": "내용 5",
-                "content_hash": "5" * 64,
-                "metadata": {},
-                "cosine_sim": 0.72,
-            },
-            {
-                "id": _chunk_uuid(6),
-                "source_type": "POLICY_DOC",
-                "source_key": "POL-6",
-                "source_version": 1,
-                "chunk_index": 0,
-                "doc_title": "규정 6",
-                "section_title": "",
-                "content": "내용 6",
-                "content_hash": "6" * 64,
-                "metadata": {},
-                "cosine_sim": 0.65,
-            },
+        from knowledge_api.search import service as search_service
+        from knowledge_api.search.repository import DenseCandidate
+        from knowledge_api.search.service import PostgresHybridRetriever
+
+        candidates = [
+            DenseCandidate(chunk_id=_chunk_uuid(1), cosine_sim=float("nan")),
+            DenseCandidate(chunk_id=_chunk_uuid(2), cosine_sim=0.3499),
+            DenseCandidate(chunk_id=_chunk_uuid(3), cosine_sim=0.35),
+            DenseCandidate(chunk_id=_chunk_uuid(4), cosine_sim=float("inf")),
+            DenseCandidate(chunk_id=_chunk_uuid(5), cosine_sim=0.72),
+            DenseCandidate(chunk_id=_chunk_uuid(6), cosine_sim=0.65),
         ]
+        rows_by_id = {
+            cand.chunk_id: {
+                "id": cand.chunk_id,
+                "source_type": "POLICY_DOC",
+                "source_key": f"POL-{idx}",
+                "source_version": 1,
+                "chunk_index": 0,
+                "doc_title": f"규정 {idx}",
+                "section_title": "",
+                "content": f"내용 {idx}",
+                "content_hash": f"{idx}" * 64,
+                "metadata": {},
+            }
+            for idx, cand in enumerate(candidates, start=1)
+        }
+        hydrated_calls: list[list[UUID]] = []
 
-        assert filter_vector_candidates(raw_rows, threshold=0.35, top_k=0) == []
-        assert filter_vector_candidates(raw_rows, threshold=0.35, top_k=-2) == []
-        assert filter_vector_candidates([], threshold=0.35, top_k=5) == []
+        class _TxCtx:
+            async def __aenter__(self) -> None:
+                return None
 
-        kept = filter_vector_candidates(raw_rows, threshold=0.35, top_k=2)
-        assert [item.chunk_id for item in kept] == [_chunk_uuid(3), _chunk_uuid(5)]
-        assert [item.channel_ranks for item in kept] == [{"dense": 3}, {"dense": 5}]
-        assert [item.score for item in kept] == [0.35, 0.72]
-        assert all("dense_rank" not in row for row in raw_rows)
+            async def __aexit__(self, *_args: object) -> None:
+                return None
+
+        class _SessionCtx:
+            def begin(self) -> _TxCtx:
+                return _TxCtx()
+
+            async def __aenter__(self) -> _SessionCtx:
+                return self
+
+            async def __aexit__(self, *_args: object) -> None:
+                return None
+
+        class _StubEmbeddings:
+            async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+                return [_unit_vector(1.0) for _ in texts]
+
+            async def aembed_query(self, _text: str) -> list[float]:
+                return _unit_vector(1.0)
+
+        class _StubReranker:
+            async def ascore(self, _query: str, documents: list[str]) -> list[float]:
+                return [1.0 for _ in documents]
+
+        async def _noop_configure(*_args: object, **_kwargs: object) -> None:
+            return None
+
+        async def _fake_dense(*_args: object, **_kwargs: object) -> list[DenseCandidate]:
+            return candidates
+
+        async def _fake_hydrate(_session: object, *, chunk_ids: list[UUID]) -> dict[UUID, dict[str, Any]]:
+            hydrated_calls.append(list(chunk_ids))
+            return {cid: rows_by_id[cid] for cid in chunk_ids if cid in rows_by_id}
+
+        monkeypatch.setattr(search_service, "configure_search_read_transaction", _noop_configure)
+        monkeypatch.setattr(search_service, "fetch_dense_candidates", _fake_dense)
+        monkeypatch.setattr(search_service, "fetch_chunks_by_ids", _fake_hydrate)
+
+        retriever = PostgresHybridRetriever(
+            session_factory=lambda: _SessionCtx(),  # type: ignore[arg-type]
+            embeddings=_StubEmbeddings(),
+            reranker=_StubReranker(),
+            vector_score_threshold=0.35,
+        )
+
+        empty_res = await retriever.search("연차 규정", top_k=0, mode=SearchMode.VECTOR)
+        assert empty_res.abstained is True and empty_res.items == []
+
+        res = await retriever.search("연차 규정", top_k=2, mode=SearchMode.VECTOR)
+        assert res.abstained is False
+        assert hydrated_calls == [[_chunk_uuid(3), _chunk_uuid(5)]]
+        assert [item.chunk_id for item in res.items] == [_chunk_uuid(3), _chunk_uuid(5)]
+        assert [item.channel_ranks for item in res.items] == [{"dense": 3}, {"dense": 5}]
+        assert [item.score for item in res.items] == [0.35, 0.72]
 
     def test_sanitize_sync_error_code_and_build_sync_status_response(self) -> None:
         assert sanitize_sync_error_code(None) is None
@@ -437,52 +432,6 @@ class TestLiteLLMReranker:
             assert await reranker.ascore("경비 규정", []) == []
         finally:
             await async_client.aclose()
-
-    def test_reranker_empty_input_and_order_restoration_sync(self) -> None:
-        captured: list[dict[str, Any]] = []
-
-        def handler(request: httpx.Request) -> httpx.Response:
-            captured.append(
-                {
-                    "url": str(request.url),
-                    "auth": request.headers.get("authorization"),
-                    "trace_id": request.headers.get("x-trace-id"),
-                    "body": json.loads(request.content.decode("utf-8")),
-                }
-            )
-            return httpx.Response(
-                200,
-                json={
-                    "results": [
-                        {"index": 1, "relevance_score": 0.95},
-                        {"index": 0, "relevance_score": 0.10},
-                    ]
-                },
-            )
-
-        with httpx.Client(transport=httpx.MockTransport(handler)) as sync_client:
-            token = trace_id_var.set("trace-rerank-sync")
-            try:
-                reranker = LiteLLMReranker(
-                    base_url="http://mock-litellm:4000/v1",
-                    api_key="sk-rerank",
-                    model="ops-rerank",
-                    http_client=sync_client,
-                )
-                assert reranker.score("경비 규정", []) == []
-                assert captured == []
-
-                scores = reranker.score("회식비 한도", ["doc-0", "doc-1"])
-                assert scores == pytest.approx([0.10, 0.95])
-                assert len(captured) == 1
-                assert captured[0]["url"] == "http://mock-litellm:4000/v1/rerank"
-                assert captured[0]["auth"] == "Bearer sk-rerank"
-                assert captured[0]["trace_id"] == "trace-rerank-sync"
-                assert captured[0]["body"]["num_retries"] == 0
-                assert captured[0]["body"]["top_n"] == 2
-                assert captured[0]["body"]["return_documents"] is False
-            finally:
-                trace_id_var.reset(token)
 
     async def test_reranker_restores_original_order_propagates_trace_and_sets_zero_retries(self) -> None:
         captured: list[dict[str, Any]] = []
@@ -644,36 +593,6 @@ class TestLiteLLMEmbeddings:
         finally:
             await async_client.aclose()
 
-    def test_embeddings_sync_methods_and_empty_input(self) -> None:
-        seen_bodies: list[dict[str, Any]] = []
-
-        def handler(request: httpx.Request) -> httpx.Response:
-            body = json.loads(request.content.decode("utf-8"))
-            seen_bodies.append(body)
-            inputs: list[str] = body["input"]
-            data = [
-                {"index": idx, "embedding": _unit_vector(float(int(text.split("-")[-1]) + 1))}
-                for idx, text in enumerate(inputs)
-            ]
-            return httpx.Response(200, json={"data": data})
-
-        with httpx.Client(transport=httpx.MockTransport(handler)) as sync_client:
-            emb = LiteLLMEmbeddings(
-                base_url="http://mock-litellm:4000/v1",
-                api_key="sk-embed",
-                embed_batch_size=16,
-                http_client=sync_client,
-            )
-            assert emb.embed_documents([]) == []
-            assert seen_bodies == []
-
-            sync_vecs = emb.embed_documents(["chunk-0", "chunk-1"])
-            assert len(sync_vecs) == 2
-            assert all(len(v) == EMBEDDING_DIMENSION for v in sync_vecs)
-            sync_q = emb.embed_query("chunk-2")
-            assert sync_q[0] == pytest.approx(3.0 / math.sqrt(EMBEDDING_DIMENSION))
-            assert all(b["num_retries"] == 0 for b in seen_bodies)
-
     async def test_embeddings_micro_batches_by_16_restores_index_sets_zero_retries_and_propagates_trace(self) -> None:
         batch_sizes: list[int] = []
         seen_traces: list[str | None] = []
@@ -821,15 +740,9 @@ class TestLiteLLMEmbeddings:
         async with LiteLLMEmbeddings(base_url="http://[::1", api_key="sk-test") as emb:
             with pytest.raises(MLServiceUnavailableError, match="InvalidURL"):
                 await emb.aembed_query("q")
-        with LiteLLMEmbeddings(base_url="http://[::1", api_key="sk-test") as emb:
-            with pytest.raises(MLServiceUnavailableError, match="InvalidURL"):
-                emb.embed_query("q")
         async with LiteLLMReranker(base_url="http://[::1", api_key="sk-test") as rr:
             with pytest.raises(MLServiceUnavailableError, match="InvalidURL"):
                 await rr.ascore("q", ["d1"])
-        with LiteLLMReranker(base_url="http://[::1", api_key="sk-test") as rr:
-            with pytest.raises(MLServiceUnavailableError, match="InvalidURL"):
-                rr.score("q", ["d1"])
 
         for blank in ("", "   ", "/v1"):
             async with LiteLLMEmbeddings(base_url=blank, api_key="sk-test") as emb:
@@ -851,7 +764,7 @@ class TestLiteLLMEmbeddings:
             with pytest.raises(MLServiceUnavailableError, match="ReadTimeout"):
                 await rr.ascore("q", ["d1"])
 
-    def test_ml_clients_reject_invalid_constructor_parameters_and_strip_blank_trace_id(self) -> None:
+    async def test_ml_clients_reject_invalid_constructor_parameters_and_strip_blank_trace_id(self) -> None:
         with pytest.raises(ValueError, match="embed_batch_size"):
             LiteLLMEmbeddings(base_url="http://mock:4000", api_key="k", embed_batch_size=0)
         with pytest.raises(ValueError, match="dimension"):
@@ -869,11 +782,11 @@ class TestLiteLLMEmbeddings:
             seen_headers.append(dict(req.headers))
             return httpx.Response(200, json={"results": [{"index": 0, "relevance_score": 0.5}]})
 
-        with httpx.Client(transport=httpx.MockTransport(capture)) as client:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as client:
             token = trace_id_var.set("   ")
             try:
-                rr = LiteLLMReranker(base_url="http://mock:4000", api_key="k", http_client=client)
-                assert rr.score("q", ["d"]) == pytest.approx([0.5])
+                rr = LiteLLMReranker(base_url="http://mock:4000", api_key="k", http_async_client=client)
+                assert await rr.ascore("q", ["d"]) == pytest.approx([0.5])
             finally:
                 trace_id_var.reset(token)
         assert "x-trace-id" not in {k.lower() for k in seen_headers[0]}

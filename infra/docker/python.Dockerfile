@@ -10,7 +10,7 @@ ENV UV_COMPILE_BYTECODE=1 \
     PATH="/app/.venv/bin:$PATH"
 WORKDIR /app
 
-# 1단계: 워크스페이스 메타데이터만 복사해 외부 의존성 레이어를 캐싱한다.
+# WHY: 워크스페이스 메타데이터만 먼저 복사해 외부 의존성 레이어를 캐싱한다.
 FROM base AS workspace-meta
 COPY pyproject.toml uv.lock ./
 COPY backend/shared/pyproject.toml ./backend/shared/

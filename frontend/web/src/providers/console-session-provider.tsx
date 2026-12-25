@@ -54,7 +54,6 @@ export interface ConsoleSessionContextValue {
   switchUser: (nextUserKey: string) => Promise<SwitchUserOutcome>;
   retryBootstrap: () => void;
 
-  // Chat runtime coordination shared between shell & workspace
   isStreaming: boolean;
   setIsStreaming: (streaming: boolean) => void;
   activeAbortControllerRef: React.MutableRefObject<AbortController | null>;
@@ -66,7 +65,6 @@ export interface ConsoleSessionContextValue {
 
   pendingHitl: SseApprovalRequiredData | null;
   savePendingHitl: (approval: SseApprovalRequiredData | null, threadId?: string | null) => void;
-  readCachedPendingHitl: (threadId: string | null | undefined) => SseApprovalRequiredData | null;
   clearPendingHitlForThread: (threadId?: string | null) => void;
   clearInMemoryPendingHitl: () => void;
   confirmLeavePendingHitl: (questionText?: string) => Promise<boolean>;
@@ -146,7 +144,6 @@ export function ConsoleSessionProvider({ children }: { children: React.ReactNode
         setCurrentUser(me);
         setBootstrapError(null);
         setBootstrapStatus("ready");
-        queryClient.setQueryData(queryKeys.directory.me(me.user_key), me);
       } catch (err) {
         if (cancelled || isAbortError(err)) {
           return;
@@ -166,7 +163,6 @@ export function ConsoleSessionProvider({ children }: { children: React.ReactNode
             setCurrentUser(fallbackUser);
             setBootstrapError(null);
             setBootstrapStatus("ready");
-            queryClient.setQueryData(queryKeys.directory.me(fallbackUser.user_key), fallbackUser);
             return;
           } catch (fallbackErr) {
             if (cancelled || isAbortError(fallbackErr)) {
@@ -219,34 +215,6 @@ export function ConsoleSessionProvider({ children }: { children: React.ReactNode
       }
     },
     [activeThreadId, pendingHitlStorageKey],
-  );
-
-  const readCachedPendingHitl = React.useCallback(
-    (threadId: string | null | undefined): SseApprovalRequiredData | null => {
-      if (!threadId) {
-        return null;
-      }
-      const raw = readSessionStorage(pendingHitlStorageKey(threadId));
-      if (!raw) {
-        return null;
-      }
-      try {
-        const parsed = JSON.parse(raw) as Partial<SseApprovalRequiredData> | null;
-        if (parsed && typeof parsed === "object" && typeof parsed.approval_id === "string" && parsed.approval_id) {
-          return {
-            thread_id: parsed.thread_id ?? threadId,
-            approval_id: parsed.approval_id,
-            tool_name: typeof parsed.tool_name === "string" ? parsed.tool_name : "unknown",
-            arguments:
-              parsed.arguments && typeof parsed.arguments === "object" ? parsed.arguments : {},
-          };
-        }
-      } catch {
-        // Corrupted HITL cache ignored
-      }
-      return null;
-    },
-    [pendingHitlStorageKey],
   );
 
   const clearPendingHitlForThread = React.useCallback(
@@ -349,7 +317,6 @@ export function ConsoleSessionProvider({ children }: { children: React.ReactNode
         setCurrentUser(validatedUser);
         setBootstrapError(null);
         setBootstrapStatus("ready");
-        queryClient.setQueryData(queryKeys.directory.me(validatedUser.user_key), validatedUser);
 
         const roleText = validatedUser.actor_role
           ? formatActorRoleLabel(validatedUser.actor_role)
@@ -426,7 +393,6 @@ export function ConsoleSessionProvider({ children }: { children: React.ReactNode
       setActiveThreadMeta,
       pendingHitl,
       savePendingHitl,
-      readCachedPendingHitl,
       clearPendingHitlForThread,
       clearInMemoryPendingHitl,
       confirmLeavePendingHitl,
@@ -455,7 +421,6 @@ export function ConsoleSessionProvider({ children }: { children: React.ReactNode
       setActiveThreadMeta,
       pendingHitl,
       savePendingHitl,
-      readCachedPendingHitl,
       clearPendingHitlForThread,
       clearInMemoryPendingHitl,
       confirmLeavePendingHitl,

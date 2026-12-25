@@ -287,7 +287,6 @@ function PolicyEditorFormInner({
     onDiscard: clearDraft,
   });
 
-  // Cleanup debounced collision check timer/request on unmount
   React.useEffect(() => {
     return () => {
       if (collisionTimerRef.current !== null) {

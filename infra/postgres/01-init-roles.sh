@@ -61,7 +61,6 @@ CREATE SCHEMA IF NOT EXISTS ops;
 CREATE SCHEMA IF NOT EXISTS knowledge;
 CREATE SCHEMA IF NOT EXISTS extensions;
 CREATE EXTENSION IF NOT EXISTS vector SCHEMA extensions;
-CREATE EXTENSION IF NOT EXISTS pg_bigm SCHEMA extensions;
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 SELECT format('GRANT CONNECT ON DATABASE %I TO ops_api_rw, knowledge_rw, mcp_readonly', :'target_db') \gexec
 GRANT USAGE ON SCHEMA ops TO ops_api_rw, mcp_readonly;

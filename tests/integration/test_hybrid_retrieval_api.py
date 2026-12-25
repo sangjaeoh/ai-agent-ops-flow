@@ -25,7 +25,7 @@ from shared.contracts.ids import new_uuidv7
 from shared.db.sqlalchemy import create_async_pg_engine, create_session_factory
 from tests.helpers import FakeEmbeddings, FakeReranker
 from tests.integration.helpers import SCENARIO2_QUERY, wait_until
-from tools.eval_benchmark import compute_hit_at_k, compute_mrr
+from tools.eval.metrics import compute_hit_at_k, compute_mrr
 from tools.seed_data import seed_database
 
 

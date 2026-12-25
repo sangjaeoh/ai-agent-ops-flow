@@ -193,7 +193,7 @@ class ChatService:
         obs = self._runtime.require_observability()
         ops_session_factory = self._runtime.ops_session_factory
 
-        # 분산 락 획득 전에 단명 DB 세션으로 스레드 소유권을 먼저 검증한다.
+        # WHY: 비소유자 요청을 락 경합(409) 전에 403으로 차단한다.
         if payload.thread_id is not None:
             pre_snapshot = await get_thread_snapshot(graph, thread_id)
             pre_thread_owner = await _fetch_thread_owner(ops_session_factory, thread_uuid)

@@ -45,9 +45,6 @@ async def test_directory_rbac_departments_policies_concurrency_and_outbox_cte(
     ops_test_db_dsn: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Phase 2 ops 경계: 디렉터리(local/prod), OPERATOR/MEMBER 403, 422 invalid_department,
-    uq_departments_active_name, 규정 동시 최초 생성 409 및 비활성화→재활성화, 단일 CTE 아웃박스 선점·반납을 검증한다.
-    """
     del migrated_test_db
     await seed_standard_identities(ops_test_db_dsn)
 
@@ -151,7 +148,6 @@ async def test_directory_rbac_departments_policies_concurrency_and_outbox_cte(
             assert post_body["dept_code"] == "GA"
             assert post_body["department_name"] == "총무팀"
             assert post_body["deleted_at"] is None
-            assert "seed_key" not in post_body and "is_deleted" not in post_body
 
             single_post = await client.get(f"/api/v1/posts/{post_body['id']}")
             assert single_post.status_code == 200
@@ -758,15 +754,10 @@ async def test_e2e_crud_outbox_relay_rabbitmq_worker_retrieval_within_5s(
                         assert bff_issues["items"] == []
                         assert bff_issues["total_items"] == 0
 
-                        # 8. FastAPI no longer serves legacy static console (delegated to Next.js web:3000)
                         root_resp = await ops_client.get("/")
                         assert root_resp.status_code == 404
                         assert root_resp.headers["content-type"].startswith("application/problem+json")
                         assert root_resp.json()["code"] == "not_found"
-
-                        legacy_static_resp = await ops_client.get("/static/js/views/sync.js")
-                        assert legacy_static_resp.status_code == 404
-                        assert legacy_static_resp.headers["content-type"].startswith("application/problem+json")
             finally:
                 await retrieval_http.aclose()
     finally:
@@ -788,7 +779,6 @@ async def test_payload_413_retrieval_401_403_503_bff_partial_failure_and_db_pool
 ) -> None:
     del migrated_test_db
     await seed_standard_identities(ops_test_db_dsn)
-    # 1. retrieval-service production fail-closed startup guards
     for bad_settings in (
         RetrievalSettings(
             app_env="production",
@@ -814,7 +804,6 @@ async def test_payload_413_retrieval_401_403_503_bff_partial_failure_and_db_pool
             async with prod_app.router.lifespan_context(prod_app):
                 pass
 
-    # 2. retrieval-service 401 auth, 403 eval mode guard (default ALLOW_EVAL_SEARCH_MODE=False), 503 ML error
     restricted_settings = make_retrieval_settings(knowledge_test_db_dsn, allow_eval_search_mode=False)
     assert RetrievalSettings(_env_file=None).allow_eval_search_mode is False
 
@@ -876,10 +865,8 @@ async def test_payload_413_retrieval_401_403_503_bff_partial_failure_and_db_pool
             assert r_503.headers["retry-after"] == "5"
             assert r_503.json()["code"] == "ml_service_unavailable"
 
-    # 3. Ops API: >200KiB UTF-8 returns 413 (not 422!), BFF partial failure returns knowledge_status="unavailable",
-    #    and DB pool exhaustion returns 503 (db_pool_exhausted)
     def _failing_retrieval_handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("retrieval-service unreachable", request=request)
+        raise httpx.ConnectError("knowledge-api unreachable", request=request)
 
     broken_retrieval_http = httpx.AsyncClient(transport=httpx.MockTransport(_failing_retrieval_handler))
     broken_retrieval_client = RetrievalClient(
@@ -944,7 +931,6 @@ async def test_payload_413_retrieval_401_403_503_bff_partial_failure_and_db_pool
                 assert put_413.status_code == 413
                 assert put_413.json()["code"] == "payload_too_large"
 
-                # BFF partial failure when retrieval-service is down
                 bff_down = await ops_client.get("/api/v1/rag/sync-status")
                 assert bff_down.status_code == 200
                 bff_payload = bff_down.json()
@@ -1102,7 +1088,6 @@ async def test_post_update_lock_reduction_nonblocking_and_deterministic_races(
     ops_test_db_dsn: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """게시글 PUT의 FOR UPDATE 제거 후 실패 요청 무락 거절과 PUT-PUT/PUT-DELETE 양방향 경합 정합을 검증한다."""
     del migrated_test_db
     from ops_api.posts import service as posts_service
 

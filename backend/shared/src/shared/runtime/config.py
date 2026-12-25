@@ -36,7 +36,7 @@ def today_kst() -> date:
 class BaseServiceSettings(BaseSettings):
     """워크스페이스 백엔드 서비스 공통 설정.
 
-    knowledge-api와 outbox-publisher도 임포트하므로 sqlalchemy, fastapi, langgraph 같은 무거운 의존성은 여기서 임포트하지 않는다.
+    워커와 마이그레이션도 공유하므로 fastapi, langgraph, aio_pika, kiwipiepy 같은 도메인·프로세스 전용 의존성은 임포트하지 않는다.
     """
 
     model_config = SettingsConfigDict(

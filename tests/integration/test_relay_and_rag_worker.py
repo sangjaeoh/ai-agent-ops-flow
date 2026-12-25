@@ -824,7 +824,7 @@ async def test_rabbit_topology_delivery_limit_dlx_and_delete_retry_ttl(clean_rab
     user = parsed.username or os.environ.get("RABBITMQ_DEFAULT_USER", "ops_flow")
     password = parsed.password or os.environ.get("RABBITMQ_DEFAULT_PASS", "ops_flow_pass")
     vhost_q = quote(parsed.path.lstrip("/") or "ops_flow_test", safe="")
-    mgmt_port = int(os.environ.get("RABBITMQ_MGMT_HOST_PORT") or os.environ.get("RABBITMQ_MGMT_PORT") or "15672")
+    mgmt_port = int(os.environ.get("RABBITMQ_MGMT_HOST_PORT") or "15672")
     mgmt_base = f"http://{host}:{mgmt_port}/api"
 
     expected_queue_args: dict[str, dict[str, Any]] = {

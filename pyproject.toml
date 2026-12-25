@@ -127,7 +127,6 @@ known-first-party = [
 "tools/**" = ["T201"]
 "tools/seed_data.py" = ["E402"]
 "tools/eval_benchmark.py" = ["E402"]
-"tools/eval/config.py" = ["E402"]
 "tests/**" = ["S105", "S106", "S107", "S608"]
 "backend/**/tests/**" = ["S105", "S106", "S107", "S608"]
 
@@ -157,16 +156,7 @@ disallow_subclassing_any = true
 warn_return_any = true
 
 [[tool.mypy.overrides]]
-module = [
-    "kiwipiepy.*",
-    "pgvector.*",
-    "aio_pika.*",
-    "langfuse.*",
-    "langchain_mcp_adapters.*",
-    "mcp.*",
-    "opentelemetry.*",
-    "prometheus_client.*",
-]
+module = ["kiwipiepy.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
