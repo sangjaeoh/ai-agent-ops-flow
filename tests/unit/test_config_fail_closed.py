@@ -425,3 +425,22 @@ class TestRuntimeContractsComposeAndStaticHygiene:
         )
         assert probe.returncode == 0
         assert json.loads(probe.stdout) == sorted(get_args(PostCategory))
+
+    def test_default_seed_users_have_two_members_one_operator_and_valid_actor(self) -> None:
+        from scripts import seed_data
+
+        users = json.loads((seed_data.DEFAULT_SEED_DIR / "users.json").read_text(encoding="utf-8"))
+        employees = json.loads((seed_data.DEFAULT_SEED_DIR / "employees.json").read_text(encoding="utf-8"))
+        emp_codes = {emp["emp_code"] for emp in employees}
+
+        assert len(users) == 3
+        assert len({u["user_key"] for u in users}) == 3
+        assert sum(1 for u in users if u["actor_role"] == "MEMBER") == 2
+        assert sum(1 for u in users if u["actor_role"] == "OPERATOR") == 1
+        assert all(u["status"] == "ACTIVE" for u in users)
+        assert all(u["emp_code"] is None or u["emp_code"] in emp_codes for u in users)
+
+        seed_actor = next((u for u in users if u["user_key"] == seed_data._SEED_ACTOR_USER_KEY), None)
+        assert seed_actor is not None
+        assert seed_actor["actor_role"] == "OPERATOR"
+        assert seed_actor["status"] == "ACTIVE"

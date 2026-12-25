@@ -186,7 +186,7 @@ async def test_seed_explain_analyze_two_indexes_and_hybrid_search_scenario2(
     # 1. Idempotent seed_database() populates ops.* and ops.domain_outbox (25 docs)
     first_seed = await seed_database(ops_test_db_dsn)
     assert first_seed["departments_inserted"] == 10
-    assert first_seed["users_inserted"] == 11
+    assert first_seed["users_inserted"] == 3
     assert first_seed["policies_inserted"] == 10
     assert first_seed["posts_inserted"] == 15
     assert first_seed["outbox_inserted"] == 25

@@ -33,7 +33,7 @@ from app.shared.contracts.events import (
 from app.shared.contracts.ids import new_uuidv7
 
 DEFAULT_SEED_DIR = ROOT_DIR / "data" / "seed"
-_SEED_ACTOR_USER_KEY = "ops-console"
+_SEED_ACTOR_USER_KEY = "EMP-002"
 
 
 class _SeedSettings(BaseSettings):
