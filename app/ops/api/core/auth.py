@@ -14,6 +14,8 @@ from app.shared.http.errors import ApiError
 
 logger = logging.getLogger(__name__)
 
+_WWW_AUTHENTICATE_HEADERS: dict[str, str] = {"WWW-Authenticate": 'X-User-Id realm="ops-flow"'}
+
 
 def validate_auth_settings(settings: OpsSettings) -> None:
     settings.validate_startup()
@@ -45,6 +47,7 @@ def _resolve_user_key(x_user_id: str | None, settings: OpsSettings) -> str:
             status_code=status.HTTP_401_UNAUTHORIZED,
             code="unauthorized",
             detail="X-User-Id header is required in production.",
+            headers=_WWW_AUTHENTICATE_HEADERS,
         )
 
     fallback = settings.default_user_id.strip()
@@ -59,6 +62,7 @@ def _resolve_user_key(x_user_id: str | None, settings: OpsSettings) -> str:
         status_code=status.HTTP_401_UNAUTHORIZED,
         code="unauthorized",
         detail="X-User-Id header is required.",
+        headers=_WWW_AUTHENTICATE_HEADERS,
     )
 
 
@@ -99,6 +103,7 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             code="unauthorized",
             detail="Unknown user credentials.",
+            headers=_WWW_AUTHENTICATE_HEADERS,
         )
 
     if row.status != UserStatus.ACTIVE:

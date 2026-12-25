@@ -8,8 +8,7 @@ from fastapi.responses import StreamingResponse
 
 from app.ops.api.chat.dependencies import ChatServiceDep
 from app.ops.api.chat.schemas import (
-    DEFAULT_THREAD_LIST_LIMIT,
-    MAX_THREAD_LIST_LIMIT,
+    ChatHistoryCursorRequest,
     ChatHistoryResponse,
     ChatResumeRequest,
     ChatStreamRequest,
@@ -17,6 +16,7 @@ from app.ops.api.chat.schemas import (
 )
 from app.ops.api.core.auth import CurrentUserDep
 from app.ops.api.core.dependencies import require_not_draining
+from app.shared.http.schemas import CursorPageRequest
 
 __all__ = ["router"]
 
@@ -43,17 +43,18 @@ async def resume_chat(
 
 @router.get("/threads", response_model=ChatThreadListResponse)
 async def list_chat_threads(
+    params: Annotated[CursorPageRequest, Query()],
     user: CurrentUserDep,
     service: ChatServiceDep,
-    limit: Annotated[int, Query(ge=1, le=MAX_THREAD_LIST_LIMIT)] = DEFAULT_THREAD_LIST_LIMIT,
 ) -> ChatThreadListResponse:
-    return await service.list_threads(user=user, limit=limit)
+    return await service.list_threads(user=user, limit=params.limit, cursor=params.cursor)
 
 
 @router.get("/history/{thread_id}", response_model=ChatHistoryResponse)
 async def get_chat_history(
     thread_id: UUID,
+    params: Annotated[ChatHistoryCursorRequest, Query()],
     user: CurrentUserDep,
     service: ChatServiceDep,
 ) -> ChatHistoryResponse:
-    return await service.get_history(thread_id, user=user)
+    return await service.get_history(thread_id, user=user, limit=params.limit, cursor=params.cursor)

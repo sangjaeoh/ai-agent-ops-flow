@@ -635,8 +635,8 @@ class TestChatSseStreamingAndErrors:
             return {"outbox_pending": 2, "outbox_publishing": 1, "outbox_dead_letter": 0}
 
         class _FailingRetrievalClient:
-            async def get_sync_status(self, *, limit: int = 20) -> Any:
-                events.append(f"http:call:{limit}")
+            async def get_sync_status(self, *, status_filter: str = "all", page: int = 1, size: int = 20) -> Any:
+                events.append(f"http:call:{status_filter}:{page}:{size}")
                 raise RetrievalServiceUnavailableError("retrieval down")
 
         monkeypatch.setattr(rag_service_module, "get_ops_outbox_summary", _fake_outbox_summary)
@@ -644,24 +644,29 @@ class TestChatSseStreamingAndErrors:
         resp_none = await get_rag_sync_status(
             session_factory=lambda: _SessionCtx(),  # type: ignore[arg-type]
             retrieval_client=None,
-            limit=10,
+            page=1,
+            size=10,
         )
         assert resp_none.knowledge_status == "unavailable"
         assert resp_none.outbox_pending == 2
         assert resp_none.outbox_publishing == 1
         assert resp_none.worker_counts is None
         assert resp_none.serving_counts is None
+        assert resp_none.items == []
+        assert resp_none.total_items == 0
 
         events.clear()
         resp_fail = await get_rag_sync_status(
             session_factory=lambda: _SessionCtx(),  # type: ignore[arg-type]
             retrieval_client=_FailingRetrievalClient(),  # type: ignore[arg-type]
-            limit=15,
+            status_filter="issues",
+            page=2,
+            size=15,
         )
         assert resp_fail.knowledge_status == "unavailable"
         assert resp_fail.outbox_pending == 2
         assert resp_fail.serving_counts is None
-        assert events == ["db:enter", "db:query", "db:exit", "http:call:15"]
+        assert events == ["db:enter", "db:query", "db:exit", "http:call:issues:2:15"]
 
     async def test_chat_service_get_history_maps_orm_rows_to_dto(
         self,
@@ -713,8 +718,15 @@ class TestChatSseStreamingAndErrors:
             async def _fake_owner(_session: Any, _thread_id: UUID) -> UUID | None:
                 return user.id
 
-            async def _fake_history(_session: Any, _thread_id: UUID) -> list[Any]:
-                return fake_rows
+            async def _fake_history(
+                _session: Any,
+                _thread_id: UUID,
+                *,
+                limit: int = 100,
+                cursor: Any = None,
+            ) -> tuple[list[Any], Any, bool]:
+                del limit, cursor
+                return fake_rows, None, False
 
             monkeypatch.setattr(chat_service_module, "get_chat_thread_owner", _fake_owner)
             monkeypatch.setattr(chat_service_module, "list_chat_history", _fake_history)
@@ -773,23 +785,35 @@ class TestChatSseStreamingAndErrors:
             updated = datetime(2026, 12, 24, 2, 0, tzinfo=UTC)
             captured: dict[str, Any] = {}
 
-            async def _fake_list_threads(_session: Any, *, user_id: UUID, limit: int) -> list[Any]:
+            async def _fake_list_threads(
+                _session: Any,
+                *,
+                user_id: UUID,
+                limit: int,
+                cursor: Any = None,
+            ) -> tuple[list[Any], bool]:
                 captured["user_id"] = user_id
                 captured["limit"] = limit
-                return [
-                    SimpleNamespace(
-                        id=latest_tid,
-                        title="연차 규정 질문",
-                        created_at=created,
-                        updated_at=updated,
-                    )
-                ]
+                captured["cursor"] = cursor
+                return (
+                    [
+                        SimpleNamespace(
+                            id=latest_tid,
+                            title="연차 규정 질문",
+                            created_at=created,
+                            updated_at=updated,
+                        )
+                    ],
+                    False,
+                )
 
             monkeypatch.setattr(chat_service_module, "list_chat_threads", _fake_list_threads)
             runtime.ops_session_factory = lambda: _SessionCtx()  # type: ignore[assignment]
 
             resp = await ChatService(runtime).list_threads(user=user, limit=15)
-            assert captured == {"user_id": user.id, "limit": 15}
+            assert captured == {"user_id": user.id, "limit": 15, "cursor": None}
+            assert resp.has_more is False
+            assert resp.next_cursor is None
             assert len(resp.items) == 1
             assert resp.items[0].thread_id == str(latest_tid)
             assert resp.items[0].title == "연차 규정 질문"

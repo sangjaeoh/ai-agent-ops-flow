@@ -15,8 +15,10 @@ from app.shared.contracts.retrieval import (
     KnowledgeSyncStatusResponse,
     ServingSyncCounts,
     SourceSyncStateSummary,
+    SyncStatusFilter,
     WorkerSyncCounts,
 )
+from app.shared.http.schemas import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, compute_page_meta
 
 
 def sanitize_sync_error_code(raw: str | None) -> SyncErrorCode | None:
@@ -36,6 +38,10 @@ def build_sync_status_response(
     worker_count_rows: Sequence[Mapping[str, Any]],
     serving_count_rows: Sequence[Mapping[str, Any]],
     recent_rows: Sequence[Mapping[str, Any]],
+    *,
+    page: int = 1,
+    size: int = DEFAULT_PAGE_SIZE,
+    total_items: int | None = None,
 ) -> KnowledgeSyncStatusResponse:
     worker_map = {str(row["last_attempt_status"]): int(row["cnt"]) for row in worker_count_rows}
     worker_counts = WorkerSyncCounts(
@@ -51,7 +57,7 @@ def build_sync_status_response(
         none=serving_map.get(ServingStatus.NONE, 0),
     )
 
-    recent_states = [
+    items = [
         SourceSyncStateSummary(
             source_type=str(row["source_type"]),
             source_key=str(row["source_key"]),
@@ -68,24 +74,44 @@ def build_sync_status_response(
         )
         for row in recent_rows
     ]
+    resolved_total = len(items) if total_items is None else total_items
+    total_pages, has_next, has_prev = compute_page_meta(page=page, size=size, total_items=resolved_total)
     return KnowledgeSyncStatusResponse(
         worker_counts=worker_counts,
         serving_counts=serving_counts,
-        recent_states=recent_states,
+        items=items,
+        page=page,
+        size=size,
+        total_items=resolved_total,
+        total_pages=total_pages,
+        has_next=has_next,
+        has_prev=has_prev,
     )
 
 
 async def get_knowledge_sync_status(
     session_factory: async_sessionmaker[AsyncSession],
     *,
-    limit: int = 20,
+    status_filter: SyncStatusFilter = "all",
+    page: int = 1,
+    size: int = DEFAULT_PAGE_SIZE,
     statement_timeout_ms: int = DEFAULT_DB_STATEMENT_TIMEOUT_MS,
 ) -> KnowledgeSyncStatusResponse:
-    capped_limit = max(1, min(100, limit))
+    capped_page = max(1, page)
+    capped_size = max(1, min(MAX_PAGE_SIZE, size))
     async with session_factory() as session, session.begin():
         await configure_sync_read_transaction(session, statement_timeout_ms=statement_timeout_ms)
-        worker_count_rows, serving_count_rows, recent_rows = await fetch_sync_status_snapshot(
+        worker_count_rows, serving_count_rows, recent_rows, total_items = await fetch_sync_status_snapshot(
             session,
-            limit=capped_limit,
+            status_filter=status_filter,
+            page=capped_page,
+            size=capped_size,
         )
-    return build_sync_status_response(worker_count_rows, serving_count_rows, recent_rows)
+    return build_sync_status_response(
+        worker_count_rows,
+        serving_count_rows,
+        recent_rows,
+        page=capped_page,
+        size=capped_size,
+        total_items=total_items,
+    )

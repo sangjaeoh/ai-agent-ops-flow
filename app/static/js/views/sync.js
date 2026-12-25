@@ -1,3 +1,5 @@
+import { extractApiError } from "../api.js";
+import { renderPaginationBar } from "../components/pagination.js";
 import {
   OP_RANK_DELETE,
   POLL_INTERVAL_MS,
@@ -40,6 +42,7 @@ const syncCountIssues = document.getElementById("sync-count-issues");
 const syncLimitSelect = document.getElementById("sync-limit-select");
 const syncTableWrap = document.getElementById("sync-table-wrap");
 const syncStatesTbody = document.getElementById("sync-states-tbody");
+const syncPaginationEl = document.getElementById("sync-pagination");
 
 const sysReadyRaw = document.getElementById("sys-ready-raw");
 const sysOutboxRaw = document.getElementById("sys-outbox-raw");
@@ -47,6 +50,8 @@ const sysWorkerRaw = document.getElementById("sys-worker-raw");
 
 let resolveDocumentTitleFn = () => "";
 let openDocumentFn = () => {};
+let syncFetchController = null;
+let syncFetchSeq = 0;
 
 function setMetricValue(el, numOrText, tone = "") {
   const text = String(numOrText);
@@ -120,13 +125,44 @@ function syncFilterTabsUi() {
   syncTabIssues.setAttribute("aria-pressed", String(state.syncFilter === "issues"));
 }
 
-function renderRecentSyncStates(items, { knowledgeUnavailable = false } = {}) {
-  const issueItems = items.filter((r) => formatSyncRowState(r).isIssue);
-  syncCountAll.textContent = String(items.length);
-  syncCountIssues.textContent = String(issueItems.length);
-  syncTabIssuesDot.hidden = issueItems.length === 0;
+function renderSyncPagination({ knowledgeUnavailable = false } = {}) {
+  if (knowledgeUnavailable) {
+    renderPaginationBar(syncPaginationEl, { totalItems: 0 });
+    return;
+  }
+  const pausedNotice =
+    state.syncPage > 1 && state.autoPoll ? `${state.syncPage}페이지 조회 중 · 자동 갱신 일시정지` : "";
+  renderPaginationBar(syncPaginationEl, {
+    page: state.syncPage,
+    totalItems: state.syncTotalItems,
+    totalPages: state.syncTotalPages,
+    hasPrev: state.syncHasPrev,
+    hasNext: state.syncHasNext,
+    pausedNotice,
+    onGoPage: (nextPage) => {
+      state.syncPage = nextPage;
+      void pollRagSyncStatus(true);
+    },
+    onGoFirst: () => {
+      state.syncPage = 1;
+      void pollRagSyncStatus(true);
+    },
+  });
+}
 
-  const visibleRows = state.syncFilter === "issues" ? issueItems : items;
+function renderRecentSyncStates(items, { knowledgeUnavailable = false, workerCounts = null } = {}) {
+  const syncedCnt = Number(workerCounts?.synced ?? 0);
+  const failedCnt = Number(workerCounts?.failed ?? 0);
+  const dlqCnt = Number(workerCounts?.dead_letter ?? 0);
+  const totalAllCount = workerCounts ? syncedCnt + failedCnt + dlqCnt : items.length;
+  const totalIssueCount = workerCounts
+    ? failedCnt + dlqCnt
+    : items.filter((r) => formatSyncRowState(r).isIssue).length;
+
+  syncCountAll.textContent = String(totalAllCount);
+  syncCountIssues.textContent = String(totalIssueCount);
+  syncTabIssuesDot.hidden = totalIssueCount === 0;
+
   syncStatesTbody.replaceChildren();
 
   if (knowledgeUnavailable) {
@@ -137,10 +173,11 @@ function renderRecentSyncStates(items, { knowledgeUnavailable = false } = {}) {
     td.textContent = "연결이 복구되면 반영 내역이 표시됩니다.";
     tr.appendChild(td);
     syncStatesTbody.appendChild(tr);
+    renderSyncPagination({ knowledgeUnavailable: true });
     return;
   }
 
-  if (visibleRows.length === 0) {
+  if (items.length === 0) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
     td.colSpan = 5;
@@ -151,10 +188,11 @@ function renderRecentSyncStates(items, { knowledgeUnavailable = false } = {}) {
         : "반영 내역이 없습니다.";
     tr.appendChild(td);
     syncStatesTbody.appendChild(tr);
+    renderSyncPagination({ knowledgeUnavailable: false });
     return;
   }
 
-  for (const row of visibleRows) {
+  for (const row of items) {
     const tr = document.createElement("tr");
     const rowState = formatSyncRowState(row);
     const attemptOpRank = Number(row.last_attempt_op_rank ?? 0);
@@ -260,6 +298,7 @@ function renderRecentSyncStates(items, { knowledgeUnavailable = false } = {}) {
     tr.appendChild(tdTime);
     syncStatesTbody.appendChild(tr);
   }
+  renderSyncPagination({ knowledgeUnavailable: false });
 }
 
 export function rerenderSyncTableTitles() {
@@ -267,24 +306,45 @@ export function rerenderSyncTableTitles() {
     return;
   }
   const knowledgeOk = state.lastSyncData.knowledge_status === "ok";
-  const items = Array.isArray(state.lastSyncData.recent_states) ? state.lastSyncData.recent_states : [];
-  renderRecentSyncStates(items, { knowledgeUnavailable: !knowledgeOk });
+  const items = Array.isArray(state.lastSyncData.items) ? state.lastSyncData.items : [];
+  renderRecentSyncStates(items, {
+    knowledgeUnavailable: !knowledgeOk,
+    workerCounts: state.lastSyncData.worker_counts || null,
+  });
 }
 
 export async function pollRagSyncStatus(force = false) {
-  if (state.syncInFlight || (!force && document.hidden)) {
+  if (!force && (state.syncInFlight || document.hidden || state.syncPage > 1)) {
     return;
   }
+  if (force && syncFetchController) {
+    syncFetchController.abort();
+  }
+  const controller = new AbortController();
+  syncFetchController = controller;
+  const seq = ++syncFetchSeq;
+  const timeoutSignal = AbortSignal.timeout(POLL_TIMEOUT_MS);
+  const combinedSignal =
+    typeof AbortSignal.any === "function" ? AbortSignal.any([controller.signal, timeoutSignal]) : controller.signal;
+
   state.syncInFlight = true;
   try {
-    const res = await fetch(`/api/v1/rag/sync-status?limit=${state.syncLimit}`, {
-      signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
+    const params = new URLSearchParams({
+      status: state.syncFilter,
+      page: String(state.syncPage),
+      size: String(state.syncSize),
+    });
+    const res = await fetch(`/api/v1/rag/sync-status?${params.toString()}`, {
+      signal: combinedSignal,
       priority: "low",
     });
     if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
+      throw await extractApiError(res);
     }
     const data = await res.json();
+    if (seq !== syncFetchSeq) {
+      return;
+    }
     const hadPreviousData = Boolean(state.lastSyncData);
 
     const pending = Number(data.outbox_pending ?? 0);
@@ -294,7 +354,7 @@ export async function pollRagSyncStatus(force = false) {
     const knowledgeStatus = String(data.knowledge_status ?? "unavailable");
     const worker = data.worker_counts;
     const serving = data.serving_counts;
-    const recentStates = Array.isArray(data.recent_states) ? data.recent_states : [];
+    const items = Array.isArray(data.items) ? data.items : [];
 
     if (knowledgeStatus !== "ok" || !worker || typeof worker !== "object") {
       state.syncConsecutiveErrors += 1;
@@ -303,6 +363,10 @@ export async function pollRagSyncStatus(force = false) {
         return;
       }
       state.lastSyncData = data;
+      state.syncTotalItems = 0;
+      state.syncTotalPages = 0;
+      state.syncHasNext = false;
+      state.syncHasPrev = false;
       syncTableWrap.dataset.stale = "false";
 
       const now = new Date();
@@ -341,7 +405,21 @@ export async function pollRagSyncStatus(force = false) {
       return;
     }
 
+    const totalPages = Number(data.total_pages ?? 0);
+    if (state.syncPage > 1 && totalPages > 0 && state.syncPage > totalPages) {
+      state.syncPage = totalPages;
+      state.syncInFlight = false;
+      await pollRagSyncStatus(true);
+      return;
+    }
+
     state.lastSyncData = data;
+    state.syncPage = totalPages === 0 ? 1 : Number(data.page ?? state.syncPage);
+    state.syncSize = Number(data.size ?? state.syncSize);
+    state.syncTotalItems = Number(data.total_items ?? items.length);
+    state.syncTotalPages = totalPages;
+    state.syncHasNext = Boolean(data.has_next);
+    state.syncHasPrev = Boolean(data.has_prev);
     syncTableWrap.dataset.stale = "false";
 
     const now = new Date();
@@ -397,8 +475,11 @@ export async function pollRagSyncStatus(force = false) {
       updateNavSyncBadge({ visible: false });
     }
 
-    renderRecentSyncStates(recentStates, { knowledgeUnavailable: false });
+    renderRecentSyncStates(items, { knowledgeUnavailable: false, workerCounts: worker });
   } catch (err) {
+    if (err?.name === "AbortError" && seq !== syncFetchSeq) {
+      return;
+    }
     state.syncConsecutiveErrors += 1;
     if (!force && state.lastSyncData && state.syncConsecutiveErrors < 2) {
       return;
@@ -421,7 +502,9 @@ export async function pollRagSyncStatus(force = false) {
       renderErrorTableRow(syncStatesTbody, 5, `조회 실패: ${errText}`, () => void pollRagSyncStatus(true));
     }
   } finally {
-    state.syncInFlight = false;
+    if (seq === syncFetchSeq) {
+      state.syncInFlight = false;
+    }
   }
 }
 
@@ -445,7 +528,9 @@ export function restartPollingLoop() {
   state.pollTimer = window.setInterval(() => {
     if (!document.hidden && state.activeView === "sync") {
       void pollReady(false);
-      void pollRagSyncStatus(false);
+      if (state.syncPage === 1) {
+        void pollRagSyncStatus(false);
+      }
     }
   }, POLL_INTERVAL_MS);
 }
@@ -461,10 +546,12 @@ export function initSyncView({ resolveDocumentTitle, openDocument }) {
   autoPollCheckbox.addEventListener("change", () => {
     state.autoPoll = autoPollCheckbox.checked;
     restartPollingLoop();
+    renderSyncPagination({ knowledgeUnavailable: state.lastSyncData?.knowledge_status !== "ok" });
   });
 
   syncLimitSelect.addEventListener("change", () => {
-    state.syncLimit = Number(syncLimitSelect.value) || 20;
+    state.syncSize = Number(syncLimitSelect.value) || 20;
+    state.syncPage = 1;
     void pollRagSyncStatus(true);
   });
 
@@ -473,23 +560,27 @@ export function initSyncView({ resolveDocumentTitle, openDocument }) {
   for (const btn of [syncTabAll, syncTabIssues]) {
     btn.addEventListener("click", () => {
       state.syncFilter = btn.dataset.syncTab || "all";
+      state.syncPage = 1;
       syncFilterTabsUi();
-      rerenderSyncTableTitles();
+      void pollRagSyncStatus(true);
     });
   }
 
   document.querySelectorAll("[data-sync-filter-card]").forEach((cardBtn) => {
     cardBtn.addEventListener("click", () => {
       state.syncFilter = cardBtn.dataset.syncFilterCard || "all";
+      state.syncPage = 1;
       syncFilterTabsUi();
-      rerenderSyncTableTitles();
+      void pollRagSyncStatus(true);
     });
   });
 
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && state.autoPoll && state.activeView === "sync") {
       void pollReady(false);
-      void pollRagSyncStatus(false);
+      if (state.syncPage === 1) {
+        void pollRagSyncStatus(false);
+      }
     }
   });
 }

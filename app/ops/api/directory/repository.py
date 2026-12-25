@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -10,6 +11,11 @@ from sqlalchemy.sql import Select
 
 from app.ops.api.domain.identity import EmploymentStatus, UserStatus
 from app.ops.api.domain.models import Department, Employee, User
+
+logger = logging.getLogger(__name__)
+
+# 무제한 전체 조회를 막기 위한 방어적 내부 상한
+DEFAULT_DIRECTORY_LIMIT = 500
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,14 +67,26 @@ def _row_to_user_directory(row: Any) -> UserDirectoryRow:
     )
 
 
-async def fetch_active_departments(session: AsyncSession) -> list[DepartmentRow]:
+async def fetch_active_departments(
+    session: AsyncSession,
+    *,
+    limit: int = DEFAULT_DIRECTORY_LIMIT,
+) -> list[DepartmentRow]:
+    capped_limit = max(1, limit)
     rows = (
         await session.execute(
             select(Department.dept_code, Department.name)
             .where(Department.is_active.is_(True))
             .order_by(Department.dept_code.asc())
+            .limit(capped_limit)
         )
     ).all()
+    if len(rows) >= capped_limit:
+        logger.warning(
+            "활성 부서 목록 조회가 안전 상한(%d건)에 도달함",
+            capped_limit,
+            extra={"event": "departments_list_limit_reached", "limit": capped_limit},
+        )
     return [DepartmentRow(dept_code=str(row.dept_code), name=str(row.name)) for row in rows]
 
 
@@ -79,10 +97,24 @@ async def fetch_user_directory_item(session: AsyncSession, user_id: UUID) -> Use
     return _row_to_user_directory(row)
 
 
-async def fetch_active_users_directory(session: AsyncSession) -> list[UserDirectoryRow]:
+async def fetch_active_users_directory(
+    session: AsyncSession,
+    *,
+    limit: int = DEFAULT_DIRECTORY_LIMIT,
+) -> list[UserDirectoryRow]:
+    capped_limit = max(1, limit)
     rows = (
         await session.execute(
-            _build_user_directory_select().where(User.status == UserStatus.ACTIVE).order_by(User.user_key.asc())
+            _build_user_directory_select()
+            .where(User.status == UserStatus.ACTIVE)
+            .order_by(User.user_key.asc())
+            .limit(capped_limit)
         )
     ).all()
+    if len(rows) >= capped_limit:
+        logger.warning(
+            "활성 사용자 목록 조회가 안전 상한(%d건)에 도달함",
+            capped_limit,
+            extra={"event": "users_list_limit_reached", "limit": capped_limit},
+        )
     return [_row_to_user_directory(row) for row in rows]

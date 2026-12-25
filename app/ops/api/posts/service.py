@@ -11,9 +11,12 @@ from app.ops.api.domain.identity import CurrentUser
 from app.ops.api.posts.models import BoardPost
 from app.ops.api.posts.repository import (
     PostWithDepartmentRow,
+    configure_posts_read_snapshot,
+    count_active_posts,
     exists_active_post,
     fetch_active_department_by_code,
     fetch_active_post,
+    fetch_active_post_detail,
     fetch_active_posts,
     insert_post,
     soft_delete_post,
@@ -22,6 +25,7 @@ from app.ops.api.posts.repository import (
 from app.ops.api.posts.schemas import (
     PostCategory,
     PostCreateRequest,
+    PostPageResponse,
     PostResponse,
     PostUpdateRequest,
 )
@@ -29,6 +33,7 @@ from app.shared.contracts.content import compute_content_hash, format_board_post
 from app.shared.contracts.enums import OpType, SourceType
 from app.shared.contracts.events import EventMetadata, EventPayload, KnowledgeSyncEvent
 from app.shared.contracts.ids import new_uuidv7
+from app.shared.http.schemas import DEFAULT_PAGE_SIZE, compute_page_meta
 
 
 def _to_post_response(row: PostWithDepartmentRow) -> PostResponse:
@@ -98,11 +103,38 @@ async def list_posts(
     session_factory: async_sessionmaker[AsyncSession],
     *,
     category: PostCategory | None = None,
-    limit: int = 20,
-) -> list[PostResponse]:
+    page: int = 1,
+    size: int = DEFAULT_PAGE_SIZE,
+) -> PostPageResponse:
+    offset = (page - 1) * size
+    async with session_factory() as session, session.begin():
+        await configure_posts_read_snapshot(session)
+        total_items = await count_active_posts(session, category=category)
+        if total_items == 0 or offset >= total_items:
+            rows: list[PostWithDepartmentRow] = []
+        else:
+            rows = await fetch_active_posts(session, category=category, limit=size, offset=offset)
+    total_pages, has_next, has_prev = compute_page_meta(page=page, size=size, total_items=total_items)
+    return PostPageResponse(
+        items=[_to_post_response(row) for row in rows],
+        page=page,
+        size=size,
+        total_items=total_items,
+        total_pages=total_pages,
+        has_next=has_next,
+        has_prev=has_prev,
+    )
+
+
+async def get_post(
+    session_factory: async_sessionmaker[AsyncSession],
+    post_id: UUID,
+) -> PostResponse:
     async with session_factory() as session:
-        rows = await fetch_active_posts(session, category=category, limit=limit)
-    return [_to_post_response(row) for row in rows]
+        row = await fetch_active_post_detail(session, post_id)
+    if row is None:
+        raise RepositoryNotFoundError(f"Board post {post_id} not found.")
+    return _to_post_response(row)
 
 
 async def create_post(

@@ -1,5 +1,6 @@
-import { buildUserHeaders, extractApiError } from "../api.js";
+import { buildUserHeaders, extractApiError, fetchPostById } from "../api.js";
 import { openConfirmDialog } from "../components/confirm-dialog.js";
+import { renderPaginationBar } from "../components/pagination.js";
 import {
   DEFAULT_DEPT_CODE,
   MAX_PAYLOAD_BYTES,
@@ -27,6 +28,7 @@ const postsSearchInput = document.getElementById("posts-search-input");
 const postsLimitSelect = document.getElementById("posts-limit-select");
 const postsNewBtn = document.getElementById("posts-new-btn");
 const postsTbody = document.getElementById("posts-tbody");
+const postsPaginationEl = document.getElementById("posts-pagination");
 
 const mobileBackBtn = document.getElementById("posts-mobile-back-btn");
 const detailPill = document.getElementById("post-detail-pill");
@@ -66,6 +68,8 @@ let getUserIdFn = () => "";
 let switchViewFn = () => {};
 let onSyncRefreshFn = () => {};
 let onCountChangeFn = () => {};
+let postsFetchController = null;
+let postsFetchSeq = 0;
 
 function isOperator() {
   return state.currentUser?.actor_role === "OPERATOR";
@@ -157,7 +161,15 @@ function findSelectedPost() {
   if (!state.selectedPostId) {
     return null;
   }
-  return state.posts.find((p) => String(p.id) === String(state.selectedPostId)) || null;
+  const fromPage = state.posts.find((p) => String(p.id) === String(state.selectedPostId));
+  if (fromPage) {
+    state.selectedPost = fromPage;
+    return fromPage;
+  }
+  if (state.selectedPost && String(state.selectedPost.id) === String(state.selectedPostId)) {
+    return state.selectedPost;
+  }
+  return null;
 }
 
 function computeCurrentPostBytes() {
@@ -279,8 +291,21 @@ function highlightSelectedRow() {
   }
 }
 
-function enterPreviewMode(postId = state.selectedPostId) {
-  state.selectedPostId = postId ? String(postId) : null;
+function enterPreviewMode(postOrId = state.selectedPost || state.selectedPostId) {
+  if (postOrId && typeof postOrId === "object") {
+    state.selectedPost = postOrId;
+    state.selectedPostId = String(postOrId.id);
+  } else if (postOrId) {
+    const idStr = String(postOrId);
+    state.selectedPostId = idStr;
+    const fromPage = state.posts.find((p) => String(p.id) === idStr);
+    if (fromPage) {
+      state.selectedPost = fromPage;
+    }
+  } else {
+    state.selectedPostId = null;
+    state.selectedPost = null;
+  }
   state.postsMode = "preview";
   state.postsDirty = false;
   state.editingPostVersion = null;
@@ -326,6 +351,7 @@ function enterEditMode(post) {
     showScopedBanner(detailBanner, detailBannerDot, detailBannerText, detailBannerActions, "warn", OPERATOR_TOOLTIP);
     return;
   }
+  state.selectedPost = post;
   state.selectedPostId = String(post.id);
   state.editingPostVersion = post.version;
   state.postsMode = "edit";
@@ -361,8 +387,22 @@ function getFilteredPosts() {
   });
 }
 
+function renderPostsPagination() {
+  renderPaginationBar(postsPaginationEl, {
+    page: state.postsPage,
+    totalItems: state.postsTotalItems,
+    totalPages: state.postsTotalPages,
+    hasPrev: state.postsHasPrev,
+    hasNext: state.postsHasNext,
+    onGoPage: (nextPage) => {
+      state.postsPage = nextPage;
+      void fetchPosts({ preserveSelection: true });
+    },
+  });
+}
+
 function renderPostsTable() {
-  onCountChangeFn(state.posts.length);
+  onCountChangeFn(state.postsTotalItems);
   const rows = getFilteredPosts();
   postsTbody.replaceChildren();
 
@@ -375,7 +415,7 @@ function renderPostsTable() {
       const wrap = document.createElement("div");
       wrap.className = "empty-error-wrap";
       const span = document.createElement("span");
-      span.textContent = `'${state.postsSearch.trim()}' 검색 결과가 없습니다.`;
+      span.textContent = `현재 페이지에서 '${state.postsSearch.trim()}' 검색 결과가 없습니다.`;
       const clearBtn = document.createElement("button");
       clearBtn.type = "button";
       clearBtn.className = "btn btn-secondary btn-xs";
@@ -395,6 +435,7 @@ function renderPostsTable() {
     }
     tr.appendChild(td);
     postsTbody.appendChild(tr);
+    renderPostsPagination();
     return;
   }
 
@@ -445,29 +486,56 @@ function renderPostsTable() {
     tr.appendChild(tdDate);
     postsTbody.appendChild(tr);
   }
+  renderPostsPagination();
 }
 
 export async function fetchPosts({ preserveSelection = true } = {}) {
+  if (postsFetchController) {
+    postsFetchController.abort();
+  }
+  const controller = new AbortController();
+  postsFetchController = controller;
+  const seq = ++postsFetchSeq;
+
   const params = new URLSearchParams();
   if (state.postsCategory) {
     params.set("category", state.postsCategory);
   }
-  params.set("limit", String(state.postsLimit));
+  params.set("page", String(state.postsPage));
+  params.set("size", String(state.postsSize));
 
   try {
-    const response = await fetch(`/api/v1/posts?${params.toString()}`);
+    const response = await fetch(`/api/v1/posts?${params.toString()}`, { signal: controller.signal });
     if (!response.ok) {
       throw await extractApiError(response);
     }
-    const rows = await response.json();
-    state.posts = Array.isArray(rows) ? rows : [];
+    const payload = await response.json();
+    if (seq !== postsFetchSeq) {
+      return;
+    }
+
+    const items = Array.isArray(payload?.items) ? payload.items : [];
+    const totalPages = Number(payload?.total_pages ?? 0);
+    if (state.postsPage > 1 && totalPages > 0 && state.postsPage > totalPages) {
+      state.postsPage = totalPages;
+      await fetchPosts({ preserveSelection });
+      return;
+    }
+
+    state.posts = items;
+    state.postsPage = totalPages === 0 ? 1 : Number(payload?.page ?? state.postsPage);
+    state.postsSize = Number(payload?.size ?? state.postsSize);
+    state.postsTotalItems = Number(payload?.total_items ?? items.length);
+    state.postsTotalPages = totalPages;
+    state.postsHasNext = Boolean(payload?.has_next);
+    state.postsHasPrev = Boolean(payload?.has_prev);
     state.postsLoadedOnce = true;
     listBanner.hidden = true;
 
     if (preserveSelection && state.selectedPostId !== null) {
-      const stillExists = state.posts.some((p) => String(p.id) === String(state.selectedPostId));
-      if (!stillExists && state.postsMode === "preview") {
-        state.selectedPostId = null;
+      const refreshed = state.posts.find((p) => String(p.id) === String(state.selectedPostId));
+      if (refreshed) {
+        state.selectedPost = refreshed;
       }
     }
 
@@ -476,6 +544,9 @@ export async function fetchPosts({ preserveSelection = true } = {}) {
       syncDetailPaneUi();
     }
   } catch (err) {
+    if (err?.name === "AbortError" || seq !== postsFetchSeq) {
+      return;
+    }
     const errText = err instanceof Error ? err.message : String(err);
     renderErrorTableRow(postsTbody, 4, "목록을 불러오지 못했습니다.", () => void fetchPosts());
     showScopedBanner(
@@ -495,20 +566,19 @@ export async function selectPostById(postId, fallbackTitle = "") {
   if (!state.postsLoadedOnce) {
     await fetchPosts({ preserveSelection: false });
   }
-  let target = state.posts.find((p) => String(p.id) === targetId);
-  if (!target && fallbackTitle) {
-    target = state.posts.find((p) => p.title === fallbackTitle);
-  }
-  if (!target && state.postsCategory) {
-    state.postsCategory = "";
-    for (const btn of postCatButtons) {
-      btn.setAttribute("aria-pressed", String((btn.dataset.postCat || "") === ""));
+  let target = state.posts.find((p) => String(p.id) === targetId) || null;
+  if (!target && targetId) {
+    try {
+      target = await fetchPostById(targetId);
+    } catch {
+      target = null;
     }
-    await fetchPosts({ preserveSelection: false });
-    target = state.posts.find((p) => String(p.id) === targetId);
+  }
+  if (!target && fallbackTitle) {
+    target = state.posts.find((p) => p.title === fallbackTitle) || null;
   }
   if (target) {
-    enterPreviewMode(target.id);
+    enterPreviewMode(target);
     setMobilePane("detail");
   } else {
     const label = fallbackTitle || shortPostCode(targetId);
@@ -518,7 +588,7 @@ export async function selectPostById(postId, fallbackTitle = "") {
       listBannerText,
       listBannerActions,
       "warn",
-      `현재 목록에서 "${label}" 게시글을 찾을 수 없습니다. 삭제되었거나 조회 건수 제한 밖의 글일 수 있습니다.`
+      `"${label}" 게시글을 찾을 수 없습니다. 이미 삭제된 글일 수 있습니다.`
     );
   }
 }
@@ -587,6 +657,7 @@ async function handleDeletePost(post) {
   }
 
   state.selectedPostId = null;
+  state.selectedPost = null;
   state.postsMode = "preview";
   state.postsDirty = false;
   await fetchPosts({ preserveSelection: false });
@@ -713,12 +784,9 @@ export function initPostsView({ getUserId, switchView, onSyncRefresh, onCountCha
   });
 
   for (const btn of postCatButtons) {
-    btn.addEventListener("click", async () => {
-      const ok = await confirmDiscardPostsDraft();
-      if (!ok) {
-        return;
-      }
+    btn.addEventListener("click", () => {
       state.postsCategory = btn.dataset.postCat || "";
+      state.postsPage = 1;
       for (const other of postCatButtons) {
         other.setAttribute("aria-pressed", String(other === btn));
       }
@@ -732,7 +800,8 @@ export function initPostsView({ getUserId, switchView, onSyncRefresh, onCountCha
   });
 
   postsLimitSelect.addEventListener("change", () => {
-    state.postsLimit = Number(postsLimitSelect.value) || 100;
+    state.postsSize = Number(postsLimitSelect.value) || 20;
+    state.postsPage = 1;
     void fetchPosts();
   });
 
@@ -826,11 +895,12 @@ export function initPostsView({ getUserId, switchView, onSyncRefresh, onCountCha
                 label: "최신 내용 불러오기",
                 className: "btn btn-secondary btn-xs",
                 onClick: async () => {
-                  await fetchPosts({ preserveSelection: true });
-                  const latest = findSelectedPost();
-                  if (latest) {
+                  try {
+                    const latest = await fetchPostById(state.selectedPostId);
+                    await fetchPosts({ preserveSelection: true });
                     enterEditMode(latest);
-                  } else {
+                  } catch {
+                    await fetchPosts({ preserveSelection: false });
                     enterPreviewMode(null);
                   }
                 },
@@ -881,10 +951,14 @@ export function initPostsView({ getUserId, switchView, onSyncRefresh, onCountCha
       }
 
       const saved = await response.json();
+      state.selectedPost = saved;
       state.selectedPostId = String(saved.id);
       state.postsMode = "preview";
       state.postsDirty = false;
       state.editingPostVersion = null;
+      if (!isEdit) {
+        state.postsPage = 1;
+      }
       await fetchPosts({ preserveSelection: true });
       syncDetailPaneUi();
       onSyncRefreshFn();

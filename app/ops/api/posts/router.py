@@ -8,14 +8,16 @@ from fastapi import APIRouter, Query, Response, status
 from app.ops.api.core.auth import OperatorUserDep
 from app.ops.api.core.dependencies import OpsSessionFactoryDep
 from app.ops.api.posts.schemas import (
-    PostCategory,
     PostCreateRequest,
+    PostListRequest,
+    PostPageResponse,
     PostResponse,
     PostUpdateRequest,
 )
 from app.ops.api.posts.service import (
     create_post,
     delete_post,
+    get_post,
     list_posts,
     update_post,
 )
@@ -23,13 +25,20 @@ from app.ops.api.posts.service import (
 router = APIRouter(prefix="/api/v1/posts", tags=["posts"])
 
 
-@router.get("", response_model=list[PostResponse])
+@router.get("", response_model=PostPageResponse)
 async def get_posts(
+    params: Annotated[PostListRequest, Query()],
     session_factory: OpsSessionFactoryDep,
-    category: Annotated[PostCategory | None, Query()] = None,
-    limit: Annotated[int, Query(ge=1, le=100)] = 20,
-) -> list[PostResponse]:
-    return await list_posts(session_factory, category=category, limit=limit)
+) -> PostPageResponse:
+    return await list_posts(session_factory, category=params.category, page=params.page, size=params.size)
+
+
+@router.get("/{post_id}", response_model=PostResponse)
+async def get_board_post(
+    post_id: UUID,
+    session_factory: OpsSessionFactoryDep,
+) -> PostResponse:
+    return await get_post(session_factory, post_id)
 
 
 @router.post(
@@ -39,10 +48,13 @@ async def get_posts(
 )
 async def create_board_post(
     payload: PostCreateRequest,
+    response: Response,
     actor: OperatorUserDep,
     session_factory: OpsSessionFactoryDep,
 ) -> PostResponse:
-    return await create_post(session_factory, payload, actor=actor)
+    created = await create_post(session_factory, payload, actor=actor)
+    response.headers["Location"] = f"/api/v1/posts/{created.id}"
+    return created
 
 
 @router.put(

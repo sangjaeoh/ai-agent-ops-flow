@@ -82,19 +82,24 @@ async def test_directory_rbac_departments_policies_concurrency_and_outbox_cte(
 
             depts_resp = await client.get("/api/v1/departments", headers=MEMBER_HEADERS)
             assert depts_resp.status_code == 200
-            dept_codes = [d["dept_code"] for d in depts_resp.json()]
+            dept_codes = [d["dept_code"] for d in depts_resp.json()["items"]]
             assert dept_codes == ["BACKEND", "GA", "NEW_BIZ"]
             assert "LEGACY" not in dept_codes
 
-            # GET /api/v1/users (local): switching_enabled=True, non-employee & terminated unified
+            # GET /api/v1/users/me + GET /api/v1/users (local): switching_enabled=True, non-employee & terminated unified
+            me_resp = await client.get("/api/v1/users/me", headers=MEMBER_HEADERS)
+            assert me_resp.status_code == 200
+            me_body = me_resp.json()
+            assert me_body["switching_enabled"] is True
+            assert me_body["user_key"] == "EMP-001"
+            assert me_body["actor_role"] == "MEMBER"
+            assert me_body["has_employee_profile"] is True
+            assert me_body["dept_code"] == "BACKEND"
+
             users_resp = await client.get("/api/v1/users", headers=MEMBER_HEADERS)
             assert users_resp.status_code == 200
             users_body = users_resp.json()
-            assert users_body["switching_enabled"] is True
-            assert users_body["current_user"]["user_key"] == "EMP-001"
-            assert users_body["current_user"]["actor_role"] == "MEMBER"
-            assert users_body["current_user"]["has_employee_profile"] is True
-            assert users_body["current_user"]["dept_code"] == "BACKEND"
+            assert set(users_body.keys()) == {"items"}
 
             by_key = {item["user_key"]: item for item in users_body["items"]}
             assert "EMP-INACTIVE" not in by_key
@@ -141,11 +146,17 @@ async def test_directory_rbac_departments_policies_concurrency_and_outbox_cte(
             )
             assert created.status_code == 201
             post_body = created.json()
+            assert created.headers.get("location") == f"/api/v1/posts/{post_body['id']}"
             assert UUID(post_body["id"]).version == 7
             assert post_body["dept_code"] == "GA"
             assert post_body["department_name"] == "총무팀"
             assert post_body["deleted_at"] is None
             assert "seed_key" not in post_body and "is_deleted" not in post_body
+
+            single_post = await client.get(f"/api/v1/posts/{post_body['id']}")
+            assert single_post.status_code == 200
+            assert single_post.json()["id"] == post_body["id"]
+            assert (await client.get(f"/api/v1/posts/{new_uuidv7()}")).status_code == 404
 
             put_bad_dept = await client.put(
                 f"/api/v1/posts/{post_body['id']}",
@@ -228,15 +239,40 @@ async def test_directory_rbac_departments_policies_concurrency_and_outbox_cte(
 
             v3 = await client.post(
                 "/api/v1/policies",
-                json={"doc_code": "POL-RACE", "title": "재활성화 v3", "content_md": "# v3"},
+                json={"doc_code": "POL-RACE", "title": "재활성화 v3", "content_md": "# v3", "expected_version": 0},
                 headers=OPERATOR_HEADERS,
             )
             assert v3.status_code == 201
+            assert v3.headers.get("location") == "/api/v1/policies/POL-RACE"
             assert v3.json()["version"] == 3
             assert v3.json()["id"] == winner_body["id"]
 
-            listed = (await client.get("/api/v1/policies")).json()
-            pol_race = next(item for item in listed if item["doc_code"] == "POL-RACE")
+            # expected_version=0 on active policy -> 409; stale expected_version -> 409; valid expected_version -> 201
+            dup_create = await client.post(
+                "/api/v1/policies",
+                json={"doc_code": "POL-RACE", "title": "중복", "content_md": "# dup", "expected_version": 0},
+                headers=OPERATOR_HEADERS,
+            )
+            assert dup_create.status_code == 409
+            assert dup_create.json()["code"] == "version_conflict"
+
+            stale_rev = await client.post(
+                "/api/v1/policies",
+                json={"doc_code": "POL-RACE", "title": "충돌", "content_md": "# stale", "expected_version": 1},
+                headers=OPERATOR_HEADERS,
+            )
+            assert stale_rev.status_code == 409
+            assert stale_rev.json()["code"] == "version_conflict"
+
+            single_pol = await client.get("/api/v1/policies/POL-RACE")
+            assert single_pol.status_code == 200
+            assert single_pol.json()["version"] == 3
+
+            listed_page = (await client.get("/api/v1/policies", params={"page": 1, "size": 10})).json()
+            assert listed_page["page"] == 1
+            assert listed_page["size"] == 10
+            assert listed_page["total_items"] >= 1
+            pol_race = next(item for item in listed_page["items"] if item["doc_code"] == "POL-RACE")
             assert pol_race["version"] == 3
             assert pol_race["title"] == "재활성화 v3"
 
@@ -266,16 +302,20 @@ async def test_directory_rbac_departments_policies_concurrency_and_outbox_cte(
             transport=httpx.ASGITransport(app=prod_app),
             base_url="http://ops-prod-test",
         ) as prod_client:
+            assert (await prod_client.get("/api/v1/users/me")).status_code == 401
             assert (await prod_client.get("/api/v1/users")).status_code == 401
             assert (await prod_client.get("/api/v1/departments")).status_code == 401
 
+            prod_me = await prod_client.get("/api/v1/users/me", headers=MEMBER_HEADERS)
+            assert prod_me.status_code == 200
+            prod_me_body = prod_me.json()
+            assert prod_me_body["switching_enabled"] is False
+            assert prod_me_body["user_key"] == "EMP-001"
+            assert prod_me_body["actor_role"] == "MEMBER"
+
             prod_users = await prod_client.get("/api/v1/users", headers=MEMBER_HEADERS)
             assert prod_users.status_code == 200
-            prod_body = prod_users.json()
-            assert prod_body["switching_enabled"] is False
-            assert prod_body["items"] == []
-            assert prod_body["current_user"]["user_key"] == "EMP-001"
-            assert prod_body["current_user"]["actor_role"] == "MEMBER"
+            assert prod_users.json() == {"items": []}
 
     # 4. Single-CTE claim_outbox_batch (PENDING + expired reclaim + expired DEAD_LETTER) & release_claimed_rows
     engine = create_async_pg_engine(ops_test_db_dsn, pool_size=1, max_overflow=1)
@@ -451,10 +491,14 @@ async def test_e2e_crud_outbox_relay_rabbitmq_worker_retrieval_within_5s(
                             )
                             assert await cur.fetchone() == ("PUBLISHED", True, True)
 
-                        # Public GET /api/v1/posts filter
-                        list_resp = await ops_client.get("/api/v1/posts", params={"category": "NOTICE"})
+                        # Public GET /api/v1/posts filter + pagination
+                        list_resp = await ops_client.get(
+                            "/api/v1/posts", params={"category": "NOTICE", "page": 1, "size": 10}
+                        )
                         assert list_resp.status_code == 200
-                        assert any(p["id"] == post_id for p in list_resp.json())
+                        list_body = list_resp.json()
+                        assert list_body["total_items"] >= 1
+                        assert any(p["id"] == post_id for p in list_body["items"])
 
                         # 3. PUT stale version -> 409 (version_conflict), missing UUID -> 404 (not_found)
                         conflict_resp = await ops_client.put(
@@ -588,7 +632,7 @@ async def test_e2e_crud_outbox_relay_rabbitmq_worker_retrieval_within_5s(
                         assert sorted([rev_a.json()["version"], rev_b.json()["version"]]) == [2, 3]
 
                         # Metadata-only revision (identical content_md as v3, new title & effective_date -> v4)
-                        active_pols = (await ops_client.get("/api/v1/policies")).json()
+                        active_pols = (await ops_client.get("/api/v1/policies")).json()["items"]
                         v3_pol = next(p for p in active_pols if p["doc_code"] == "POL-REMOTE")
                         assert v3_pol["version"] == 3
                         same_body = v3_pol["content_md"]
@@ -692,8 +736,27 @@ async def test_e2e_crud_outbox_relay_rabbitmq_worker_retrieval_within_5s(
                         assert bff["worker_counts"]["failed"] == 0
                         assert bff["worker_counts"]["dead_letter"] == 0
                         assert bff["serving_counts"] == {"active": 1, "deleted": 1, "none": 0}
-                        assert len(bff["recent_states"]) == 2
-                        assert all("last_error" not in st for st in bff["recent_states"])
+                        assert len(bff["items"]) == 2
+                        assert bff["total_items"] == 2
+                        assert bff["total_pages"] == 1
+                        assert bff["has_next"] is False
+                        assert bff["has_prev"] is False
+                        assert all("last_error" not in st for st in bff["items"])
+
+                        bff_page1 = (
+                            await ops_client.get("/api/v1/rag/sync-status", params={"page": 1, "size": 1})
+                        ).json()
+                        assert len(bff_page1["items"]) == 1
+                        assert bff_page1["total_items"] == 2
+                        assert bff_page1["total_pages"] == 2
+                        assert bff_page1["has_next"] is True
+                        bff_issues = (
+                            await ops_client.get(
+                                "/api/v1/rag/sync-status", params={"status": "issues", "page": 1, "size": 10}
+                            )
+                        ).json()
+                        assert bff_issues["items"] == []
+                        assert bff_issues["total_items"] == 0
 
                         # 8. Console HTML includes BFF sync-status badge and ES module recovery hooks
                         html_resp = await ops_client.get("/")
@@ -892,7 +955,9 @@ async def test_payload_413_retrieval_401_403_503_bff_partial_failure_and_db_pool
                 assert bff_payload["knowledge_status"] == "unavailable"
                 assert bff_payload["worker_counts"] is None
                 assert bff_payload["serving_counts"] is None
-                assert bff_payload["recent_states"] == []
+                assert bff_payload["items"] == []
+                assert bff_payload["total_items"] == 0
+                assert bff_payload["total_pages"] == 0
 
                 # DB pool exhaustion -> 503 (code="db_pool_exhausted", Retry-After: 5) + metric increment
                 tiny_engine = create_async_pg_engine(
@@ -933,7 +998,13 @@ async def test_seed_wait_helper_succeeds_on_synced_and_fails_fast_on_dlq(
                 "knowledge_status": "ok",
                 "worker_counts": {"synced": 12, "failed": 0, "dead_letter": 0},
                 "serving_counts": {"active": 12, "deleted": 0, "none": 0},
-                "recent_states": [],
+                "items": [],
+                "page": 1,
+                "size": 20,
+                "total_items": 0,
+                "total_pages": 0,
+                "has_next": False,
+                "has_prev": False,
             },
             {
                 "outbox_pending": 0,
@@ -942,7 +1013,13 @@ async def test_seed_wait_helper_succeeds_on_synced_and_fails_fast_on_dlq(
                 "knowledge_status": "ok",
                 "worker_counts": {"synced": 18, "failed": 0, "dead_letter": 0},
                 "serving_counts": {"active": 18, "deleted": 0, "none": 0},
-                "recent_states": [],
+                "items": [],
+                "page": 1,
+                "size": 20,
+                "total_items": 0,
+                "total_pages": 0,
+                "has_next": False,
+                "has_prev": False,
             },
         ]
     )
@@ -974,7 +1051,13 @@ async def test_seed_wait_helper_succeeds_on_synced_and_fails_fast_on_dlq(
                 "knowledge_status": "ok",
                 "worker_counts": {"synced": 17, "failed": 0, "dead_letter": 1},
                 "serving_counts": {"active": 17, "deleted": 0, "none": 1},
-                "recent_states": [],
+                "items": [],
+                "page": 1,
+                "size": 20,
+                "total_items": 0,
+                "total_pages": 0,
+                "has_next": False,
+                "has_prev": False,
             },
         )
 
@@ -1282,7 +1365,7 @@ async def test_policy_lock_reduction_nonblocking_delete_and_bidirectional_races(
         assert reactivated.status_code == 201
         assert reactivated.json()["version"] == 2
 
-        listed = (await client.get("/api/v1/policies")).json()
+        listed = (await client.get("/api/v1/policies")).json()["items"]
         matched = next(item for item in listed if item["doc_code"] == "POL-LOCK-NONBLOCK")
         assert matched["version"] == 2
         assert matched["title"] == "재활성화 v2"
@@ -1393,7 +1476,7 @@ async def test_policy_lock_reduction_nonblocking_delete_and_bidirectional_races(
 
         assert del_first_resp.status_code == 204
         assert post_second_resp.status_code == 201 and post_second_resp.json()["version"] == 2
-        listed_after = (await client.get("/api/v1/policies")).json()
+        listed_after = (await client.get("/api/v1/policies")).json()["items"]
         pol_b = next(item for item in listed_after if item["doc_code"] == "POL-PD-B")
         assert pol_b["version"] == 2 and pol_b["title"] == "재활성화 v2"
         assert (await _fetch_outbox_events(ops_test_db_dsn, source_type="POLICY_DOC", source_key="POL-PD-B")) == [

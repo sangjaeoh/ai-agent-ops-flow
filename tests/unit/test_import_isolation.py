@@ -145,6 +145,7 @@ _API_SHARED_ALLOWLIST: tuple[str, ...] = (
     "app.shared.runtime.version",
     "app.shared.http.errors",
     "app.shared.http.middleware",
+    "app.shared.http.schemas",
     "app.shared.db.pool",
     "app.shared.db.sqlalchemy",
     "app.shared.broker.protocol",
@@ -174,6 +175,7 @@ _RETRIEVAL_SHARED_ALLOWLIST: tuple[str, ...] = (
     "app.shared.runtime.version",
     "app.shared.http.errors",
     "app.shared.http.middleware",
+    "app.shared.http.schemas",
     "app.shared.db.sqlalchemy",
 )
 

@@ -17,7 +17,7 @@
 ---
 
 ## 2. 예외 처리 · Fail-Closed · 무재시도
-- 서비스는 도메인 예외만 던지고, 전역 핸들러가 JSON(`{"code", "detail"}`)으로 바꿉니다. *(인증 가드와 스트리밍 진입 계층만 예외)*
+- 서비스는 도메인 예외만 던지고, 전역 핸들러가 RFC 9457 `application/problem+json` (`{"type", "title", "status", "code", "detail", "instance", "trace_id"}` + 422 `errors[]`)으로 바꿉니다. *(인증 가드와 스트리밍 진입 계층만 예외)*
 - Fail-Closed 원칙:
   - 검색·ML·인프라 장애를 빈 결과로 숨기지 않고 장애 시그널이나 5xx로 돌려줍니다.
   - 잘못된 입력을 기본값으로 치환하지 않고 4xx로 거부합니다.

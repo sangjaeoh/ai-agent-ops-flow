@@ -5,9 +5,11 @@ from fastapi.responses import JSONResponse
 from psycopg_pool import PoolTimeout
 from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 
+from app.ops.api.core.cursor import InvalidCursorError
 from app.ops.api.infra.locks import ThreadLockUnavailableError
 from app.shared.contracts.events import EventPayloadTooLargeError
-from app.shared.http.errors import register_common_error_handlers
+from app.shared.http.errors import build_problem_response, register_common_error_handlers
+from app.shared.http.middleware import DEFAULT_CSP_POLICY
 
 
 class RepositoryNotFoundError(Exception):
@@ -26,6 +28,7 @@ DB_POOL_TIMEOUT_ERRORS: tuple[type[Exception], ...] = (PoolTimeout, SQLAlchemyTi
 
 __all__ = [
     "DB_POOL_TIMEOUT_ERRORS",
+    "InvalidCursorError",
     "InvalidDepartmentError",
     "OptimisticLockConflictError",
     "RepositoryNotFoundError",
@@ -34,34 +37,51 @@ __all__ = [
 
 
 def register_error_handlers(app: FastAPI) -> None:
-    register_common_error_handlers(app)
+    register_common_error_handlers(app, csp_policy=DEFAULT_CSP_POLICY, vary_header="X-User-Id")
+
+    @app.exception_handler(InvalidCursorError)
+    async def handle_invalid_cursor(request: Request, exc: InvalidCursorError) -> JSONResponse:
+        return build_problem_response(
+            request,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="invalid_cursor",
+            detail=str(exc) or "Pagination cursor is invalid.",
+        )
 
     @app.exception_handler(EventPayloadTooLargeError)
-    async def handle_payload_too_large(_request: Request, exc: EventPayloadTooLargeError) -> JSONResponse:
-        return JSONResponse(
+    async def handle_payload_too_large(request: Request, exc: EventPayloadTooLargeError) -> JSONResponse:
+        return build_problem_response(
+            request,
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            content={"code": "payload_too_large", "detail": str(exc)},
+            code="payload_too_large",
+            detail=str(exc),
         )
 
     @app.exception_handler(RepositoryNotFoundError)
-    async def handle_not_found(_request: Request, exc: RepositoryNotFoundError) -> JSONResponse:
-        return JSONResponse(
+    async def handle_not_found(request: Request, exc: RepositoryNotFoundError) -> JSONResponse:
+        return build_problem_response(
+            request,
             status_code=status.HTTP_404_NOT_FOUND,
-            content={"code": "not_found", "detail": str(exc)},
+            code="not_found",
+            detail=str(exc),
         )
 
     @app.exception_handler(OptimisticLockConflictError)
-    async def handle_version_conflict(_request: Request, exc: OptimisticLockConflictError) -> JSONResponse:
-        return JSONResponse(
+    async def handle_version_conflict(request: Request, exc: OptimisticLockConflictError) -> JSONResponse:
+        return build_problem_response(
+            request,
             status_code=status.HTTP_409_CONFLICT,
-            content={"code": "version_conflict", "detail": str(exc)},
+            code="version_conflict",
+            detail=str(exc),
         )
 
     @app.exception_handler(InvalidDepartmentError)
-    async def handle_invalid_department(_request: Request, exc: InvalidDepartmentError) -> JSONResponse:
-        return JSONResponse(
+    async def handle_invalid_department(request: Request, exc: InvalidDepartmentError) -> JSONResponse:
+        return build_problem_response(
+            request,
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            content={"code": "invalid_department", "detail": str(exc)},
+            code="invalid_department",
+            detail=str(exc),
         )
 
     @app.exception_handler(ThreadLockUnavailableError)
@@ -70,12 +90,11 @@ def register_error_handlers(app: FastAPI) -> None:
         metrics = getattr(runtime, "metrics", None)
         if metrics is not None:
             metrics.lock_backend_unavailable_total.inc()
-        return JSONResponse(
+        return build_problem_response(
+            request,
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content={
-                "code": "lock_backend_unavailable",
-                "detail": str(exc) or "Thread lock backend is temporarily unavailable.",
-            },
+            code="lock_backend_unavailable",
+            detail=str(exc) or "Thread lock backend is temporarily unavailable.",
             headers={"Retry-After": "5"},
         )
 
@@ -84,12 +103,11 @@ def register_error_handlers(app: FastAPI) -> None:
         metrics = getattr(runtime, "metrics", None)
         if metrics is not None:
             metrics.db_pool_exhausted_total.inc()
-        return JSONResponse(
+        return build_problem_response(
+            request,
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content={
-                "code": "db_pool_exhausted",
-                "detail": "Database connection pool is saturated. Please retry shortly.",
-            },
+            code="db_pool_exhausted",
+            detail="Database connection pool is saturated. Please retry shortly.",
             headers={"Retry-After": "5"},
         )
 

@@ -1,5 +1,6 @@
-import { buildUserHeaders, extractApiError } from "../api.js";
+import { buildUserHeaders, extractApiError, fetchPolicyByCode } from "../api.js";
 import { openConfirmDialog } from "../components/confirm-dialog.js";
+import { renderPaginationBar } from "../components/pagination.js";
 import { MAX_PAYLOAD_BYTES, estimateEventEnvelopeBytes, formatPayloadBytesLabel } from "../config.js";
 import { formatIsoDate, renderErrorTableRow, showScopedBanner } from "../dom.js";
 import { renderMarkdownInto } from "../markdown.js";
@@ -20,6 +21,7 @@ const searchInput = document.getElementById("policies-search-input");
 const policiesLimitSelect = document.getElementById("policies-limit-select");
 const newBtn = document.getElementById("policies-new-btn");
 const policiesTbody = document.getElementById("policies-tbody");
+const policiesPaginationEl = document.getElementById("policies-pagination");
 
 const mobileBackBtn = document.getElementById("policies-mobile-back-btn");
 const detailPill = document.getElementById("policy-detail-pill");
@@ -64,6 +66,13 @@ let getUserIdFn = () => "";
 let switchViewFn = () => {};
 let onSyncRefreshFn = () => {};
 let onCountChangeFn = () => {};
+let policiesFetchController = null;
+let policiesFetchSeq = 0;
+let collisionLookupTimer = null;
+let collisionLookupController = null;
+let collisionLookupSeq = 0;
+
+const DOC_CODE_URL_SAFE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 
 function isOperator() {
   return state.currentUser?.actor_role === "OPERATOR";
@@ -98,11 +107,32 @@ function findActivePolicy(docCode) {
   if (!key) {
     return null;
   }
-  return state.policies.find((p) => p.doc_code === key) || null;
+  const fromPage = state.policies.find((p) => p.doc_code === key);
+  if (fromPage) {
+    return fromPage;
+  }
+  if (state.createCollisionPolicy && state.createCollisionPolicy.doc_code === key) {
+    return state.createCollisionPolicy;
+  }
+  if (state.selectedPolicy && state.selectedPolicy.doc_code === key) {
+    return state.selectedPolicy;
+  }
+  return null;
 }
 
 function findSelectedPolicy() {
-  return findActivePolicy(state.selectedPolicyCode);
+  if (!state.selectedPolicyCode) {
+    return null;
+  }
+  const fromPage = state.policies.find((p) => p.doc_code === state.selectedPolicyCode);
+  if (fromPage) {
+    state.selectedPolicy = fromPage;
+    return fromPage;
+  }
+  if (state.selectedPolicy && state.selectedPolicy.doc_code === state.selectedPolicyCode) {
+    return state.selectedPolicy;
+  }
+  return null;
 }
 
 function computeCurrentPolicyBytes() {
@@ -169,6 +199,68 @@ function syncDraftTabUi() {
   }
 }
 
+function scheduleCreateCodeCollisionCheck({ immediate = false } = {}) {
+  if (collisionLookupTimer !== null) {
+    window.clearTimeout(collisionLookupTimer);
+    collisionLookupTimer = null;
+  }
+  if (collisionLookupController) {
+    collisionLookupController.abort();
+    collisionLookupController = null;
+  }
+  if (state.policiesMode !== "create") {
+    state.createCollisionPolicy = null;
+    collisionWarn.hidden = true;
+    return;
+  }
+  const code = codeInput.value.trim();
+  if (!code || code.includes("..") || !DOC_CODE_URL_SAFE_RE.test(code)) {
+    state.createCollisionPolicy = null;
+    syncCreateCodeCollisionUi();
+    return;
+  }
+
+  const fromPage = state.policies.find((p) => p.doc_code === code);
+  if (fromPage) {
+    state.createCollisionPolicy = fromPage;
+    syncCreateCodeCollisionUi();
+    updatePolicyBytes();
+    return;
+  }
+
+  const runLookup = async () => {
+    const controller = new AbortController();
+    collisionLookupController = controller;
+    const seq = ++collisionLookupSeq;
+    try {
+      const existing = await fetchPolicyByCode(code, { signal: controller.signal });
+      if (seq !== collisionLookupSeq || state.policiesMode !== "create" || codeInput.value.trim() !== code) {
+        return;
+      }
+      state.createCollisionPolicy = existing;
+      syncCreateCodeCollisionUi();
+      updatePolicyBytes();
+    } catch (err) {
+      if (err?.name === "AbortError" || seq !== collisionLookupSeq) {
+        return;
+      }
+      if (state.createCollisionPolicy?.doc_code === code) {
+        state.createCollisionPolicy = null;
+      }
+      syncCreateCodeCollisionUi();
+    }
+  };
+
+  if (immediate) {
+    void runLookup();
+  } else {
+    collisionLookupTimer = window.setTimeout(() => {
+      collisionLookupTimer = null;
+      void runLookup();
+    }, 300);
+  }
+}
+
 function syncCreateCodeCollisionUi() {
   if (state.policiesMode !== "create") {
     collisionWarn.hidden = true;
@@ -176,7 +268,7 @@ function syncCreateCodeCollisionUi() {
   }
   const existing = findActivePolicy(codeInput.value);
   if (existing) {
-    collisionText.textContent = `이미 사용 중인 코드(${existing.doc_code}, v${existing.version})입니다. 저장하면 새 버전으로 개정됩니다.`;
+    collisionText.textContent = `이미 사용 중인 코드(${existing.doc_code}, v${existing.version})입니다. 기존 내용을 불러와 개정해 주세요.`;
     collisionWarn.hidden = false;
   } else {
     collisionWarn.hidden = true;
@@ -241,10 +333,24 @@ function highlightSelectedRow() {
   }
 }
 
-function enterPreviewMode(docCode = state.selectedPolicyCode) {
-  state.selectedPolicyCode = docCode;
+function enterPreviewMode(policyOrCode = state.selectedPolicy || state.selectedPolicyCode) {
+  if (policyOrCode && typeof policyOrCode === "object") {
+    state.selectedPolicy = policyOrCode;
+    state.selectedPolicyCode = policyOrCode.doc_code;
+  } else if (policyOrCode) {
+    state.selectedPolicyCode = String(policyOrCode);
+    const fromPage = state.policies.find((p) => p.doc_code === state.selectedPolicyCode);
+    if (fromPage) {
+      state.selectedPolicy = fromPage;
+    }
+  } else {
+    state.selectedPolicyCode = null;
+    state.selectedPolicy = null;
+  }
   state.policiesMode = "preview";
   state.policiesDirty = false;
+  state.editingPolicyVersion = null;
+  state.createCollisionPolicy = null;
   detailBanner.hidden = true;
   highlightSelectedRow();
   syncDetailPaneUi();
@@ -263,6 +369,8 @@ function enterCreateMode() {
   state.policiesMode = "create";
   state.policiesDraftTab = "write";
   state.policiesDirty = false;
+  state.editingPolicyVersion = null;
+  state.createCollisionPolicy = null;
   detailBanner.hidden = true;
   codeInput.value = "";
   dateInput.value = "";
@@ -283,7 +391,10 @@ function enterEditMode(policy) {
     showScopedBanner(detailBanner, detailBannerDot, detailBannerText, detailBannerActions, "warn", OPERATOR_TOOLTIP);
     return;
   }
+  state.selectedPolicy = policy;
   state.selectedPolicyCode = policy.doc_code;
+  state.editingPolicyVersion = Number(policy.version);
+  state.createCollisionPolicy = null;
   state.policiesMode = "edit";
   state.policiesDraftTab = "write";
   state.policiesDirty = false;
@@ -311,9 +422,23 @@ function getFilteredPolicies() {
   });
 }
 
+function renderPoliciesPagination() {
+  renderPaginationBar(policiesPaginationEl, {
+    page: state.policiesPage,
+    totalItems: state.policiesTotalItems,
+    totalPages: state.policiesTotalPages,
+    hasPrev: state.policiesHasPrev,
+    hasNext: state.policiesHasNext,
+    onGoPage: (nextPage) => {
+      state.policiesPage = nextPage;
+      void fetchPolicies({ preserveSelection: true });
+    },
+  });
+}
+
 function renderPoliciesTable() {
-  onCountChangeFn(state.policies.length);
-  const rows = getFilteredPolicies().slice(0, state.policiesLimit);
+  onCountChangeFn(state.policiesTotalItems);
+  const rows = getFilteredPolicies();
   policiesTbody.replaceChildren();
 
   if (rows.length === 0) {
@@ -325,7 +450,7 @@ function renderPoliciesTable() {
       const wrap = document.createElement("div");
       wrap.className = "empty-error-wrap";
       const span = document.createElement("span");
-      span.textContent = `'${state.policiesSearch.trim()}' 검색 결과가 없습니다.`;
+      span.textContent = `현재 페이지에서 '${state.policiesSearch.trim()}' 검색 결과가 없습니다.`;
       const clearBtn = document.createElement("button");
       clearBtn.type = "button";
       clearBtn.className = "btn btn-secondary btn-xs";
@@ -343,6 +468,7 @@ function renderPoliciesTable() {
     }
     tr.appendChild(td);
     policiesTbody.appendChild(tr);
+    renderPoliciesPagination();
     return;
   }
 
@@ -391,23 +517,54 @@ function renderPoliciesTable() {
     tr.appendChild(tdDate);
     policiesTbody.appendChild(tr);
   }
+  renderPoliciesPagination();
 }
 
 export async function fetchPolicies({ preserveSelection = true } = {}) {
+  if (policiesFetchController) {
+    policiesFetchController.abort();
+  }
+  const controller = new AbortController();
+  policiesFetchController = controller;
+  const seq = ++policiesFetchSeq;
+
+  const params = new URLSearchParams({
+    page: String(state.policiesPage),
+    size: String(state.policiesSize),
+  });
+
   try {
-    const response = await fetch("/api/v1/policies");
+    const response = await fetch(`/api/v1/policies?${params.toString()}`, { signal: controller.signal });
     if (!response.ok) {
       throw await extractApiError(response);
     }
-    const rows = await response.json();
-    state.policies = Array.isArray(rows) ? rows : [];
+    const payload = await response.json();
+    if (seq !== policiesFetchSeq) {
+      return;
+    }
+
+    const items = Array.isArray(payload?.items) ? payload.items : [];
+    const totalPages = Number(payload?.total_pages ?? 0);
+    if (state.policiesPage > 1 && totalPages > 0 && state.policiesPage > totalPages) {
+      state.policiesPage = totalPages;
+      await fetchPolicies({ preserveSelection });
+      return;
+    }
+
+    state.policies = items;
+    state.policiesPage = totalPages === 0 ? 1 : Number(payload?.page ?? state.policiesPage);
+    state.policiesSize = Number(payload?.size ?? state.policiesSize);
+    state.policiesTotalItems = Number(payload?.total_items ?? items.length);
+    state.policiesTotalPages = totalPages;
+    state.policiesHasNext = Boolean(payload?.has_next);
+    state.policiesHasPrev = Boolean(payload?.has_prev);
     state.policiesLoadedOnce = true;
     listBanner.hidden = true;
 
     if (preserveSelection && state.selectedPolicyCode) {
-      const stillExists = state.policies.some((p) => p.doc_code === state.selectedPolicyCode);
-      if (!stillExists && state.policiesMode === "preview") {
-        state.selectedPolicyCode = null;
+      const refreshed = state.policies.find((p) => p.doc_code === state.selectedPolicyCode);
+      if (refreshed) {
+        state.selectedPolicy = refreshed;
       }
     }
 
@@ -418,6 +575,9 @@ export async function fetchPolicies({ preserveSelection = true } = {}) {
       syncCreateCodeCollisionUi();
     }
   } catch (err) {
+    if (err?.name === "AbortError" || seq !== policiesFetchSeq) {
+      return;
+    }
     const errText = err instanceof Error ? err.message : String(err);
     renderErrorTableRow(policiesTbody, 4, "목록을 불러오지 못했습니다.", () => void fetchPolicies());
     showScopedBanner(
@@ -433,15 +593,23 @@ export async function fetchPolicies({ preserveSelection = true } = {}) {
 }
 
 export async function selectPolicyByCode(docCode, fallbackTitle = "") {
+  const targetCode = String(docCode || "").trim();
   if (!state.policiesLoadedOnce) {
     await fetchPolicies({ preserveSelection: false });
   }
-  let target = findActivePolicy(docCode);
+  let target = findActivePolicy(targetCode);
+  if (!target && targetCode) {
+    try {
+      target = await fetchPolicyByCode(targetCode);
+    } catch {
+      target = null;
+    }
+  }
   if (!target && fallbackTitle) {
     target = state.policies.find((p) => p.title === fallbackTitle) || null;
   }
   if (target) {
-    enterPreviewMode(target.doc_code);
+    enterPreviewMode(target);
     setMobilePane("detail");
   } else {
     showScopedBanner(
@@ -450,7 +618,7 @@ export async function selectPolicyByCode(docCode, fallbackTitle = "") {
       listBannerText,
       listBannerActions,
       "warn",
-      `'${docCode}' 규정을 찾을 수 없습니다. 이미 비활성화되었을 수 있습니다.`
+      `'${targetCode}' 규정을 찾을 수 없습니다. 이미 비활성화되었을 수 있습니다.`
     );
   }
 }
@@ -516,6 +684,8 @@ async function handleDeactivatePolicy(policy) {
   }
 
   state.selectedPolicyCode = null;
+  state.selectedPolicy = null;
+  state.editingPolicyVersion = null;
   state.policiesMode = "preview";
   state.policiesDirty = false;
   await fetchPolicies({ preserveSelection: false });
@@ -545,8 +715,12 @@ export function initPoliciesView({ getUserId, switchView, onSyncRefresh, onCount
   codeInput.addEventListener("input", () => {
     codeInput.removeAttribute("aria-invalid");
     state.policiesDirty = true;
-    syncCreateCodeCollisionUi();
+    scheduleCreateCodeCollisionCheck({ immediate: false });
     updatePolicyBytes();
+  });
+
+  codeInput.addEventListener("blur", () => {
+    scheduleCreateCodeCollisionCheck({ immediate: true });
   });
 
   [dateInput, titleInput, contentInput].forEach((el) => {
@@ -557,8 +731,16 @@ export function initPoliciesView({ getUserId, switchView, onSyncRefresh, onCount
     });
   });
 
-  loadExistingBtn.addEventListener("click", () => {
-    const existing = findActivePolicy(codeInput.value);
+  loadExistingBtn.addEventListener("click", async () => {
+    const code = codeInput.value.trim();
+    let existing = findActivePolicy(code);
+    if (!existing && code) {
+      try {
+        existing = await fetchPolicyByCode(code);
+      } catch {
+        existing = null;
+      }
+    }
     if (existing) {
       enterEditMode(existing);
     }
@@ -647,8 +829,9 @@ export function initPoliciesView({ getUserId, switchView, onSyncRefresh, onCount
   });
 
   policiesLimitSelect.addEventListener("change", () => {
-    state.policiesLimit = Number(policiesLimitSelect.value) || 100;
-    renderPoliciesTable();
+    state.policiesSize = Number(policiesLimitSelect.value) || 20;
+    state.policiesPage = 1;
+    void fetchPolicies();
   });
 
   policyForm.addEventListener("submit", async (event) => {
@@ -711,6 +894,9 @@ export function initPoliciesView({ getUserId, switchView, onSyncRefresh, onCount
       return;
     }
 
+    const isEdit = state.policiesMode === "edit" && state.editingPolicyVersion !== null;
+    const expectedVersion = isEdit ? Number(state.editingPolicyVersion) : 0;
+
     submitBtn.disabled = true;
     try {
       const response = await fetch("/api/v1/policies", {
@@ -721,6 +907,7 @@ export function initPoliciesView({ getUserId, switchView, onSyncRefresh, onCount
           title,
           content_md: contentMd,
           effective_date: effectiveDate,
+          expected_version: expectedVersion,
         }),
       });
 
@@ -733,12 +920,47 @@ export function initPoliciesView({ getUserId, switchView, onSyncRefresh, onCount
             detailBannerText,
             detailBannerActions,
             "warn",
-            "다른 사용자가 동시에 등록하거나 개정해 충돌이 발생했습니다(version_conflict). 최신 목록을 확인한 뒤 다시 저장해 주세요.",
+            isEdit
+              ? "다른 사용자가 먼저 개정해 저장하지 못했습니다(version_conflict). 최신 버전을 불러온 뒤 다시 저장해 주세요."
+              : "이미 같은 코드의 활성 규정이 존재합니다(version_conflict). 기존 내용을 불러와 개정해 주세요.",
             [
               {
-                label: "최신 목록 새로고침",
+                label: "최신 내용 불러오기",
                 className: "btn btn-secondary btn-xs",
-                onClick: () => void fetchPolicies({ preserveSelection: true }),
+                onClick: async () => {
+                  try {
+                    const latest = await fetchPolicyByCode(docCode);
+                    await fetchPolicies({ preserveSelection: true });
+                    enterEditMode(latest);
+                  } catch {
+                    await fetchPolicies({ preserveSelection: false });
+                    enterPreviewMode(null);
+                  }
+                },
+              },
+            ]
+          );
+          return;
+        }
+        if (err.status === 404) {
+          await fetchPolicies({ preserveSelection: false });
+          showScopedBanner(
+            detailBanner,
+            detailBannerDot,
+            detailBannerText,
+            detailBannerActions,
+            "warn",
+            "이 규정은 이미 비활성화되었습니다. 작성 중인 내용은 유지되어 신규 등록으로 재활성화할 수 있습니다.",
+            [
+              {
+                label: "신규 등록으로 전환",
+                className: "btn btn-secondary btn-xs",
+                onClick: () => {
+                  state.policiesMode = "create";
+                  state.editingPolicyVersion = null;
+                  syncDetailPaneUi();
+                  detailBanner.hidden = true;
+                },
               },
             ]
           );
@@ -756,7 +978,10 @@ export function initPoliciesView({ getUserId, switchView, onSyncRefresh, onCount
       }
 
       const saved = await response.json();
+      state.selectedPolicy = saved;
       state.selectedPolicyCode = saved.doc_code;
+      state.editingPolicyVersion = null;
+      state.createCollisionPolicy = null;
       state.policiesMode = "preview";
       state.policiesDirty = false;
       await fetchPolicies({ preserveSelection: true });

@@ -387,10 +387,15 @@ class TestAuthAndFailClosed:
                 resp = await client.get("/boom")
 
         assert resp.status_code == 500
-        assert resp.json() == {
-            "code": "internal_error",
-            "detail": "An internal server error occurred.",
-        }
+        assert resp.headers["content-type"].startswith("application/problem+json")
+        body = resp.json()
+        assert body["type"] == "urn:ops-flow:error:internal_error"
+        assert body["title"] == "Internal Server Error"
+        assert body["status"] == 500
+        assert body["code"] == "internal_error"
+        assert body["detail"] == "An internal server error occurred."
+        assert body["instance"] == "/boom"
+        assert body["trace_id"] == resp.headers["x-trace-id"]
         assert "leak_secret_pw" not in resp.text
         assert any(
             "처리되지 않은 HTTP 예외 발생" in rec.message and getattr(rec, "event", None) == "unhandled_http_error"
@@ -432,9 +437,12 @@ class TestAuthAndFailClosed:
             ("GET", "/ready"): set(),
             ("GET", "/metrics"): set(),
             ("GET", "/api/v1/departments"): {"get_current_user"},
+            ("GET", "/api/v1/users/me"): {"get_current_user"},
             ("GET", "/api/v1/users"): {"get_current_user"},
             ("GET", "/api/v1/posts"): set(),
+            ("GET", "/api/v1/posts/{post_id}"): set(),
             ("GET", "/api/v1/policies"): set(),
+            ("GET", "/api/v1/policies/{doc_code}"): set(),
             ("GET", "/api/v1/rag/sync-status"): set(),
             ("POST", "/api/v1/chat/stream"): {"get_current_user", "require_not_draining"},
             ("POST", "/api/v1/chat/resume"): {"get_current_user", "require_not_draining"},

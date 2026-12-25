@@ -1201,8 +1201,9 @@ async def test_chat_threads_repository_atomic_ownership_monotonic_tiebreak_and_s
             assert still_owned is True
 
         async with session_factory() as session:
-            rows = await list_chat_threads(session, user_id=u1, limit=10)
+            rows, has_more = await list_chat_threads(session, user_id=u1, limit=10)
             assert len(rows) == 1
+            assert has_more is False
             assert rows[0].title == "원본 소유자 제목"
             assert rows[0].updated_at == future_ts
 
@@ -1226,8 +1227,21 @@ async def test_chat_threads_repository_atomic_ownership_monotonic_tiebreak_and_s
                 )
 
         async with session_factory() as session:
-            tied_rows = await list_chat_threads(session, user_id=u_tie, limit=10)
+            tied_rows, tied_has_more = await list_chat_threads(session, user_id=u_tie, limit=10)
             assert [row.id for row in tied_rows] == [tid_3, tid_2, tid_1]
+            assert tied_has_more is False
+
+            page1, page1_more = await list_chat_threads(session, user_id=u_tie, limit=2)
+            assert [row.id for row in page1] == [tid_3, tid_2]
+            assert page1_more is True
+            page2, page2_more = await list_chat_threads(
+                session,
+                user_id=u_tie,
+                limit=2,
+                cursor=(page1[-1].updated_at, page1[-1].id),
+            )
+            assert [row.id for row in page2] == [tid_1]
+            assert page2_more is False
 
         # 4. touch_chat_thread returns False on missing/wrong owner and _persist_assistant_audit_log fails closed with 0 audit rows
         async with session_factory() as session, session.begin():

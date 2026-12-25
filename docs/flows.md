@@ -1,6 +1,6 @@
 # API 및 데이터 흐름 (`docs/flows.md`)
 
-- **공통 오류**: 입력 검증 실패 `422` · DB 풀 고갈 `503` · 상세 스키마는 Swagger(`/docs`) 정본 참고.
+- **공통 오류**: RFC 9457 `application/problem+json`(`ProblemDetailResponse`) · 구문/커서 오류 `400` · 입력 검증 실패 `422` · DB 풀 고갈 `503` · 상세 규격은 [`docs/api-contract.md`](api-contract.md) 및 Swagger(`/docs`) 참고.
 - **계층**: `ROUTER`(라우터·SSE·MCP 진입) · `SERVICE`(유스케이스·트랜잭션) · `DOMAIN`(순수 규칙·청킹·Kiwi) · `REPO`(DB·체크포인터·뷰) · `AGENT`(LangGraph) · `INFRA`(Redis·RabbitMQ·LiteLLM·httpx·FastMCP)
 - **표기**: 빈 레일은 직전 계층 유지 · `조건 → 결과`는 분기·조기 종료 · `↳`는 공통 흐름 호출
 
@@ -12,25 +12,37 @@
 
 #### `GET /api/v1/departments` — 활성 부서 목록 조회
 - 인증: `X-User-Id` (`ACTIVE`)
-- 응답: `200 list[DepartmentItem]`
+- 응답: `200 DepartmentListResponse` (`ListResponse[DepartmentItem]`)
 
 ```text
 ROUTER  | 단명 세션 사용자 조회 (형식 오류 400 · 미등록 401 · 비활성 403)
 SERVICE | 단명 세션 열기:
-REPO    |   DB 활성 부서 목록 조회 (is_active = TRUE, dept_code ASC)
+REPO    |   DB 활성 부서 목록 조회 (is_active = TRUE, dept_code ASC, 상한 500)
 ROUTER  | 200 반환
 ```
 
-#### `GET /api/v1/users` — 사용자 디렉터리 조회
+#### `GET /api/v1/users/me` — 현재 사용자 프로필 조회
 - 인증: `X-User-Id` (`ACTIVE`)
-- 응답: `200 UserDirectoryResponse`
+- 응답: `200 CurrentUserResponse`
 
 ```text
 ROUTER  | 단명 세션 사용자 조회 (형식 오류 400 · 미등록 401 · 비활성 403)
 SERVICE | 단명 세션 열기:
 REPO    |   현재 사용자 디렉터리 항목 조회 (ACTIVE 직원 LEFT JOIN)
-SERVICE |   운영 환경(production)이면 목록 조회 생략 후 switching_enabled=false 반환
-REPO    |   비-운영 환경이면 활성 사용자 목록 조회 (ACTIVE 직원 LEFT JOIN)
+SERVICE |     없음 → 404
+        |   운영 환경 여부로 switching_enabled 계산
+ROUTER  | 200 반환
+```
+
+#### `GET /api/v1/users` — 사용자 목록 조회
+- 인증: `X-User-Id` (`ACTIVE`)
+- 응답: `200 UserListResponse` (`ListResponse[UserDirectoryItem]`)
+
+```text
+ROUTER  | 단명 세션 사용자 조회 (형식 오류 400 · 미등록 401 · 비활성 403)
+SERVICE | 운영 환경(production)이면 목록 조회 생략 후 빈 items 반환
+        | 단명 세션 열기:
+REPO    |   활성 사용자 목록 조회 (ACTIVE 직원 LEFT JOIN, 상한 500)
 ROUTER  | 200 반환
 ```
 
@@ -38,20 +50,33 @@ ROUTER  | 200 반환
 
 ### 1.2 `posts`
 
-#### `GET /api/v1/posts` — 게시글 목록 조회
-- 입력: `category`, `limit`
-- 응답: `200 list[PostResponse]`
+#### `GET /api/v1/posts` — 게시글 목록 조회 (일반 페이지네이션)
+- 입력: `category`, `page`, `size`
+- 응답: `200 PostPageResponse` (`PageResponse[PostResponse]`)
+
+```text
+SERVICE | 단명 읽기 스냅샷 트랜잭션 (REPEATABLE READ READ ONLY):
+REPO    |   DB 활성 게시글 총 건수 조회 (deleted_at IS NULL)
+SERVICE |   건수 0 또는 offset >= 총 건수 → 행 조회 생략
+REPO    |   DB 활성 게시글 페이지 조회 (departments JOIN, id DESC, OFFSET/LIMIT)
+ROUTER  | 200 반환
+```
+
+#### `GET /api/v1/posts/{post_id}` — 게시글 단건 조회
+- 입력: `post_id`
+- 응답: `200 PostResponse`
 
 ```text
 SERVICE | 단명 세션 열기:
-REPO    |   DB 활성 게시글 목록 조회 (deleted_at IS NULL, departments JOIN)
+REPO    |   DB 활성 게시글 단건 조회 (deleted_at IS NULL, departments JOIN)
+SERVICE |     없음 → 404
 ROUTER  | 200 반환
 ```
 
 #### `POST /api/v1/posts` — 게시글 생성
 - 인증: `X-User-Id` (`OPERATOR`)
 - 입력: `PostCreateRequest`
-- 응답: `201 PostResponse`
+- 응답: `201 PostResponse` (`Location: /api/v1/posts/{id}`)
 
 ```text
 ROUTER  | 단명 세션 사용자 조회 · OPERATOR 권한 확인 (미등록 401 · 비활성 또는 비운영자 403)
@@ -105,19 +130,34 @@ ROUTER  | 204 반환
 
 ### 1.3 `policies`
 
-#### `GET /api/v1/policies` — 규정 목록 조회
-- 응답: `200 list[PolicyResponse]`
+#### `GET /api/v1/policies` — 규정 목록 조회 (일반 페이지네이션)
+- 입력: `page`, `size`
+- 응답: `200 PolicyPageResponse` (`PageResponse[PolicyResponse]`)
 
 ```text
+SERVICE | 단명 읽기 스냅샷 트랜잭션 (REPEATABLE READ READ ONLY):
+REPO    |   DB 활성 규정 총 건수 조회 (current_version IS NOT NULL)
+SERVICE |   건수 0 또는 offset >= 총 건수 → 행 조회 생략
+REPO    |   DB 활성 규정 페이지 조회 (policies + policy_revisions JOIN, doc_code ASC, OFFSET/LIMIT)
+ROUTER  | 200 반환
+```
+
+#### `GET /api/v1/policies/{doc_code}` — 규정 단건 조회
+- 입력: `doc_code` (URL 안전 ASCII)
+- 응답: `200 PolicyResponse`
+
+```text
+ROUTER  | 경로 파라미터 doc_code URL 안전 검증 (오류 422)
 SERVICE | 단명 세션 열기:
-REPO    |   DB 활성 규정 목록 조회 (policies + policy_revisions current_version JOIN)
+REPO    |   DB 활성 규정 단건 조회 (current_version IS NOT NULL, revisions JOIN)
+SERVICE |     없음 → 404
 ROUTER  | 200 반환
 ```
 
 #### `POST /api/v1/policies` — 규정 생성 · 개정
 - 인증: `X-User-Id` (`OPERATOR`)
-- 입력: `PolicyCreateRequest`
-- 응답: `201 PolicyResponse`
+- 입력: `PolicyCreateRequest` (선택 `expected_version`: `None` upsert · `0` 비활성 재활성화/최초 생성 · `>=1` 지정 버전 개정)
+- 응답: `201 PolicyResponse` (`Location: /api/v1/policies/{doc_code}`)
 
 ```text
 ROUTER  | 단명 세션 사용자 조회 · OPERATOR 권한 확인 (미등록 401 · 비활성 또는 비운영자 403)
@@ -125,24 +165,34 @@ SERVICE | 본문 크기 상한 초과 → 413
         | 본문 해시 계산 · 시행일 기본값 보정
 
 SERVICE | DB 트랜잭션 (0-SAVEPOINT 행 락 직렬화):
-REPO    |   ops.policies 기존 규정 버전 원자적 증가 (doc_code, UPDATE RETURNING, FOR NO KEY UPDATE)
-SERVICE |   if 반환 0건 (최초 생성):
-REPO    |     ops.policies 투기적 삽입 (latest_version=1, current_version=1, ON CONFLICT DO NOTHING RETURNING)
-SERVICE |       반환 0건 (동시 최초 생성 경합 패자) → 409 version_conflict
-REPO    |     ops.policy_revisions v1 삽입
-SERVICE |   else (기존 규정 개정 또는 재활성화):
-REPO    |     ops.policy_revisions 새 리비전 삽입 (반환된 latest_version 사용)
-REPO    |   아웃박스 생성 (UPSERT · DB DEFAULT NOW)
-ROUTER  | 201 반환
+        |   if expected_version == 0 (활성 규정 없음 전용):
+REPO    |     비활성 행 재활성화 시도 (current_version IS NULL, UPDATE RETURNING)
+SERVICE |     0건이면:
+REPO    |       ops.policies 투기적 최초 삽입 (ON CONFLICT DO NOTHING RETURNING)
+SERVICE |         0건 (이미 활성 또는 경합 패자) → 409 version_conflict
+        |   elif expected_version >= 1 (지정 버전 개정):
+REPO    |     조건부 버전 증가 (current_version = expected_version, UPDATE RETURNING)
+SERVICE |     0건이면 활성 규정 존재 재확인:
+        |       없음 → 404
+        |       있음 → 409 version_conflict
+        |   else (expected_version 미지정 upsert):
+REPO    |     ops.policies 기존 규정 버전 원자적 증가 (doc_code, UPDATE RETURNING)
+SERVICE |     0건이면:
+REPO    |       ops.policies 투기적 최초 삽입 (ON CONFLICT DO NOTHING RETURNING)
+SERVICE |         0건 (동시 경합 패자) → 409 version_conflict
+REPO    |   ops.policy_revisions 새 리비전 삽입
+        |   아웃박스 생성 (UPSERT · DB DEFAULT NOW)
+ROUTER  | 201 반환 (Location 헤더 포함)
 ```
 
 #### `DELETE /api/v1/policies/{doc_code}` — 규정 비활성화
 - 인증: `X-User-Id` (`OPERATOR`)
-- 입력: `doc_code`
+- 입력: `doc_code` (URL 안전 ASCII)
 - 응답: `204`
 
 ```text
-ROUTER  | 단명 세션 사용자 조회 · OPERATOR 권한 확인 (미등록 401 · 비활성 또는 비운영자 403)
+ROUTER  | 경로 파라미터 doc_code URL 안전 검증 (오류 422)
+        | 단명 세션 사용자 조회 · OPERATOR 권한 확인 (미등록 401 · 비활성 또는 비운영자 403)
 SERVICE | DB 트랜잭션:
 REPO    |   ops.policies 활성 행 잠금 조회 (doc_code, current_version IS NOT NULL, FOR NO KEY UPDATE)
 SERVICE |     없음 → 404
@@ -270,22 +320,24 @@ AGENT   |       남은 쓰기 도구 있고 반복 상한 미만 → 다음 쓰�
 
 SSE 이벤트: `status`(노드 전환) · `sources`(RAG 근거) · `token`(답변 조각) · `approval_required`(승인 대기) · `done`(완료) · `error`(오류)
 
-#### `GET /api/v1/chat/threads` — 최근 대화 스레드 목록 조회
+#### `GET /api/v1/chat/threads` — 최근 대화 스레드 목록 조회 (커서 페이지네이션)
 - 인증: `X-User-Id` (`ACTIVE`)
-- 입력: `limit`
-- 응답: `200 ChatThreadListResponse`
+- 입력: `limit`, `cursor`
+- 응답: `200 ChatThreadListResponse` (`CursorPageResponse[ChatThreadItem]`)
 
 ```text
 ROUTER  | 단명 세션 사용자 조회 (형식 오류 400 · 미등록 401 · 비활성 403)
 SERVICE | DB 세션 팩토리 미초기화 → 503 service_unavailable
-REPO    | DB 본인 스레드 목록 조회 (user_id = current_user.id, updated_at DESC, id DESC)
+        | cursor 지정 시 HMAC 서명 · 소유자 스코프 검증 (오류 400 invalid_cursor)
+REPO    | DB 본인 스레드 limit+1건 조회 (user_id, updated_at DESC, id DESC, 커서 키셋 적용)
+SERVICE | has_more 판정 및 마지막 행 기준 next_cursor 발급
 ROUTER  | 200 반환
 ```
 
-#### `GET /api/v1/chat/history/{thread_id}` — 대화 이력 조회
+#### `GET /api/v1/chat/history/{thread_id}` — 대화 이력 조회 (커서 페이지네이션)
 - 인증: `X-User-Id` (`ACTIVE`)
-- 입력: `thread_id: UUID`
-- 응답: `200 ChatHistoryResponse`
+- 입력: `thread_id: UUID`, `limit`, `cursor`
+- 응답: `200 ChatHistoryResponse` (`CursorPageResponse[ChatHistoryItem]` + `thread_id`)
 
 ```text
 ROUTER  | 단명 세션 사용자 조회 (형식 오류 400 · 미등록 401 · 비활성 403)
@@ -293,8 +345,9 @@ SERVICE | thread_id UUID 소문자 정규화
 REPO    | ops.chat_threads 소유자 조회 · 체크포인트 존재 조회
 SERVICE | 둘 다 없음 → 404
         | 소유자 불일치 → 403
-REPO    | DB 최근 500건 감사 로그 조회 (created_at DESC, id DESC)
-SERVICE | 시간순 + 동일 시각 user 우선 타이브레이킹 정렬
+        | cursor 지정 시 HMAC 서명 · 스레드 소유자 스코프 검증 (오류 400 invalid_cursor)
+REPO    | DB 감사 로그 limit+1건 조회 (created_at DESC, id DESC, 커서 키셋 적용)
+SERVICE | DESC 슬라이스 마지막 행 기준 next_cursor 발급 후 시간순 + user 우선 타이브레이킹 정렬
 ROUTER  | 200 반환
 ```
 
@@ -302,15 +355,15 @@ ROUTER  | 200 반환
 
 ### 1.5 `rag`
 
-#### `GET /api/v1/rag/sync-status` — RAG 동기화 상태 조회
-- 입력: `limit`
-- 응답: `200 RagSyncStatusResponse`
+#### `GET /api/v1/rag/sync-status` — RAG 동기화 상태 조회 (일반 페이지네이션)
+- 입력: `status` (`all` | `issues`), `page`, `size`
+- 응답: `200 RagSyncStatusResponse` (`PageResponse[SourceSyncStateSummary]` + 집계)
 
 ```text
 REPO    | DB 아웃박스 2-분기 부분 인덱스 집계 (PENDING/PUBLISHING + DEAD_LETTER)
-INFRA   | httpx로 retrieval-service GET /v1/sync-status 호출
-        |   연결 불가 → ops 집계 + knowledge_status="unavailable"로 200 반환
-SERVICE | ops 집계와 worker_counts · serving_counts 병합
+INFRA   | httpx로 retrieval-service GET /v1/sync-status 호출 (status, page, size 전달)
+        |   연결 불가 → ops 집계 + knowledge_status="unavailable" + 빈 페이지로 200 반환
+SERVICE | ops 집계와 worker_counts · serving_counts · 페이지 메타 병합
 ROUTER  | 200 반환
 ```
 
@@ -437,16 +490,18 @@ ROUTER  |   200 반환
 
 ### 2.2 `sync`
 
-#### `GET /v1/sync-status` — 색인 워커 상태 조회
+#### `GET /v1/sync-status` — 색인 워커 상태 조회 (일반 페이지네이션)
 - 인증: `Bearer INTERNAL_API_TOKEN`
-- 입력: `limit`
-- 응답: `200 KnowledgeSyncStatusResponse`
+- 입력: `status` (`all` | `issues`), `page`, `size`
+- 응답: `200 KnowledgeSyncStatusResponse` (`PageResponse[SourceSyncStateSummary]` + 집계)
 
 ```text
-ROUTER  | 내부 토큰 불일치 → 401
+ROUTER  | 내부 토큰 불일치 → 401 (WWW-Authenticate: Bearer)
 SERVICE | 단명 DB 읽기 트랜잭션 (REPEATABLE READ READ ONLY · 타임아웃):
-REPO    |   source_documents 명시 컬럼 3쿼리 조회 (raw_body 제외: worker_counts · serving_counts · recent_states)
-SERVICE | 오류 코드 표준 목록으로 정규화
+REPO    |   source_documents 명시 컬럼 집계 (worker_counts · serving_counts) 및 total_items 산출
+SERVICE |   건수 0 또는 offset >= total_items → 행 조회 생략
+REPO    |   source_documents 페이지 조회 (raw_body 제외, status=issues 시 FAILED/DEAD_LETTER 필터, OFFSET/LIMIT)
+SERVICE | 오류 코드 표준 목록으로 정규화 · 페이지 메타 계산
 ROUTER  | 200 반환
 ```
 

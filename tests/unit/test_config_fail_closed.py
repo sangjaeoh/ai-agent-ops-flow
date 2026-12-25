@@ -271,23 +271,34 @@ class TestRuntimeContractsComposeAndStaticHygiene:
         )
 
         class _Sess:
-            def __init__(self, rows: list[Any]) -> None:
+            def __init__(self, rows: list[Any], *, total_count: int = 1) -> None:
                 self._rows = rows
+                self._total_count = total_count
+
+            @asynccontextmanager
+            async def begin(self) -> Any:
+                yield self
 
             async def execute(self, _stmt: Any) -> Any:
                 rows = self._rows
+                total = self._total_count
                 return SimpleNamespace(
                     scalars=lambda: SimpleNamespace(all=lambda: rows),
                     all=lambda: rows,
+                    scalar_one=lambda: total,
                 )
 
         @asynccontextmanager
         async def _pol_sf() -> Any:
-            yield _Sess([pol_row])
+            yield _Sess([pol_row], total_count=1)
 
         with caplog.at_level("WARNING"):
-            assert len(await list_chat_history(_Sess([row]), new_uuidv7(), limit=1)) == 1  # type: ignore[arg-type]
-            assert len(await list_active_policies(_pol_sf, limit=1)) == 1  # type: ignore[arg-type]
+            hist_rows, _anchor, has_more = await list_chat_history(_Sess([row, row]), new_uuidv7(), limit=1)  # type: ignore[arg-type]
+            assert len(hist_rows) == 1
+            assert has_more is True
+            pol_page = await list_active_policies(_pol_sf, page=1, size=1)  # type: ignore[arg-type]
+            assert len(pol_page.items) == 1
+            assert pol_page.total_items == 1
 
         from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 
@@ -301,16 +312,26 @@ class TestRuntimeContractsComposeAndStaticHygiene:
         async def _fake_sync_status(
             session_factory: Any,
             *,
-            limit: int = 20,
+            status_filter: str = "all",
+            page: int = 1,
+            size: int = 20,
             statement_timeout_ms: int = 3000,
         ) -> KnowledgeSyncStatusResponse:
             captured_sync_kwargs["session_factory"] = session_factory
-            captured_sync_kwargs["limit"] = limit
+            captured_sync_kwargs["status_filter"] = status_filter
+            captured_sync_kwargs["page"] = page
+            captured_sync_kwargs["size"] = size
             captured_sync_kwargs["statement_timeout_ms"] = statement_timeout_ms
             return KnowledgeSyncStatusResponse(
                 worker_counts=WorkerSyncCounts(),
                 serving_counts=ServingSyncCounts(),
-                recent_states=[],
+                items=[],
+                page=page,
+                size=size,
+                total_items=0,
+                total_pages=0,
+                has_next=False,
+                has_prev=False,
             )
 
         async def _fake_unhealthy_engine(_engine: Any) -> tuple[bool, str | None]:
@@ -340,7 +361,7 @@ class TestRuntimeContractsComposeAndStaticHygiene:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=ret_app), base_url="http://test") as client:
                 sync_resp = await client.get(
                     "/v1/sync-status",
-                    params={"limit": 7},
+                    params={"status": "issues", "page": 2, "size": 7},
                     headers={"Authorization": "Bearer sync-timeout-tok"},
                 )
                 ready_resp = await client.get("/ready")
@@ -352,7 +373,9 @@ class TestRuntimeContractsComposeAndStaticHygiene:
         assert sync_resp.status_code == 200
         assert captured_sync_kwargs == {
             "session_factory": fake_session_factory,
-            "limit": 7,
+            "status_filter": "issues",
+            "page": 2,
+            "size": 7,
             "statement_timeout_ms": 1234,
         }
         assert ready_resp.status_code == 503

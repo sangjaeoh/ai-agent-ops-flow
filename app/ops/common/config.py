@@ -43,6 +43,7 @@ class OpsSettings(BaseOpsSettings):
 
     retrieval_service_url: str = "http://retrieval-service:8002"
     internal_api_token: str = "dev-internal-token"  # noqa: S105 - local-dev default; rejected in production
+    cursor_signing_secret: str = ""
     retrieval_connect_timeout_sec: float = 2.0
     retrieval_read_timeout_sec: float = 16.0
     retrieval_sync_status_read_timeout_sec: float = 5.0
@@ -136,6 +137,8 @@ class OpsSettings(BaseOpsSettings):
             )
 
         validate_production_secret("INTERNAL_API_TOKEN", self.internal_api_token)
+        if self.cursor_signing_secret.strip():
+            validate_production_secret("CURSOR_SIGNING_SECRET", self.cursor_signing_secret)
         if self.mcp_enabled:
             validate_production_secret("MCP_API_TOKEN", self.mcp_api_token)
         validate_production_secret("LITELLM_MASTER_KEY", self.litellm_master_key)

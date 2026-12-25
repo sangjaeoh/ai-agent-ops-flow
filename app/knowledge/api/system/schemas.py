@@ -2,14 +2,14 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel
+from app.shared.http.schemas import BaseResponse
 
 
-class RetrievalHealthResponse(BaseModel):
+class RetrievalHealthResponse(BaseResponse):
     status: Literal["ok"] = "ok"
     service: str = "retrieval-service"
 
 
-class RetrievalReadyResponse(BaseModel):
+class RetrievalReadyResponse(BaseResponse):
     status: Literal["ready", "not_ready"]
     knowledge_db: Literal["ok", "error"]

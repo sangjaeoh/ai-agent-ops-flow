@@ -48,6 +48,14 @@ let onOpenCitationFn = () => {};
 let onStreamingChangeFn = () => {};
 let onCloseMobileDrawerFn = () => {};
 let onHeaderUpdateFn = () => {};
+let olderHistoryAbortController = null;
+
+function abortOlderHistoryLoad() {
+  if (olderHistoryAbortController) {
+    olderHistoryAbortController.abort();
+    olderHistoryAbortController = null;
+  }
+}
 
 const NODE_STATUS_LABELS = Object.freeze({
   start: "질문을 확인하고 있습니다…",
@@ -69,8 +77,14 @@ function showChatBanner(tone, message, buttons = []) {
 
 export function formatChatHttpError(err, attemptedUserKey = "") {
   const userLabel = attemptedUserKey || getUserIdFn() || "현재 계정";
-  if (err?.status === 400) {
+  if (err?.status === 400 && err?.code === "invalid_cursor") {
+    return "페이지 커서가 유효하지 않습니다. 목록을 다시 불러와 주세요. (400)";
+  }
+  if (err?.status === 400 && err?.code === "bad_request" && attemptedUserKey) {
     return "사용자 키 형식이 올바르지 않습니다. 제어문자 없이 64자 이하로 입력해 주세요. (400)";
+  }
+  if (err?.status === 400) {
+    return err?.detail || "요청 형식이 올바르지 않습니다. 입력 내용을 확인해 주세요. (400)";
   }
   if (err?.status === 401) {
     return "사용자 인증이 필요합니다. 우측 상단에서 등록된 사용자 키를 입력해 주세요. (401)";
@@ -445,9 +459,12 @@ export function updateThreadDisplay() {
 }
 
 export function resetChatStage({ focusComposer = false, statusText = "Enter로 전송" } = {}) {
+  abortOlderHistoryLoad();
   state.currentThreadId = null;
   state.currentThreadTitle = "";
   state.pendingThreadTitle = "";
+  state.historyNextCursor = null;
+  state.historyHasMore = false;
   state.pendingHitl = null;
   autoScrollPinned = true;
   lastScrollTop = 0;
@@ -899,6 +916,7 @@ function renderHitlApprovalPanel(card, approvalData, { followScroll = true } = {
     if (state.isStreaming || box.dataset.resolved === "true") {
       return;
     }
+    abortOlderHistoryLoad();
     autoScrollPinned = true;
     clearChatError();
     const memoText = commentInput.value.trim();
@@ -1022,13 +1040,14 @@ async function loadThreadHistoryById(targetId) {
   if (!targetId || state.isStreaming) {
     return;
   }
+  abortOlderHistoryLoad();
   switchViewFn("chat");
   clearChatError();
   setComposerStreamingState(true, { abortable: false });
   streamStatusEl.textContent = "대화를 불러오는 중…";
 
   try {
-    const response = await fetch(`/api/v1/chat/history/${encodeURIComponent(targetId)}`, {
+    const response = await fetch(`/api/v1/chat/history/${encodeURIComponent(targetId)}?limit=100`, {
       headers: buildUserHeaders(getUserIdFn()),
     });
     if (!response.ok) {
@@ -1062,6 +1081,8 @@ async function loadThreadHistoryById(targetId) {
 
     const data = await response.json();
     const items = Array.isArray(data.items) ? data.items : [];
+    state.historyNextCursor = typeof data.next_cursor === "string" ? data.next_cursor : null;
+    state.historyHasMore = Boolean(data.has_more && state.historyNextCursor);
     const firstNonBlankUser = items.find((i) => i && i.role === "user" && normalizeThreadTitle(i.content));
     const firstNonBlankItem = firstNonBlankUser || items.find((i) => i && normalizeThreadTitle(i.content));
     state.currentThreadId = data.thread_id || targetId;
@@ -1075,6 +1096,88 @@ async function loadThreadHistoryById(targetId) {
 
     messagesEl.replaceChildren();
     let lastAssistantCard = null;
+    if (state.historyHasMore && state.historyNextCursor) {
+      const loadOlderWrap = document.createElement("div");
+      loadOlderWrap.className = "empty-error-wrap";
+      const loadOlderBtn = document.createElement("button");
+      loadOlderBtn.type = "button";
+      loadOlderBtn.className = "btn btn-secondary btn-xs";
+      loadOlderBtn.textContent = "이전 대화 더 불러오기";
+      loadOlderBtn.addEventListener("click", async () => {
+        const requestedThreadId = state.currentThreadId;
+        const requestedUserId = getUserIdFn();
+        const requestedCursor = state.historyNextCursor;
+        if (!requestedThreadId || !requestedCursor || state.isStreaming) {
+          return;
+        }
+        abortOlderHistoryLoad();
+        const controller = new AbortController();
+        olderHistoryAbortController = controller;
+        loadOlderBtn.disabled = true;
+        try {
+          const olderRes = await fetch(
+            `/api/v1/chat/history/${encodeURIComponent(requestedThreadId)}?limit=100&cursor=${encodeURIComponent(requestedCursor)}`,
+            { headers: buildUserHeaders(requestedUserId), signal: controller.signal }
+          );
+          if (!olderRes.ok) {
+            throw await extractApiError(olderRes);
+          }
+          const olderData = await olderRes.json();
+          if (
+            controller.signal.aborted ||
+            !loadOlderWrap.isConnected ||
+            state.currentThreadId !== requestedThreadId ||
+            getUserIdFn() !== requestedUserId
+          ) {
+            return;
+          }
+          const olderItems = Array.isArray(olderData.items) ? olderData.items : [];
+          state.historyNextCursor = typeof olderData.next_cursor === "string" ? olderData.next_cursor : null;
+          state.historyHasMore = Boolean(olderData.has_more && state.historyNextCursor);
+
+          const anchor = loadOlderWrap.nextSibling;
+          const prevHeight = chatScrollEl.scrollHeight;
+          const frag = document.createDocumentFragment();
+          for (const item of olderItems) {
+            if (item.role === "user") {
+              const turnEl = appendUserMessage(String(item.content ?? ""), { followScroll: false });
+              frag.appendChild(turnEl);
+            } else {
+              const card = appendAssistantMessage(String(item.content ?? ""), { followScroll: false });
+              if (Array.isArray(item.sources_json) && item.sources_json.length > 0) {
+                renderSources(card, item.sources_json, { followScroll: false });
+              }
+              frag.appendChild(card.turn);
+            }
+          }
+          messagesEl.insertBefore(frag, anchor);
+          chatScrollEl.scrollTop += chatScrollEl.scrollHeight - prevHeight;
+          if (!state.historyHasMore) {
+            loadOlderWrap.remove();
+          }
+        } catch (err) {
+          if (
+            err?.name === "AbortError" ||
+            controller.signal.aborted ||
+            !loadOlderWrap.isConnected ||
+            state.currentThreadId !== requestedThreadId ||
+            getUserIdFn() !== requestedUserId
+          ) {
+            return;
+          }
+          showChatBanner("error", formatChatHttpError(err));
+        } finally {
+          if (olderHistoryAbortController === controller) {
+            olderHistoryAbortController = null;
+          }
+          if (loadOlderWrap.isConnected) {
+            loadOlderBtn.disabled = false;
+          }
+        }
+      });
+      loadOlderWrap.appendChild(loadOlderBtn);
+      messagesEl.appendChild(loadOlderWrap);
+    }
     if (items.length === 0) {
       emptyStateEl.hidden = true;
       const note = document.createElement("p");
@@ -1125,6 +1228,7 @@ async function sendChatMessage(message, reuseUserTurn = null) {
   if (state.isStreaming || state.pendingHitl) {
     return;
   }
+  abortOlderHistoryLoad();
   autoScrollPinned = true;
   clearChatError();
 

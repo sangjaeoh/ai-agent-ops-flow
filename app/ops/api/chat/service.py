@@ -30,6 +30,7 @@ from app.ops.api.chat.repository import (
     upsert_chat_thread,
 )
 from app.ops.api.chat.schemas import (
+    DEFAULT_HISTORY_LIST_LIMIT,
     DEFAULT_THREAD_LIST_LIMIT,
     AuditSourceSnapshot,
     ChatHistoryItem,
@@ -40,6 +41,11 @@ from app.ops.api.chat.schemas import (
     ChatThreadListResponse,
 )
 from app.ops.api.chat.sse import create_sse_stream_response
+from app.ops.api.core.cursor import (
+    decode_timestamp_uuid_cursor,
+    derive_cursor_signing_key,
+    encode_timestamp_uuid_cursor,
+)
 from app.ops.api.core.runtime import OpsRuntime
 from app.ops.api.domain.identity import CurrentUser
 from app.ops.api.infra.locks import release_lock_bounded
@@ -388,19 +394,51 @@ class ChatService:
             await release_lock_bounded(thread_lock, lease)
             raise
 
+    def _cursor_signing_key(self) -> bytes:
+        return derive_cursor_signing_key(
+            cursor_signing_secret=self._runtime.settings.cursor_signing_secret,
+            internal_api_token=self._runtime.settings.internal_api_token,
+        )
+
     async def list_threads(
         self,
         *,
         user: CurrentUser,
         limit: int = DEFAULT_THREAD_LIST_LIMIT,
+        cursor: str | None = None,
     ) -> ChatThreadListResponse:
         ops_session_factory = self._runtime.require_ops_session_factory()
+        signing_key = self._cursor_signing_key()
+        scope = str(user.id)
+        decoded_cursor = (
+            decode_timestamp_uuid_cursor(cursor, endpoint="chat_threads", scope=scope, signing_key=signing_key)
+            if cursor is not None
+            else None
+        )
         async with ops_session_factory() as session:
-            rows = await list_chat_threads(session, user_id=user.id, limit=limit)
+            rows, has_more = await list_chat_threads(session, user_id=user.id, limit=limit, cursor=decoded_cursor)
         items = [_to_chat_thread_item(row) for row in rows]
-        return ChatThreadListResponse(items=items)
+        next_cursor = (
+            encode_timestamp_uuid_cursor(
+                endpoint="chat_threads",
+                scope=scope,
+                ts=rows[-1].updated_at,
+                row_id=rows[-1].id,
+                signing_key=signing_key,
+            )
+            if has_more and rows
+            else None
+        )
+        return ChatThreadListResponse(items=items, next_cursor=next_cursor, has_more=has_more)
 
-    async def get_history(self, thread_id: UUID, *, user: CurrentUser) -> ChatHistoryResponse:
+    async def get_history(
+        self,
+        thread_id: UUID,
+        *,
+        user: CurrentUser,
+        limit: int = DEFAULT_HISTORY_LIST_LIMIT,
+        cursor: str | None = None,
+    ) -> ChatHistoryResponse:
         ops_session_factory = self._runtime.require_ops_session_factory()
         graph = self._runtime.require_graph()
         thread_id_str = str(thread_id)
@@ -428,7 +466,36 @@ class ChatService:
             user_id=user_id,
         )
 
+        signing_key = self._cursor_signing_key()
+        scope = f"{user_id}:{thread_id_str}"
+        decoded_cursor = (
+            decode_timestamp_uuid_cursor(cursor, endpoint="chat_history", scope=scope, signing_key=signing_key)
+            if cursor is not None
+            else None
+        )
+
         async with ops_session_factory() as session:
-            rows = await list_chat_history(session, thread_id)
+            rows, cursor_anchor, has_more = await list_chat_history(
+                session,
+                thread_id,
+                limit=limit,
+                cursor=decoded_cursor,
+            )
         items = [_to_chat_history_item(row) for row in rows]
-        return ChatHistoryResponse(thread_id=thread_id_str, items=items)
+        next_cursor = (
+            encode_timestamp_uuid_cursor(
+                endpoint="chat_history",
+                scope=scope,
+                ts=cursor_anchor.created_at,
+                row_id=cursor_anchor.id,
+                signing_key=signing_key,
+            )
+            if cursor_anchor is not None
+            else None
+        )
+        return ChatHistoryResponse(
+            thread_id=thread_id_str,
+            items=items,
+            next_cursor=next_cursor,
+            has_more=has_more,
+        )

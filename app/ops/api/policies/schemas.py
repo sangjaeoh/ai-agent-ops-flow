@@ -3,42 +3,37 @@ from __future__ import annotations
 from datetime import date, datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import Field, field_validator
+
+from app.ops.api.core.validators import strip_non_blank, validate_doc_code
+from app.shared.http.schemas import BaseRequest, BaseResponse, PageResponse
 
 
-def _strip_non_blank(value: str, field_name: str) -> str:
-    stripped = value.strip()
-    if not stripped:
-        raise ValueError(f"{field_name} must not be blank")
-    return stripped
-
-
-class PolicyCreateRequest(BaseModel):
+class PolicyCreateRequest(BaseRequest):
     doc_code: str = Field(min_length=1, max_length=32)
     title: str = Field(min_length=1, max_length=200)
     # WHY: 크기 상한 초과 본문이 422 대신 serialize_event_checked()의 413으로 처리되도록 max_length를 두지 않는다.
     content_md: str = Field(min_length=1)
     effective_date: date | None = None
+    expected_version: int | None = Field(default=None, ge=0)
 
     @field_validator("doc_code")
     @classmethod
-    def validate_doc_code(cls, value: str) -> str:
-        return _strip_non_blank(value, "doc_code")
+    def validate_policy_doc_code(cls, value: str) -> str:
+        return validate_doc_code(value, strip=True)
 
     @field_validator("title")
     @classmethod
     def validate_title(cls, value: str) -> str:
-        return _strip_non_blank(value, "title")
+        return strip_non_blank(value, "title")
 
     @field_validator("content_md")
     @classmethod
     def validate_content_md(cls, value: str) -> str:
-        return _strip_non_blank(value, "content_md")
+        return strip_non_blank(value, "content_md")
 
 
-class PolicyResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
+class PolicyResponse(BaseResponse):
     id: UUID
     revision_id: UUID
     doc_code: str
@@ -48,3 +43,7 @@ class PolicyResponse(BaseModel):
     effective_date: date
     is_active: bool
     created_at: datetime
+
+
+class PolicyPageResponse(PageResponse[PolicyResponse]):
+    pass

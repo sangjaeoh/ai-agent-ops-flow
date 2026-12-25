@@ -2,15 +2,15 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel
+from app.shared.http.schemas import BaseResponse
 
 
-class HealthResponse(BaseModel):
+class HealthResponse(BaseResponse):
     status: Literal["ok"] = "ok"
     service: str = "api"
 
 
-class ReadyResponse(BaseModel):
+class ReadyResponse(BaseResponse):
     status: Literal["ready", "not_ready"]
     ops_db: Literal["ok", "error"]
     draining: bool = False

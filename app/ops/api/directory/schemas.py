@@ -1,20 +1,19 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
-
 from app.ops.api.domain.identity import ActorRole
+from app.shared.http.schemas import BaseResponse, ListResponse
 
 
-class DepartmentItem(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
+class DepartmentItem(BaseResponse):
     dept_code: str
     name: str
 
 
-class UserDirectoryItem(BaseModel):
-    model_config = ConfigDict(from_attributes=True, use_enum_values=True)
+class DepartmentListResponse(ListResponse[DepartmentItem]):
+    pass
 
+
+class UserDirectoryItem(BaseResponse):
     user_key: str
     display_name: str
     dept_code: str | None = None
@@ -23,7 +22,9 @@ class UserDirectoryItem(BaseModel):
     actor_role: ActorRole
 
 
-class UserDirectoryResponse(BaseModel):
-    current_user: UserDirectoryItem
+class CurrentUserResponse(UserDirectoryItem):
     switching_enabled: bool
-    items: list[UserDirectoryItem]
+
+
+class UserListResponse(ListResponse[UserDirectoryItem]):
+    pass

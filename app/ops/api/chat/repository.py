@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,8 +14,8 @@ from app.shared.contracts.ids import new_uuidv7
 
 logger = logging.getLogger(__name__)
 
-# 무제한 전체 조회를 막기 위한 내부 안전 상한
-DEFAULT_LIST_LIMIT = 500
+DEFAULT_LIST_LIMIT = 100
+MAX_LIST_LIMIT = 500
 CHAT_THREAD_TITLE_MAX_CHARS = 120
 DEFAULT_THREAD_LIST_LIMIT = 20
 MAX_THREAD_LIST_LIMIT = 100
@@ -74,20 +75,17 @@ async def list_chat_threads(
     *,
     user_id: UUID,
     limit: int = DEFAULT_THREAD_LIST_LIMIT,
-) -> list[ChatThread]:
+    cursor: tuple[datetime, UUID] | None = None,
+) -> tuple[list[ChatThread], bool]:
     capped_limit = max(1, min(limit, MAX_THREAD_LIST_LIMIT))
-    return list(
-        (
-            await session.execute(
-                select(ChatThread)
-                .where(ChatThread.user_id == user_id)
-                .order_by(ChatThread.updated_at.desc(), ChatThread.id.desc())
-                .limit(capped_limit)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    stmt = select(ChatThread).where(ChatThread.user_id == user_id)
+    if cursor is not None:
+        cursor_ts, cursor_id = cursor
+        stmt = stmt.where(tuple_(ChatThread.updated_at, ChatThread.id) < tuple_(cursor_ts, cursor_id))
+    stmt = stmt.order_by(ChatThread.updated_at.desc(), ChatThread.id.desc()).limit(capped_limit + 1)
+    rows = list((await session.execute(stmt)).scalars().all())
+    has_more = len(rows) > capped_limit
+    return rows[:capped_limit], has_more
 
 
 async def insert_chat_audit_log(
@@ -141,27 +139,21 @@ async def list_chat_history(
     thread_id: UUID,
     *,
     limit: int = DEFAULT_LIST_LIMIT,
-) -> list[ChatAuditLog]:
-    capped_limit = max(1, limit)
-    rows = list(
-        (
-            await session.execute(
-                select(ChatAuditLog)
-                .where(ChatAuditLog.thread_id == thread_id)
-                .order_by(ChatAuditLog.created_at.desc(), ChatAuditLog.id.desc())
-                .limit(capped_limit)
-            )
-        )
-        .scalars()
-        .all()
+    cursor: tuple[datetime, UUID] | None = None,
+) -> tuple[list[ChatAuditLog], ChatAuditLog | None, bool]:
+    capped_limit = max(1, min(limit, MAX_LIST_LIMIT))
+    stmt = select(ChatAuditLog).where(ChatAuditLog.thread_id == thread_id)
+    if cursor is not None:
+        cursor_ts, cursor_id = cursor
+        stmt = stmt.where(tuple_(ChatAuditLog.created_at, ChatAuditLog.id) < tuple_(cursor_ts, cursor_id))
+    stmt = stmt.order_by(ChatAuditLog.created_at.desc(), ChatAuditLog.id.desc()).limit(capped_limit + 1)
+    fetched = list((await session.execute(stmt)).scalars().all())
+    has_more = len(fetched) > capped_limit
+    desc_page_rows = fetched[:capped_limit]
+    # WHY: 메모리 오름차순·role 타이브레이킹 재정렬 이전의 SQL DESC 마지막 행을 커서 기준점으로 고정해 경계 중복을 막는다.
+    cursor_anchor = desc_page_rows[-1] if has_more and desc_page_rows else None
+    chronological_rows = sorted(
+        desc_page_rows,
+        key=lambda row: (row.created_at, 0 if row.role == "user" else 1, row.id),
     )
-    if len(rows) >= capped_limit:
-        logger.warning(
-            "대화 감사 이력 조회가 안전 상한(%d건)에 도달해 최근 이력만 반환함 (thread_id=%s)",
-            capped_limit,
-            thread_id,
-            extra={"event": "chat_history_limit_reached", "limit": capped_limit, "thread_id": str(thread_id)},
-        )
-    # WHY: 동일 밀리초 내 user/assistant 감사 로그의 역전을 막기 위해 역할 순서로 타이브레이킹한다.
-    rows.sort(key=lambda row: (row.created_at, 0 if row.role == "user" else 1, row.id))
-    return rows
+    return chronological_rows, cursor_anchor, has_more

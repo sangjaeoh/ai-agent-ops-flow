@@ -578,13 +578,15 @@ test("loadThreadHistoryById does not reorder list, skips blank user messages, an
     if (url.startsWith("/api/v1/chat/threads")) {
       return makeJsonResponse(200, { items: initialThreads });
     }
-    if (url === `/api/v1/chat/history/${olderId}`) {
+    if (url === `/api/v1/chat/history/${olderId}?limit=100`) {
       return makeJsonResponse(200, {
         thread_id: olderId,
         items: [
           { role: "user", content: "   \n\t  " },
           { role: "assistant", content: "  오래된   보조 제목  " },
         ],
+        next_cursor: null,
+        has_more: false,
       });
     }
     throw new Error(`Unexpected URL: ${url}`);

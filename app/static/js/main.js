@@ -1,4 +1,4 @@
-import { fetchDepartments, fetchUsersDirectory } from "./api.js";
+import { fetchCurrentUser, fetchDepartments, fetchUsersList } from "./api.js";
 import {
   getSelectedUserId,
   initProfileSwitcher,
@@ -77,12 +77,12 @@ function syncTopbarHeader() {
     topbarThreadCrumb.hidden = !state.currentThreadId;
   } else if (state.activeView === "posts") {
     activeViewHeading.textContent = VIEW_TITLES.posts;
-    activeViewCount.textContent = state.postsLoadedOnce ? String(state.posts.length) : "";
+    activeViewCount.textContent = state.postsLoadedOnce ? String(state.postsTotalItems) : "";
     activeViewCount.hidden = !state.postsLoadedOnce;
     topbarThreadCrumb.hidden = true;
   } else if (state.activeView === "policies") {
     activeViewHeading.textContent = VIEW_TITLES.policies;
-    activeViewCount.textContent = state.policiesLoadedOnce ? String(state.policies.length) : "";
+    activeViewCount.textContent = state.policiesLoadedOnce ? String(state.policiesTotalItems) : "";
     activeViewCount.hidden = !state.policiesLoadedOnce;
     topbarThreadCrumb.hidden = true;
   } else {
@@ -192,14 +192,17 @@ async function openDocumentReference(sourceType, key, fallbackTitle = "") {
 
 async function loadDirectoryBootstrap(requestedUserId = "", { initial = false } = {}) {
   try {
-    const [usersPayload, departmentsPayload] = await Promise.all([
-      fetchUsersDirectory(requestedUserId),
+    const [currentUserPayload, departments] = await Promise.all([
+      fetchCurrentUser(requestedUserId),
       fetchDepartments(requestedUserId),
     ]);
-    state.currentUser = usersPayload?.current_user || null;
-    state.switchingEnabled = Boolean(usersPayload?.switching_enabled);
-    state.users = Array.isArray(usersPayload?.items) ? usersPayload.items : [];
-    state.departments = Array.isArray(departmentsPayload) ? departmentsPayload : [];
+    const switchingEnabled = Boolean(currentUserPayload?.switching_enabled);
+    const users = switchingEnabled ? await fetchUsersList(requestedUserId) : [];
+
+    state.currentUser = currentUserPayload || null;
+    state.switchingEnabled = switchingEnabled;
+    state.users = Array.isArray(users) ? users : [];
+    state.departments = Array.isArray(departments) ? departments : [];
     state.selectedUserId = requestedUserId || state.currentUser?.user_key || "";
 
     syncProfileTriggerUi();

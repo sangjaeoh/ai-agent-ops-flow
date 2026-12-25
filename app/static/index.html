@@ -351,14 +351,14 @@
                 <div class="pane-toolbar-right">
                   <div class="search-field">
                     <svg class="icon icon-xs search-field-icon" aria-hidden="true"><use href="#ico-search"></use></svg>
-                    <label for="posts-search-input" class="visually-hidden">게시글 제목·부서 검색</label>
-                    <input id="posts-search-input" type="search" placeholder="제목·부서 검색" autocomplete="off">
+                    <label for="posts-search-input" class="visually-hidden">현재 페이지 내 게시글 검색</label>
+                    <input id="posts-search-input" type="search" placeholder="현재 페이지 검색" autocomplete="off">
                   </div>
-                  <label for="posts-limit-select" class="visually-hidden">조회 건수</label>
-                  <select id="posts-limit-select" name="posts_limit" class="select-compact" aria-label="조회 건수">
-                    <option value="20">20건</option>
+                  <label for="posts-limit-select" class="visually-hidden">페이지당 건수</label>
+                  <select id="posts-limit-select" name="posts_limit" class="select-compact" aria-label="페이지당 건수">
+                    <option value="20" selected>20건</option>
                     <option value="50">50건</option>
-                    <option value="100" selected>100건</option>
+                    <option value="100">100건</option>
                   </select>
                   <button id="posts-new-btn" type="button" class="btn btn-secondary btn-xs">
                     <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-plus"></use></svg>
@@ -392,6 +392,7 @@
                   </tbody>
                 </table>
               </div>
+              <nav id="posts-pagination" class="pagination-bar" aria-label="게시글 페이지 이동" hidden></nav>
             </div>
 
             <div class="pane-detail">
@@ -517,14 +518,14 @@
                 <div class="pane-toolbar-right">
                   <div class="search-field">
                     <svg class="icon icon-xs search-field-icon" aria-hidden="true"><use href="#ico-search"></use></svg>
-                    <label for="policies-search-input" class="visually-hidden">문서 코드·규정명 검색</label>
-                    <input id="policies-search-input" type="search" placeholder="문서 코드·규정명 검색" autocomplete="off">
+                    <label for="policies-search-input" class="visually-hidden">현재 페이지 내 규정 검색</label>
+                    <input id="policies-search-input" type="search" placeholder="현재 페이지 검색" autocomplete="off">
                   </div>
-                  <label for="policies-limit-select" class="visually-hidden">조회 건수</label>
-                  <select id="policies-limit-select" name="policies_limit" class="select-compact" aria-label="조회 건수">
-                    <option value="20">20건</option>
+                  <label for="policies-limit-select" class="visually-hidden">페이지당 건수</label>
+                  <select id="policies-limit-select" name="policies_limit" class="select-compact" aria-label="페이지당 건수">
+                    <option value="20" selected>20건</option>
                     <option value="50">50건</option>
-                    <option value="100" selected>100건</option>
+                    <option value="100">100건</option>
                   </select>
                   <button id="policies-new-btn" type="button" class="btn btn-secondary btn-xs">
                     <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-plus"></use></svg>
@@ -558,6 +559,7 @@
                   </tbody>
                 </table>
               </div>
+              <nav id="policies-pagination" class="pagination-bar" aria-label="사내 규정 페이지 이동" hidden></nav>
             </div>
 
             <div class="pane-detail">
@@ -781,6 +783,7 @@
                   </tbody>
                 </table>
               </div>
+              <nav id="sync-pagination" class="pagination-bar sync-pagination-bar" aria-label="동기화 내역 페이지 이동" hidden></nav>
             </div>
 
             <!-- Collapsible Technical System Details -->

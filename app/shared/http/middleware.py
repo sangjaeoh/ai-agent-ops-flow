@@ -34,6 +34,49 @@ DEFAULT_CSP_POLICY = (
     "form-action 'self'"
 )
 DEFAULT_CSP_EXEMPT_PATHS: tuple[str, ...] = ("/docs", "/docs/oauth2-redirect", "/redoc")
+DEFAULT_API_CACHE_PREFIXES: tuple[str, ...] = ("/api/v1/", "/v1/")
+
+
+def _is_csp_exempt(path: str, exempt_paths: tuple[str, ...]) -> bool:
+    if path in exempt_paths:
+        return True
+    return path.startswith(("/docs/", "/redoc/"))
+
+
+def _append_vary_value(existing: str | None, value: str) -> str:
+    if not existing:
+        return value
+    parts = [part.strip() for part in existing.split(",") if part.strip()]
+    if any(part.lower() == value.lower() for part in parts):
+        return existing
+    return ", ".join([*parts, value])
+
+
+def build_fallback_error_headers(
+    path: str,
+    *,
+    trace_id: str,
+    csp_policy: str | None,
+    vary_header: str | None,
+    csp_exempt_paths: tuple[str, ...] = DEFAULT_CSP_EXEMPT_PATHS,
+    api_cache_prefixes: tuple[str, ...] = DEFAULT_API_CACHE_PREFIXES,
+) -> dict[str, str]:
+    headers: dict[str, str] = {
+        "X-Trace-Id": trace_id,
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "no-referrer",
+    }
+    cleaned_csp = csp_policy.strip() if csp_policy else None
+    if cleaned_csp and not _is_csp_exempt(path, csp_exempt_paths):
+        headers["Content-Security-Policy"] = cleaned_csp
+    if path.startswith(api_cache_prefixes):
+        if vary_header:
+            headers["Cache-Control"] = "private, no-store"
+            headers["Vary"] = vary_header
+        else:
+            headers["Cache-Control"] = "no-store"
+    return headers
 
 
 class SecurityHeadersMiddleware:
@@ -43,15 +86,14 @@ class SecurityHeadersMiddleware:
         *,
         csp_policy: str | None = DEFAULT_CSP_POLICY,
         csp_exempt_paths: tuple[str, ...] = DEFAULT_CSP_EXEMPT_PATHS,
+        api_cache_prefixes: tuple[str, ...] = DEFAULT_API_CACHE_PREFIXES,
+        vary_header: str | None = None,
     ) -> None:
         self.app = app
         self._csp_policy = csp_policy.strip() if csp_policy else None
         self._csp_exempt_paths = csp_exempt_paths
-
-    def _is_csp_exempt(self, path: str) -> bool:
-        if path in self._csp_exempt_paths:
-            return True
-        return path.startswith(("/docs/", "/redoc/"))
+        self._api_cache_prefixes = api_cache_prefixes
+        self._vary_header = vary_header.strip() if vary_header else None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -59,7 +101,8 @@ class SecurityHeadersMiddleware:
             return
 
         path = str(scope.get("path", ""))
-        apply_csp = bool(self._csp_policy) and not self._is_csp_exempt(path)
+        apply_csp = bool(self._csp_policy) and not _is_csp_exempt(path, self._csp_exempt_paths)
+        is_api_path = path.startswith(self._api_cache_prefixes)
 
         async def send_with_security_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -72,6 +115,11 @@ class SecurityHeadersMiddleware:
                     mutable_headers["Referrer-Policy"] = "no-referrer"
                 if apply_csp and self._csp_policy is not None and "content-security-policy" not in mutable_headers:
                     mutable_headers["Content-Security-Policy"] = self._csp_policy
+                if is_api_path:
+                    if "cache-control" not in mutable_headers:
+                        mutable_headers["Cache-Control"] = "private, no-store" if self._vary_header else "no-store"
+                    if self._vary_header:
+                        mutable_headers["Vary"] = _append_vary_value(mutable_headers.get("vary"), self._vary_header)
             await send(message)
 
         await self.app(scope, receive, send_with_security_headers)
@@ -94,6 +142,8 @@ class TraceIdMiddleware:
 
         headers = Headers(scope=scope)
         trace_id = resolve_trace_id(headers.get("x-trace-id"))
+        # WHY: ServerErrorMiddleware(500)는 TraceIdMiddleware 바깥에서 실행되므로 state에 사본을 남겨 trace_id 유실을 막는다.
+        scope.setdefault("state", {})["trace_id"] = trace_id
         token = trace_id_var.set(trace_id)
         started = time.perf_counter()
         status_code = 500

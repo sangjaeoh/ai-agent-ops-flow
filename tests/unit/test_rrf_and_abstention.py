@@ -417,8 +417,8 @@ class TestVectorCutoffRowConversionAndSyncStatusAggregation:
         assert resp.serving_counts.active == 9
         assert resp.serving_counts.deleted == 1
         assert resp.serving_counts.none == 0
-        assert len(resp.recent_states) == 1
-        assert resp.recent_states[0].last_error_code == SyncErrorCode.WORKER_ERROR
+        assert len(resp.items) == 1
+        assert resp.items[0].last_error_code == SyncErrorCode.WORKER_ERROR
 
 
 class TestLiteLLMReranker:

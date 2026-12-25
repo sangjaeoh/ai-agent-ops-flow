@@ -4,7 +4,7 @@ import httpx
 from pydantic import ValidationError
 
 from app.shared.contracts.enums import SearchMode
-from app.shared.contracts.retrieval import KnowledgeSyncStatusResponse, SearchResponse
+from app.shared.contracts.retrieval import KnowledgeSyncStatusResponse, SearchResponse, SyncStatusFilter
 from app.shared.runtime.logging import trace_id_var
 
 
@@ -105,13 +105,19 @@ class RetrievalClient:
     ) -> SearchResponse:
         return await self._execute_search(query, top_k=top_k, mode=mode)
 
-    async def get_sync_status(self, *, limit: int = 20) -> KnowledgeSyncStatusResponse:
+    async def get_sync_status(
+        self,
+        *,
+        status_filter: SyncStatusFilter = "all",
+        page: int = 1,
+        size: int = 20,
+    ) -> KnowledgeSyncStatusResponse:
         url = self._url("/v1/sync-status")
         client = self._get_client()
         try:
             response = await client.get(
                 url,
-                params={"limit": limit},
+                params={"status": status_filter, "page": page, "size": size},
                 headers=self._build_headers(),
                 timeout=self._sync_status_timeout,
             )

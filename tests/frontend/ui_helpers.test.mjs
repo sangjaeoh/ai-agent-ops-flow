@@ -4,6 +4,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { extractApiError } from "../../app/static/js/api.js";
+import { buildPaginationNumbers } from "../../app/static/js/components/pagination.js";
 import {
   formatActorRoleLabel,
   formatHitlArgEntry,
@@ -231,4 +233,41 @@ test("formatSyncRowState renders all 6 serving/attempt status matrix rows", () =
     }),
     { label: "삭제 상태 · v3 재반영 중단", tone: "danger", isIssue: true }
   );
+});
+
+test("buildPaginationNumbers generates compact page slots with ellipses", () => {
+  assert.deepEqual(buildPaginationNumbers(1, 0), []);
+  assert.deepEqual(buildPaginationNumbers(1, 1), [1]);
+  assert.deepEqual(buildPaginationNumbers(3, 5), [1, 2, 3, 4, 5]);
+  assert.deepEqual(buildPaginationNumbers(1, 10), [1, 2, "ellipsis", 10]);
+  assert.deepEqual(buildPaginationNumbers(5, 10), [1, "ellipsis", 4, 5, 6, "ellipsis", 10]);
+  assert.deepEqual(buildPaginationNumbers(10, 10), [1, "ellipsis", 9, 10]);
+});
+
+test("extractApiError parses RFC 9457 Problem Details including trace_id and errors array", async () => {
+  const response = new Response(
+    JSON.stringify({
+      type: "urn:ops-flow:error:validation_error",
+      title: "Validation Failed",
+      status: 422,
+      code: "validation_error",
+      detail: "body.title: title must not be blank",
+      instance: "/api/v1/posts",
+      trace_id: "0123456789abcdef0123456789abcdef",
+      errors: [{ field: "body.title", reason: "value_error", message: "title must not be blank" }],
+    }),
+    {
+      status: 422,
+      headers: {
+        "Content-Type": "application/problem+json",
+        "X-Trace-Id": "0123456789abcdef0123456789abcdef",
+      },
+    }
+  );
+  const err = await extractApiError(response);
+  assert.equal(err.status, 422);
+  assert.equal(err.code, "validation_error");
+  assert.equal(err.traceId, "0123456789abcdef0123456789abcdef");
+  assert.equal(err.errors.length, 1);
+  assert.equal(err.errors[0].field, "body.title");
 });

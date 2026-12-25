@@ -104,7 +104,7 @@ def create_app(
     application.dependency_overrides[get_ops_settings] = lambda: runtime.settings
 
     register_error_handlers(application)
-    application.add_middleware(SecurityHeadersMiddleware)
+    application.add_middleware(SecurityHeadersMiddleware, vary_header="X-User-Id")
     application.add_middleware(TraceIdMiddleware, on_request_complete=_on_request_complete)
     application.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
