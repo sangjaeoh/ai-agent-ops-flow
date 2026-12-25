@@ -82,7 +82,7 @@ make seed
 
 | 서비스 | 주소 | 주요 경로 |
 | :--- | :--- | :--- |
-| **Web 콘솔 & BFF (Next.js)** | `http://127.0.0.1:3000` | `/chat`, `/posts`, `/policies`, `/sync`, `/docs`, `/api/web-health` |
+| **Next.js 웹 콘솔 & BFF** | `http://127.0.0.1:3000` | `/chat`, `/posts`, `/policies`, `/sync`, `/docs`, `/api/web-health` |
 | **Ops API** | `http://127.0.0.1:8000` | `/api/v1/*`, `/docs`, `/health`, `/ready`, `/metrics` |
 | **FastMCP 도구 서버** | `http://127.0.0.1:8001` | `/mcp`, `/health`, `/ready` |
 | **내부 검색 서비스** | `http://127.0.0.1:8002` | `/v1/search`, `/v1/sync-status`, `/health`, `/ready` |
@@ -220,7 +220,7 @@ make lock-check && make check
 make build-frontend && make smoke-frontend
 
 # 인프라 3종 기동 후 통합 테스트 실행 (ops_flow_test DB 분리, GEMINI_API_KEY 불필요)
-docker compose up -d --build --wait postgres redis rabbitmq
+docker compose up -d --wait postgres redis rabbitmq
 make test-int
 ```
 
@@ -243,4 +243,5 @@ uv run --frozen --all-packages python tools/eval_benchmark.py
 | [docs/coding-conventions.md](docs/coding-conventions.md) | 트랜잭션 소유권, Fail-Closed와 무재시도, 구조화 로깅, 타입과 CSP 규칙 |
 | [docs/comment-conventions.md](docs/comment-conventions.md) | 주석과 Docstring 작성 기준, 코드와 문서 동기화 원칙 |
 | [docs/verification-and-review.md](docs/verification-and-review.md) | 착수 전 변경 브리프, 3계층 테스트 원칙, 고위험 변경 적대적 리뷰 절차 |
+| [docs/adversarial-review.md](docs/adversarial-review.md) | 독립 적대적 코드 리뷰 기준, 7대 점검 축, 출력 형식 |
 | [AGENTS.md](AGENTS.md) | AI 코딩 에이전트 불변 경계와 문서 라우팅 맵 |
