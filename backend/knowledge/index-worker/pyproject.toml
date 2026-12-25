@@ -1,0 +1,13 @@
+[project]
+name = "knowledge-index-worker"
+version = "0.1.0"
+description = "RabbitMQ consumer worker for chunking, Kiwi tokenization, and halfvec embedding indexing."
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "shared[broker]",
+    "knowledge-common",
+]
+
+[build-system]
+requires = ["uv_build>=0.11,<1"]
+build-backend = "uv_build"

@@ -1,8 +1,3 @@
-x-app-image: &app-image
-  image: ai-agent-ops-flow-app:local
-  build:
-    context: .
-
 x-worker-healthcheck: &worker-healthcheck
   test:
     [
@@ -19,7 +14,7 @@ x-worker-healthcheck: &worker-healthcheck
 services:
   postgres:
     build:
-      context: ./docker/postgres
+      context: ./infra/postgres
     ports:
       - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
     mem_limit: 512m
@@ -33,8 +28,8 @@ services:
       MCP_RO_PASSWORD: ${MCP_RO_PASSWORD:-mcp_ro_pass}
     volumes:
       - pg_data:/var/lib/postgresql/data
-      - ./docker/postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
-      - ./docker/postgres/01-init-roles.sh:/docker-entrypoint-initdb.d/01-init-roles.sh:ro
+      - ./infra/postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./infra/postgres/01-init-roles.sh:/docker-entrypoint-initdb.d/01-init-roles.sh:ro
     command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-ops_flow}"]
@@ -74,7 +69,7 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-ops_flow_pass}
       RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_DEFAULT_VHOST:-ops_flow}
     volumes:
-      - ./docker/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./infra/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 5s
@@ -91,7 +86,7 @@ services:
       redis:
         condition: service_healthy
     volumes:
-      - ./docker/litellm/${LITELLM_CONFIG_FILE:-litellm_config.yaml}:/app/config.yaml:ro
+      - ./infra/litellm/${LITELLM_CONFIG_FILE:-litellm_config.yaml}:/app/config.yaml:ro
     environment:
       MALLOC_ARENA_MAX: "2"
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-dev-litellm-master-key}
@@ -155,8 +150,10 @@ services:
       start_period: 60s
 
   migration:
-    <<: *app-image
-    command: ["python", "-m", "migrations.runner"]
+    build:
+      context: .
+      dockerfile: infra/docker/python.Dockerfile
+      target: db-migrations
     restart: "no"
     depends_on:
       postgres:
@@ -167,8 +164,11 @@ services:
       LOG_FORMAT: ${LOG_FORMAT:-json}
       MIGRATION_DB_DSN: ${DOCKER_MIGRATION_DB_DSN:-postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ops_flow}}
 
-  api:
-    <<: *app-image
+  ops-api:
+    build:
+      context: .
+      dockerfile: infra/docker/python.Dockerfile
+      target: ops-api
     ports:
       - "${API_BIND_ADDR:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"
     stop_grace_period: 90s
@@ -180,7 +180,7 @@ services:
         condition: service_healthy
       migration:
         condition: service_completed_successfully
-      mcp-server:
+      ops-mcp:
         condition: service_healthy
     environment:
       APP_ENV: ${APP_ENV:-local}
@@ -195,7 +195,7 @@ services:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-dev-litellm-master-key}
       LLM_CHAT_ALIAS: ${LLM_CHAT_ALIAS:-ops-chat}
       LLM_READ_TIMEOUT_SEC: ${LLM_READ_TIMEOUT_SEC:-45.0}
-      RETRIEVAL_SERVICE_URL: ${DOCKER_RETRIEVAL_SERVICE_URL:-http://retrieval-service:8002}
+      RETRIEVAL_SERVICE_URL: ${DOCKER_RETRIEVAL_SERVICE_URL:-http://knowledge-api:8002}
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev-internal-token}
       MAX_ITERATIONS: ${MAX_ITERATIONS:-3}
       CHAT_HISTORY_WINDOW_TURNS: ${CHAT_HISTORY_WINDOW_TURNS:-8}
@@ -204,7 +204,7 @@ services:
       LAME_DUCK_TIMEOUT_SEC: ${LAME_DUCK_TIMEOUT_SEC:-5}
       SSE_DRAIN_TIMEOUT_SEC: ${SSE_DRAIN_TIMEOUT_SEC:-55}
       MCP_ENABLED: ${MCP_ENABLED:-true}
-      MCP_SERVER_URL: ${DOCKER_MCP_SERVER_URL:-http://mcp-server:8001/mcp}
+      MCP_SERVER_URL: ${DOCKER_MCP_SERVER_URL:-http://ops-mcp:8001/mcp}
       MCP_API_TOKEN: ${MCP_API_TOKEN:-dev-mcp-secret}
       DEFAULT_USER_ID: ${DEFAULT_USER_ID-EMP-001}
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
@@ -219,16 +219,16 @@ services:
 
   web:
     build:
-      context: ./web
+      context: ./frontend/web
     ports:
       - "${WEB_BIND_ADDR:-127.0.0.1}:${WEB_HOST_PORT:-3000}:3000"
     stop_grace_period: 90s
     mem_limit: 384m
     depends_on:
-      api:
+      ops-api:
         condition: service_healthy
     environment:
-      API_INTERNAL_URL: ${DOCKER_API_INTERNAL_URL:-http://api:8000}
+      API_INTERNAL_URL: ${DOCKER_API_INTERNAL_URL:-http://ops-api:8000}
     healthcheck:
       test: ["CMD-SHELL", "wget -q -T 3 -O /dev/null http://127.0.0.1:3000/api/web-health || exit 1"]
       interval: 10s
@@ -236,9 +236,9 @@ services:
       retries: 5
       start_period: 15s
 
-  mcp-server:
+  ops-mcp:
     build:
-      context: ./mcp_server
+      context: ./backend/ops/mcp
     ports:
       - "127.0.0.1:${MCP_HOST_PORT:-8001}:8001"
     stop_grace_period: 15s
@@ -265,9 +265,11 @@ services:
       retries: 5
       start_period: 10s
 
-  outbox-relay:
-    <<: *app-image
-    command: ["python", "-m", "app.ops.worker.main"]
+  outbox-publisher:
+    build:
+      context: .
+      dockerfile: infra/docker/python.Dockerfile
+      target: outbox-publisher
     stop_grace_period: 15s
     mem_limit: 256m
     depends_on:
@@ -295,9 +297,11 @@ services:
     healthcheck:
       <<: *worker-healthcheck
 
-  rag-worker:
-    <<: *app-image
-    command: ["python", "-m", "app.knowledge.worker.main"]
+  index-worker:
+    build:
+      context: .
+      dockerfile: infra/docker/python.Dockerfile
+      target: index-worker
     stop_grace_period: 40s
     mem_limit: 768m
     depends_on:
@@ -332,9 +336,11 @@ services:
       <<: *worker-healthcheck
       start_period: 15s
 
-  retrieval-service:
-    <<: *app-image
-    command: ["python", "-m", "app.knowledge.api.main"]
+  knowledge-api:
+    build:
+      context: .
+      dockerfile: infra/docker/python.Dockerfile
+      target: knowledge-api
     ports:
       - "127.0.0.1:${RETRIEVAL_HOST_PORT:-8002}:8002"
     stop_grace_period: 20s

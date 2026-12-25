@@ -16,8 +16,8 @@ from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResu
 from langchain_core.runnables import RunnableLambda
 from pydantic import Field
 
-from app.shared.contracts.enums import SearchMode
-from app.shared.contracts.retrieval import SearchResponse
+from shared.contracts.enums import SearchMode
+from shared.contracts.retrieval import SearchResponse
 
 EMBEDDING_DIMENSION = 1024
 _FEATURE_WORD_RE = re.compile(r"[A-Za-z0-9가-힣-]+")
@@ -498,7 +498,7 @@ class FakeReranker:
 
     def _default_score(self, query: str, doc: str) -> float:
         # Lazy import avoids polluting sys.modules with kiwipiepy during non-NLP tests.
-        from app.knowledge.common.tokenizer import extract_tokens
+        from knowledge_common.tokenizer import extract_tokens
 
         q_tokens = {t.lower() for t in extract_tokens(query) if len(t) >= 2}
         if not q_tokens:

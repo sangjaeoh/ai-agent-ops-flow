@@ -11,19 +11,18 @@ import pytest
 from psycopg import errors
 from sqlalchemy import text as sa_text
 
-from app.knowledge.api.main import create_retrieval_app
-from app.knowledge.common.config import RetrievalSettings
-from app.knowledge.common.ml_client import MLServiceUnavailableError
-from app.ops.api.infra.retrieval_client import RetrievalClient
-from app.ops.api.main import create_app
-from app.ops.worker.repository import claim_outbox_batch, release_claimed_rows
-from app.ops.worker.service import OutboxRelay
-from app.shared.broker.protocol import QUEUE_DELETE, QUEUE_UPSERT
-from app.shared.broker.rabbitmq import RabbitMQEventConsumer, RabbitMQEventPublisher
-from app.shared.contracts.ids import new_uuidv7
-from app.shared.db.pool import create_knowledge_pool, create_ops_pool
-from app.shared.db.sqlalchemy import create_async_pg_engine, create_session_factory
-from scripts.seed_data import wait_for_sync_completion
+from knowledge_api.main import create_retrieval_app
+from knowledge_common.config import RetrievalSettings
+from knowledge_common.ml_client import MLServiceUnavailableError
+from ops_api.infra.retrieval_client import RetrievalClient
+from ops_api.main import create_app
+from ops_outbox_publisher.repository import claim_outbox_batch, release_claimed_rows
+from ops_outbox_publisher.service import OutboxRelay
+from shared.broker.protocol import QUEUE_DELETE, QUEUE_UPSERT
+from shared.broker.rabbitmq import RabbitMQEventConsumer, RabbitMQEventPublisher
+from shared.contracts.ids import new_uuidv7
+from shared.db.pool import create_knowledge_pool, create_ops_pool
+from shared.db.sqlalchemy import create_async_pg_engine, create_session_factory
 from tests.helpers import FakeEmbeddings, FakeReranker
 from tests.integration.helpers import (
     INTERNAL_AUTH_HEADERS,
@@ -37,6 +36,7 @@ from tests.integration.helpers import (
     seed_standard_identities,
     wait_until,
 )
+from tools.seed_data import wait_for_sync_completion
 
 
 @pytest.mark.asyncio
@@ -173,7 +173,7 @@ async def test_directory_rbac_departments_policies_concurrency_and_outbox_cte(
             assert put_bad_dept.json()["code"] == "invalid_department"
 
             # Policies: deterministic concurrent first-create race -> one 201 and one 409 version_conflict
-            from app.ops.api.policies import service as policies_service
+            from ops_api.policies import service as policies_service
 
             orig_bump_policy = policies_service.bump_existing_policy_version
             race_arrived = 0
@@ -375,7 +375,7 @@ async def test_e2e_crud_outbox_relay_rabbitmq_worker_retrieval_within_5s(
     clean_rabbitmq_test_vhost: str,
 ) -> None:
     del migrated_test_db
-    from app.knowledge.worker.service import KnowledgeIndexer
+    from knowledge_index_worker.service import KnowledgeIndexer
 
     await seed_standard_identities(ops_test_db_dsn)
     embeddings = FakeEmbeddings()
@@ -1104,7 +1104,7 @@ async def test_post_update_lock_reduction_nonblocking_and_deterministic_races(
 ) -> None:
     """게시글 PUT의 FOR UPDATE 제거 후 실패 요청 무락 거절과 PUT-PUT/PUT-DELETE 양방향 경합 정합을 검증한다."""
     del migrated_test_db
-    from app.ops.api.posts import service as posts_service
+    from ops_api.posts import service as posts_service
 
     await seed_standard_identities(ops_test_db_dsn)
     ops_app = create_app(
@@ -1318,7 +1318,7 @@ async def test_policy_lock_reduction_nonblocking_delete_and_bidirectional_races(
 ) -> None:
     """규정 비활성 행 무락 DELETE(404)와 POST-DELETE 양방향 EPQ·아웃박스 워터마크·조회 정합을 검증한다."""
     del migrated_test_db
-    from app.ops.api.policies import service as policies_service
+    from ops_api.policies import service as policies_service
 
     await seed_standard_identities(ops_test_db_dsn)
     ops_app = create_app(

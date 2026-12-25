@@ -14,17 +14,17 @@ import aio_pika
 import httpx
 import pytest
 
-from app.knowledge.api.main import create_retrieval_app
-from app.knowledge.common.config import KnowledgeWorkerSettings, validate_worker_settings
-from app.knowledge.common.ml_client import MLServiceUnavailableError
-from app.knowledge.worker.service import KnowledgeIndexer
-from app.ops.api.infra.retrieval_client import RetrievalClient
-from app.ops.api.main import create_app
-from app.ops.api.rag.repository import get_ops_outbox_summary
-from app.ops.common.config import RelaySettings
-from app.ops.worker.main import run_relay
-from app.ops.worker.service import OutboxRelay
-from app.shared.broker.protocol import (
+from knowledge_api.main import create_retrieval_app
+from knowledge_common.config import KnowledgeWorkerSettings, validate_worker_settings
+from knowledge_common.ml_client import MLServiceUnavailableError
+from knowledge_index_worker.service import KnowledgeIndexer
+from ops_api.infra.retrieval_client import RetrievalClient
+from ops_api.main import create_app
+from ops_api.rag.repository import get_ops_outbox_summary
+from ops_common.config import RelaySettings
+from ops_outbox_publisher.main import run_relay
+from ops_outbox_publisher.service import OutboxRelay
+from shared.broker.protocol import (
     DELETE_RETRY_TTL_MS,
     DELIVERY_LIMIT,
     EXCHANGE_KNOWLEDGE_EVENTS,
@@ -38,19 +38,19 @@ from app.shared.broker.protocol import (
     NonRetryableConsumerError,
     RetryableConsumerError,
 )
-from app.shared.broker.rabbitmq import RabbitMQEventConsumer, RabbitMQEventPublisher, declare_knowledge_topology
-from app.shared.contracts.content import compute_content_hash
-from app.shared.contracts.events import (
+from shared.broker.rabbitmq import RabbitMQEventConsumer, RabbitMQEventPublisher, declare_knowledge_topology
+from shared.contracts.content import compute_content_hash
+from shared.contracts.events import (
     MAX_EVENT_PAYLOAD_BYTES,
     EventMetadata,
     EventPayload,
     KnowledgeSyncEvent,
     serialize_event_checked,
 )
-from app.shared.contracts.ids import new_uuidv7
-from app.shared.db.pool import create_knowledge_pool, create_ops_pool
-from app.shared.db.sqlalchemy import create_async_pg_engine, create_session_factory
-from app.shared.runtime.logging import trace_id_var
+from shared.contracts.ids import new_uuidv7
+from shared.db.pool import create_knowledge_pool, create_ops_pool
+from shared.db.sqlalchemy import create_async_pg_engine, create_session_factory
+from shared.runtime.logging import trace_id_var
 from tests.helpers import FakeEmbeddings, FakeReranker
 from tests.integration.helpers import (
     INTERNAL_TOKEN,

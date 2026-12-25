@@ -6,24 +6,24 @@ import pytest
 from psycopg import OperationalError as PsycopgOperationalError
 from sqlalchemy.exc import OperationalError as SQLAlchemyOperationalError
 
-from app.knowledge.common.ml_client import MLServiceUnavailableError
-from app.knowledge.worker.repository import (
+from knowledge_common.ml_client import MLServiceUnavailableError
+from knowledge_index_worker.repository import (
     FailureAttemptUpdate,
     decide_failure_attempt_update,
     is_stale_for_serving,
 )
-from app.knowledge.worker.service import (
+from knowledge_index_worker.service import (
     build_canonical_document,
     classify_indexing_error,
 )
-from app.ops.worker.repository import ClaimedOutboxRow
-from app.ops.worker.service import (
+from ops_outbox_publisher.repository import ClaimedOutboxRow
+from ops_outbox_publisher.service import (
     MAX_OUTBOX_ERROR_CHARS,
     build_sync_event_from_outbox,
     compute_exponential_backoff,
     decide_outbox_publish_failure,
 )
-from app.shared.broker.protocol import (
+from shared.broker.protocol import (
     QUEUE_DELETE,
     QUEUE_DELETE_RETRY,
     QUEUE_DLQ,
@@ -34,17 +34,17 @@ from app.shared.broker.protocol import (
     RequeueMessageError,
     RetryableConsumerError,
 )
-from app.shared.broker.rabbitmq import (
+from shared.broker.rabbitmq import (
     ConsumerRequeueDecision,
     ConsumerRouteDecision,
     _decode_header_str,
     _parse_retry_count,
     decide_consumer_failure_action,
 )
-from app.shared.contracts.content import compute_content_hash
-from app.shared.contracts.enums import OpType, SourceType, SyncErrorCode, SyncStatus
-from app.shared.contracts.events import EventMetadata, EventPayload, KnowledgeSyncEvent
-from app.shared.contracts.ids import new_uuidv7
+from shared.contracts.content import compute_content_hash
+from shared.contracts.enums import OpType, SourceType, SyncErrorCode, SyncStatus
+from shared.contracts.events import EventMetadata, EventPayload, KnowledgeSyncEvent
+from shared.contracts.ids import new_uuidv7
 
 
 class TestKnowledgeWorkerSyncRules:

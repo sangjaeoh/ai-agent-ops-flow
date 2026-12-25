@@ -17,9 +17,9 @@ from langfuse import Langfuse
 from langfuse.langchain import CallbackHandler
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from app.ops.api.chat.agent.graph import build_ops_graph
-from app.ops.api.chat.agent.state import AgentContext
-from app.ops.api.infra.llm import (
+from ops_api.chat.agent.graph import build_ops_graph
+from ops_api.chat.agent.state import AgentContext
+from ops_api.infra.llm import (
     LITELLM_MODEL_METADATA_KEY,
     LLMConfigurationError,
     ModelRouter,
@@ -28,13 +28,13 @@ from app.ops.api.infra.llm import (
     _on_litellm_request,
     _on_litellm_response,
 )
-from app.ops.api.infra.observability import (
+from ops_api.infra.observability import (
     LiteLLMAwareCallbackHandler,
     ObservabilityManager,
     normalize_model_name,
 )
-from app.ops.common.config import OpsSettings
-from app.shared.runtime.logging import trace_id_var
+from ops_common.config import OpsSettings
+from shared.runtime.logging import trace_id_var
 from tests.helpers import FakeStreamingChatModel
 
 
@@ -284,8 +284,8 @@ class TestChatOpenAISdkGuardsAndYamlConfig:
 
     def test_litellm_config_enforces_ops_chat_fallbacks_drop_params_and_ml_zero_retry(self) -> None:
         root = Path(__file__).resolve().parents[2]
-        assert not (root / "docker" / "litellm" / "litellm_config.test.yaml").exists()
-        config_text = (root / "docker" / "litellm" / "litellm_config.yaml").read_text(encoding="utf-8")
+        assert not (root / "infra" / "litellm" / "litellm_config.test.yaml").exists()
+        config_text = (root / "infra" / "litellm" / "litellm_config.yaml").read_text(encoding="utf-8")
         compose_text = (root / "docker-compose.yml").read_text(encoding="utf-8")
         env_text = (root / ".env.example").read_text(encoding="utf-8")
         for filename, text in (

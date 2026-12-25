@@ -1,0 +1,13 @@
+[project]
+name = "knowledge-api"
+version = "0.1.0"
+description = "2-channel hybrid RRF retrieval and Cross-Encoder reranking API for the knowledge domain."
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "shared[http]",
+    "knowledge-common",
+]
+
+[build-system]
+requires = ["uv_build>=0.11,<1"]
+build-backend = "uv_build"

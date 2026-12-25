@@ -8,11 +8,11 @@ import pytest
 from fastapi import FastAPI
 from pydantic import ValidationError
 
-from app.knowledge.api.main import create_retrieval_app
-from app.knowledge.common.config import RetrievalSettings
-from app.ops.api.chat.schemas import ChatHistoryCursorRequest, ChatResumeRequest, ChatStreamRequest
-from app.ops.api.core.auth import get_current_user
-from app.ops.api.core.cursor import (
+from knowledge_api.main import create_retrieval_app
+from knowledge_common.config import RetrievalSettings
+from ops_api.chat.schemas import ChatHistoryCursorRequest, ChatResumeRequest, ChatStreamRequest
+from ops_api.core.auth import get_current_user
+from ops_api.core.cursor import (
     MAX_CURSOR_LENGTH,
     InvalidCursorError,
     decode_cursor,
@@ -21,16 +21,16 @@ from app.ops.api.core.cursor import (
     encode_cursor,
     encode_timestamp_uuid_cursor,
 )
-from app.ops.api.domain.identity import ActorRole, CurrentUser, EmploymentStatus
-from app.ops.api.main import create_app
-from app.ops.api.policies.schemas import PolicyCreateRequest, PolicyPageResponse, PolicyResponse
-from app.ops.api.posts.schemas import PostCreateRequest, PostListRequest, PostPageResponse, PostResponse
-from app.ops.common.config import OpsSettings
-from app.shared.contracts.ids import new_uuidv7
-from app.shared.contracts.retrieval import KnowledgeSyncStatusResponse, SearchRequest, SyncStatusRequest
-from app.shared.http.errors import register_common_error_handlers
-from app.shared.http.middleware import SecurityHeadersMiddleware, TraceIdMiddleware
-from app.shared.http.schemas import (
+from ops_api.domain.identity import ActorRole, CurrentUser, EmploymentStatus
+from ops_api.main import create_app
+from ops_api.policies.schemas import PolicyCreateRequest, PolicyPageResponse, PolicyResponse
+from ops_api.posts.schemas import PostCreateRequest, PostListRequest, PostPageResponse, PostResponse
+from ops_common.config import OpsSettings
+from shared.contracts.ids import new_uuidv7
+from shared.contracts.retrieval import KnowledgeSyncStatusResponse, SearchRequest, SyncStatusRequest
+from shared.http.errors import register_common_error_handlers
+from shared.http.middleware import SecurityHeadersMiddleware, TraceIdMiddleware
+from shared.http.schemas import (
     PROBLEM_JSON_MEDIA_TYPE,
     BaseRequest,
     BaseResponse,
@@ -99,14 +99,11 @@ class TestApiContractValidationAndCursor:
         from pydantic import BaseModel
 
         repo_root = Path(__file__).resolve().parents[2]
-        schema_modules = [
-            "app.shared.contracts.retrieval",
-            *(
-                ".".join(path.relative_to(repo_root).with_suffix("").parts)
-                for path in sorted((repo_root / "app").rglob("schemas.py"))
-                if path.relative_to(repo_root).as_posix() != "app/shared/http/schemas.py"
-            ),
-        ]
+        schema_modules = ["shared.contracts.retrieval"]
+        for src_rel in ("backend/ops/api/src", "backend/knowledge/api/src"):
+            src_root = repo_root / src_rel
+            for path in sorted(src_root.rglob("schemas.py")):
+                schema_modules.append(".".join(path.relative_to(src_root).with_suffix("").parts))
         for mod_name in schema_modules:
             mod = importlib.import_module(mod_name)
             for cls_name, cls_obj in inspect.getmembers(mod, inspect.isclass):

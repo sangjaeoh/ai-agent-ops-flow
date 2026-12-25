@@ -11,19 +11,19 @@ import httpx
 import pytest
 from langchain_core.messages import AIMessageChunk
 
-from app.knowledge.api.core.runtime import RetrievalRuntime
-from app.knowledge.common.config import RetrievalSettings
-from app.ops.api.core import runtime as ops_runtime_module
-from app.ops.api.core.auth import get_current_user
-from app.ops.api.core.runtime import OpsRuntime, run_bounded_obs_shutdown
-from app.ops.api.domain.identity import ActorRole, CurrentUser, EmploymentStatus
-from app.ops.api.infra.llm import ModelRouter
-from app.ops.api.main import create_app
-from app.ops.api.server import DrainingUvicornServer, create_server
-from app.ops.common.config import OpsSettings
-from app.shared.contracts.ids import new_uuidv7
-from app.shared.db.pool import check_db_health
-from app.shared.http.errors import ApiError
+from knowledge_api.core.runtime import RetrievalRuntime
+from knowledge_common.config import RetrievalSettings
+from ops_api.core import runtime as ops_runtime_module
+from ops_api.core.auth import get_current_user
+from ops_api.core.runtime import OpsRuntime, run_bounded_obs_shutdown
+from ops_api.domain.identity import ActorRole, CurrentUser, EmploymentStatus
+from ops_api.infra.llm import ModelRouter
+from ops_api.main import create_app
+from ops_api.server import DrainingUvicornServer, create_server
+from ops_common.config import OpsSettings
+from shared.contracts.ids import new_uuidv7
+from shared.db.pool import check_db_health
+from shared.http.errors import ApiError
 from tests.helpers import FakeStreamingChatModel, parse_sse_events
 
 

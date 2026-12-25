@@ -39,7 +39,7 @@
 | **일반 페이지네이션** | `PageResponse[T]` | `items`, `page`, `size`, `total_items`, `total_pages`, `has_next`, `has_prev` | `GET /api/v1/posts`, `GET /api/v1/policies`, `GET /api/v1/rag/sync-status`, `GET /v1/sync-status` |
 | **커서 페이지네이션** | `CursorPageResponse[T]` | `items`, `next_cursor`, `has_more` | `GET /api/v1/chat/threads`, `GET /api/v1/chat/history/{thread_id}` |
 
-- **커서 토큰 규격 (`app/ops/api/core/cursor.py`)**: `<base64url(canonical_json)>.<base64url(hmac_sha256[:16])>` (ASCII, 최대 512자, 스코프 바인딩 포함). 빈 문자열·길이 초과·서명/스코프 불일치는 모두 `400 invalid_cursor`로 거부합니다.
+- **커서 토큰 규격 (`backend/ops/api/src/ops_api/core/cursor.py`)**: `<base64url(canonical_json)>.<base64url(hmac_sha256[:16])>` (ASCII, 최대 512자, 스코프 바인딩 포함). 빈 문자열·길이 초과·서명/스코프 불일치는 모두 `400 invalid_cursor`로 거부합니다.
 
 ---
 

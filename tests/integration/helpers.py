@@ -9,10 +9,10 @@ from uuid import UUID
 
 import psycopg
 
-from app.knowledge.common.config import RetrievalSettings
-from app.ops.common.config import OpsSettings
-from app.shared.broker.rabbitmq import declare_knowledge_topology
-from app.shared.contracts.ids import new_uuidv7
+from knowledge_common.config import RetrievalSettings
+from ops_common.config import OpsSettings
+from shared.broker.rabbitmq import declare_knowledge_topology
+from shared.contracts.ids import new_uuidv7
 
 OPERATOR_HEADERS = {"X-User-Id": "EMP-002"}
 MEMBER_HEADERS = {"X-User-Id": "EMP-001"}

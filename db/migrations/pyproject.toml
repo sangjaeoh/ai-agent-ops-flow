@@ -1,0 +1,16 @@
+[project]
+name = "db-migrations"
+version = "0.1.0"
+description = "One-shot Alembic schema, LangGraph checkpointer, and 3-role GRANT migration runner."
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "shared",
+    "ops-common",
+    "alembic>=1.14,<2",
+    "langgraph-checkpoint-postgres>=3.2.1,<4",
+    "psycopg[binary]>=3.3.4,<4",
+]
+
+[build-system]
+requires = ["uv_build>=0.11,<1"]
+build-backend = "uv_build"

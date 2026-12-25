@@ -9,10 +9,10 @@ from uuid import UUID
 
 import pytest
 
-from app.shared.contracts.enums import RetrievalSignal, SearchMode, SourceType
-from app.shared.contracts.ids import new_uuidv7
-from app.shared.contracts.retrieval import SearchItem, SearchResponse
-from scripts.eval_benchmark import (
+from shared.contracts.enums import RetrievalSignal, SearchMode, SourceType
+from shared.contracts.ids import new_uuidv7
+from shared.contracts.retrieval import SearchItem, SearchResponse
+from tools.eval_benchmark import (
     DEFAULT_GOLDEN_SET_PATH,
     DEFAULT_SEED_POSTS_PATH,
     HYBRID_HIT_AT_5_MIN_RATE,
@@ -121,8 +121,9 @@ class TestRagEvalBenchmark:
 
         monkeypatch.delenv("RETRIEVAL_SERVICE_URL", raising=False)
         monkeypatch.setenv("RETRIEVAL_HOST_PORT", "8012")
-        s = _BenchmarkEnvSettings(_env_file=None, retrieval_service_url="http://retrieval-service:8002")
+        s = _BenchmarkEnvSettings(_env_file=None, retrieval_service_url="http://knowledge-api:8002")
         assert resolve_retrieval_url(s) == "http://localhost:8012"
+        assert resolve_retrieval_url(s, retrieval_url_override="http://knowledge-api:9002") == "http://localhost:9002"
         assert (
             resolve_retrieval_url(s, retrieval_url_override="http://retrieval-service:9002") == "http://localhost:9002"
         )
@@ -200,7 +201,7 @@ class TestRagEvalBenchmark:
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        from scripts.eval import retrieval as retrieval_mod
+        from tools.eval import retrieval as retrieval_mod
 
         queries = load_golden_set(DEFAULT_GOLDEN_SET_PATH)
         alias_to_uuid, uuid_to_alias, uuid_to_title = load_post_alias_maps(DEFAULT_SEED_POSTS_PATH)
@@ -297,7 +298,7 @@ class TestRagEvalBenchmark:
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        from scripts.eval import retrieval as retrieval_mod
+        from tools.eval import retrieval as retrieval_mod
 
         queries = load_golden_set(DEFAULT_GOLDEN_SET_PATH)
         alias_to_uuid, _, _ = load_post_alias_maps(DEFAULT_SEED_POSTS_PATH)

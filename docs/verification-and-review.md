@@ -19,9 +19,9 @@
 
 | 디렉터리 | 검증 대상 | 핵심 원칙 |
 | :--- | :--- | :--- |
-| `tests/unit/` | 도메인 로직, 아키텍처 격리·일관성 AST, 계약·인증·보안 가드레일 | 외부 인프라 없이 고속 실행. **`skip`·`skipif`·`xfail` 전면 금지** |
+| `backend/.../tests/`, `tests/unit/` | 패키지 단위 로직, 아키텍처 격리·일관성 AST, 계약·인증·보안 가드레일 (`backend/ops/mcp/tests/`는 독립 `.venv` 실행) | 외부 인프라 없이 고속 실행. **`skip`·`skipif`·`xfail` 전면 금지** |
 | `tests/integration/` | 실제 DB·캐시·브로커·MCP 서버 기반 권한·락·아웃박스·HITL·SSRF E2E | 실제 인프라 계약 검증. 유료 외부 API·장애 주입만 전용 마커로 분리 |
-| `web/tests/` | 정적 CSP/XSS·계층 경계, BFF 프록시 화이트리스트, SSE/Markdown 파서, 컴포넌트·상태·스탠드얼론 스모크 | Vitest + `smoke-standalone.mjs` (`make test-frontend`, `make smoke-frontend`) |
+| `frontend/web/tests/` | 정적 CSP/XSS·계층 경계, BFF 프록시 화이트리스트, SSE/Markdown 파서, 컴포넌트·상태·스탠드얼론 스모크 | Vitest + `smoke-standalone.mjs` (`make test-frontend`, `make smoke-frontend`) |
 
 - **격리와 Fail-Closed**: 공통 테스트 설정은 서비스 격리가 오염되지 않게 앱 모듈을 지연 import합니다. 독립 가상환경 같은 필수 전제가 빠져 있으면 조용히 넘기지 않고 실패시킵니다.
 - **헬퍼 분리**: 외부 의존성이 없는 테스트 더블은 단위 영역에, 실제 인프라 제어 헬퍼는 통합 영역에 둡니다.

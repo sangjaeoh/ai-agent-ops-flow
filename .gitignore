@@ -35,8 +35,8 @@ Thumbs.db
 **/.claude/settings.local.json
 
 # Next.js frontend artifacts
-web/node_modules/
-web/.next/
-web/out/
-web/coverage/
-web/tsconfig.tsbuildinfo
+frontend/web/node_modules/
+frontend/web/.next/
+frontend/web/out/
+frontend/web/coverage/
+frontend/web/tsconfig.tsbuildinfo

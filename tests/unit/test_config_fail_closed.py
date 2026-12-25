@@ -14,29 +14,29 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from app.knowledge.common.config import (
+from db_migrations.runner import _MigrationSettings, validate_migration_dsn
+from knowledge_common.config import (
     KnowledgeWorkerSettings,
     RetrievalSettings,
     validate_retrieval_settings,
     validate_worker_settings,
 )
-from app.ops.api.chat.repository import list_chat_history
-from app.ops.api.chat.sse import compute_recursion_limit
-from app.ops.api.infra.llm import ModelRouter
-from app.ops.api.infra.mcp_client import McpClient
-from app.ops.api.infra.retrieval_client import RetrievalClient
-from app.ops.api.policies.service import list_active_policies
-from app.ops.common.config import OpsSettings, RelaySettings, validate_relay_settings
-from app.shared.runtime import config as shared_config
-from app.shared.runtime.config import (
+from ops_api.chat.repository import list_chat_history
+from ops_api.chat.sse import compute_recursion_limit
+from ops_api.infra.llm import ModelRouter
+from ops_api.infra.mcp_client import McpClient
+from ops_api.infra.retrieval_client import RetrievalClient
+from ops_api.policies.service import list_active_policies
+from ops_common.config import OpsSettings, RelaySettings, validate_relay_settings
+from shared.runtime import config as shared_config
+from shared.runtime.config import (
     BaseServiceSettings,
     validate_production_dsn,
     validate_production_redis_url,
 )
-from migrations.runner import _MigrationSettings, validate_migration_dsn
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-MCP_PYTHON = ROOT_DIR / "mcp_server" / ".venv" / "bin" / "python"
+MCP_PYTHON = ROOT_DIR / "backend" / "ops" / "mcp" / ".venv" / "bin" / "python"
 
 
 class TestAppEnvAndDsnValidation:
@@ -177,12 +177,12 @@ class TestServiceFailClosedMatrix:
         with pytest.raises(RuntimeError, match="MIGRATION_DB_DSN"):
             validate_migration_dsn(mig_prod, "postgresql://postgres:postgres@postgres:5432/ops_flow")
 
-        assert MCP_PYTHON.exists(), f"Expected independent mcp_server venv at {MCP_PYTHON}. Run 'make setup' first."
+        assert MCP_PYTHON.exists(), f"Expected independent ops-mcp venv at {MCP_PYTHON}. Run 'make setup' first."
         res = subprocess.run(
             [
                 str(MCP_PYTHON),
                 "-c",
-                "from mcp_server.core.config import McpServerSettings, validate_mcp_settings; validate_mcp_settings(McpServerSettings(_env_file=None))",
+                "from ops_mcp.core.config import McpServerSettings, validate_mcp_settings; validate_mcp_settings(McpServerSettings(_env_file=None))",
             ],
             cwd=str(ROOT_DIR),
             env={**os.environ, "APP_ENV": "prod"},
@@ -247,7 +247,7 @@ class TestRuntimeContractsComposeAndStaticHygiene:
         from contextlib import asynccontextmanager
         from types import SimpleNamespace
 
-        from app.shared.contracts.ids import new_uuidv7
+        from shared.contracts.ids import new_uuidv7
 
         row = SimpleNamespace(
             id=new_uuidv7(),
@@ -302,10 +302,10 @@ class TestRuntimeContractsComposeAndStaticHygiene:
 
         from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 
-        from app.knowledge.api.main import create_retrieval_app
-        from app.knowledge.api.sync import router as sync_router
-        from app.knowledge.api.system import router as retrieval_system_router
-        from app.shared.contracts.retrieval import KnowledgeSyncStatusResponse, ServingSyncCounts, WorkerSyncCounts
+        from knowledge_api.main import create_retrieval_app
+        from knowledge_api.sync import router as sync_router
+        from knowledge_api.system import router as retrieval_system_router
+        from shared.contracts.retrieval import KnowledgeSyncStatusResponse, ServingSyncCounts, WorkerSyncCounts
 
         captured_sync_kwargs: dict[str, Any] = {}
 
@@ -385,13 +385,16 @@ class TestRuntimeContractsComposeAndStaticHygiene:
         assert pool_timeout_resp.json()["code"] == "db_pool_exhausted"
 
     def test_compose_env_example_parity_and_static_xss_emp001_hygiene(self) -> None:
-        from app.ops.api.posts.schemas import PostCategory
-        from app.shared.contracts.events import EventPayloadTooLargeError
-        from app.shared.runtime.version import APP_VERSION
-        from scripts import prepare_infinity_onnx, seed_data
+        from ops_api.posts.schemas import PostCategory
+        from shared.contracts.events import EventPayloadTooLargeError
+        from shared.runtime.version import APP_VERSION
+        from tools import prepare_infinity_onnx, seed_data
 
-        pyproject = tomllib.loads((ROOT_DIR / "pyproject.toml").read_text(encoding="utf-8"))
-        assert APP_VERSION == pyproject["project"]["version"]
+        root_pyproject = tomllib.loads((ROOT_DIR / "pyproject.toml").read_text(encoding="utf-8"))
+        member_paths = [*root_pyproject["tool"]["uv"]["workspace"]["members"], "backend/ops/mcp"]
+        for member in member_paths:
+            member_cfg = tomllib.loads((ROOT_DIR / member / "pyproject.toml").read_text(encoding="utf-8"))
+            assert APP_VERSION == member_cfg["project"]["version"], f"Version mismatch in {member}/pyproject.toml"
         assert prepare_infinity_onnx.DEFAULT_OUTPUT_DIR == ROOT_DIR / ".cache" / "infinity_onnx"
         assert "(100 KiB)" in str(EventPayloadTooLargeError(150_000, max_bytes=102_400))
         assert callable(seed_data.resolve_default_api_url)
@@ -403,17 +406,37 @@ class TestRuntimeContractsComposeAndStaticHygiene:
 
         compose = yaml.safe_load(compose_raw)
         services = compose["services"]
-        dockerfile_raw = (ROOT_DIR / "Dockerfile").read_text(encoding="utf-8")
-        assert 'CMD ["python", "-m", "app.ops.api.server"]' in dockerfile_raw
-        assert services["outbox-relay"]["command"] == ["python", "-m", "app.ops.worker.main"]
-        assert services["rag-worker"]["command"] == ["python", "-m", "app.knowledge.worker.main"]
-        assert services["retrieval-service"]["command"] == ["python", "-m", "app.knowledge.api.main"]
+        python_dockerfile = (ROOT_DIR / "infra" / "docker" / "python.Dockerfile").read_text(encoding="utf-8")
+        mcp_dockerfile = (ROOT_DIR / "backend" / "ops" / "mcp" / "Dockerfile").read_text(encoding="utf-8")
+        for expected_cmd in (
+            'CMD ["python", "-m", "ops_api.server"]',
+            'CMD ["python", "-m", "ops_outbox_publisher.main"]',
+            'CMD ["python", "-m", "knowledge_api.main"]',
+            'CMD ["python", "-m", "knowledge_index_worker.main"]',
+            'CMD ["python", "-m", "db_migrations.runner"]',
+        ):
+            assert expected_cmd in python_dockerfile
+        assert 'CMD ["python", "-m", "ops_mcp.server"]' in mcp_dockerfile
+
+        assert services["ops-api"]["build"]["target"] == "ops-api"
+        assert services["outbox-publisher"]["build"]["target"] == "outbox-publisher"
+        assert services["index-worker"]["build"]["target"] == "index-worker"
+        assert services["knowledge-api"]["build"]["target"] == "knowledge-api"
+        assert services["migration"]["build"]["target"] == "db-migrations"
+        assert services["ops-mcp"]["build"]["context"] == "./backend/ops/mcp"
+        assert services["web"]["build"]["context"] == "./frontend/web"
         assert "api-2" not in services
-        assert services["api"]["ports"] == ["${API_BIND_ADDR:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"]
+        assert services["ops-api"]["ports"] == ["${API_BIND_ADDR:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"]
         assert services["web"]["ports"] == ["${WEB_BIND_ADDR:-127.0.0.1}:${WEB_HOST_PORT:-3000}:3000"]
+        assert services["web"]["environment"]["API_INTERNAL_URL"] == "${DOCKER_API_INTERNAL_URL:-http://ops-api:8000}"
         assert (
-            services["retrieval-service"]["environment"]["ALLOW_EVAL_SEARCH_MODE"] == "${ALLOW_EVAL_SEARCH_MODE:-false}"
+            services["ops-api"]["environment"]["RETRIEVAL_SERVICE_URL"]
+            == "${DOCKER_RETRIEVAL_SERVICE_URL:-http://knowledge-api:8002}"
         )
+        assert (
+            services["ops-api"]["environment"]["MCP_SERVER_URL"] == "${DOCKER_MCP_SERVER_URL:-http://ops-mcp:8001/mcp}"
+        )
+        assert services["knowledge-api"]["environment"]["ALLOW_EVAL_SEARCH_MODE"] == "${ALLOW_EVAL_SEARCH_MODE:-false}"
 
         referenced_vars = set(re.findall(r"\$\{([A-Z0-9_]+)", compose_raw))
         declared_vars = set(re.findall(r"^#?\s*([A-Z0-9_]+)=", env_example_raw, flags=re.MULTILINE))
@@ -424,11 +447,11 @@ class TestRuntimeContractsComposeAndStaticHygiene:
         }
         assert not (non_docker_vars - declared_vars)
 
-        # Keep EMP-001 hardcoded check and zero-XSS sink hygiene check across web/src/**/*.{ts,tsx}
-        web_src_dir = ROOT_DIR / "web" / "src"
+        # Keep EMP-001 hardcoded check and zero-XSS sink hygiene check across frontend/web/src/**/*.{ts,tsx}
+        web_src_dir = ROOT_DIR / "frontend" / "web" / "src"
         web_files = sorted(p for p in web_src_dir.rglob("*") if p.is_file() and p.suffix.lower() in {".ts", ".tsx"})
         assert web_files
-        assert not (ROOT_DIR / "app" / "static").exists()
+        assert not (ROOT_DIR / "app").exists()
         forbidden_dom_sinks = (
             "dangerouslySetInnerHTML",
             "innerHTML",
@@ -442,12 +465,12 @@ class TestRuntimeContractsComposeAndStaticHygiene:
             for sink in forbidden_dom_sinks:
                 assert sink not in content, f"Forbidden DOM sink '{sink}' found in {file_path}"
 
-        assert MCP_PYTHON.exists(), f"Expected independent mcp_server venv at {MCP_PYTHON}. Run 'make setup' first."
+        assert MCP_PYTHON.exists(), f"Expected independent ops-mcp venv at {MCP_PYTHON}. Run 'make setup' first."
         probe = subprocess.run(
             [
                 str(MCP_PYTHON),
                 "-c",
-                "import json; from mcp_server.tools.rdb import ALLOWED_BOARD_CATEGORIES; print(json.dumps(sorted(ALLOWED_BOARD_CATEGORIES)))",
+                "import json; from ops_mcp.tools.rdb import ALLOWED_BOARD_CATEGORIES; print(json.dumps(sorted(ALLOWED_BOARD_CATEGORIES)))",
             ],
             cwd=str(ROOT_DIR),
             capture_output=True,
@@ -458,7 +481,7 @@ class TestRuntimeContractsComposeAndStaticHygiene:
         assert json.loads(probe.stdout) == sorted(get_args(PostCategory))
 
     def test_default_seed_users_have_two_members_one_operator_and_valid_actor(self) -> None:
-        from scripts import seed_data
+        from tools import seed_data
 
         users = json.loads((seed_data.DEFAULT_SEED_DIR / "users.json").read_text(encoding="utf-8"))
         employees = json.loads((seed_data.DEFAULT_SEED_DIR / "employees.json").read_text(encoding="utf-8"))
@@ -475,3 +498,16 @@ class TestRuntimeContractsComposeAndStaticHygiene:
         assert seed_actor is not None
         assert seed_actor["actor_role"] == "OPERATOR"
         assert seed_actor["status"] == "ACTIVE"
+
+    def test_alembic_ini_resolves_db_migrations_package_from_standalone_directory(self, tmp_path: Path) -> None:
+        """컨테이너(`/app/alembic.ini`)처럼 인접 `src/db_migrations`가 없는 디렉터리에서도 `alembic.ini`가 패키지를 해석함을 검증한다."""
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+
+        src_ini = ROOT_DIR / "db" / "migrations" / "alembic.ini"
+        copied_ini = tmp_path / "alembic.ini"
+        copied_ini.write_text(src_ini.read_text(encoding="utf-8"), encoding="utf-8")
+
+        script_dir = ScriptDirectory.from_config(Config(str(copied_ini)))
+        assert Path(script_dir.dir).resolve() == (ROOT_DIR / "db" / "migrations" / "src" / "db_migrations").resolve()
+        assert script_dir.get_heads() == ["0001_v0_1_0_initial"]

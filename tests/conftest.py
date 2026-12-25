@@ -278,7 +278,7 @@ _MIGRATED_TEST_DSNS: set[str] = set()
 @pytest_asyncio.fixture(scope="function")
 async def migrated_test_db(migration_test_db_dsn: str, ops_test_db_dsn: str) -> str:
     if migration_test_db_dsn not in _MIGRATED_TEST_DSNS:
-        from migrations.runner import apply_migrations
+        from db_migrations.runner import apply_migrations
 
         await apply_migrations(migration_test_db_dsn)
         _MIGRATED_TEST_DSNS.add(migration_test_db_dsn)
@@ -312,7 +312,7 @@ async def clean_redis_test_db(redis_test_url: str) -> AsyncIterator[str]:
 
 @pytest_asyncio.fixture(scope="function")
 async def clean_rabbitmq_test_vhost(rabbitmq_test_url: str) -> AsyncIterator[str]:
-    from app.shared.broker.rabbitmq import purge_knowledge_queues
+    from shared.broker.rabbitmq import purge_knowledge_queues
 
     await purge_knowledge_queues(rabbitmq_test_url)
     try:

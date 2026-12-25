@@ -1,0 +1,12 @@
+[project]
+name = "ops-common"
+version = "0.1.0"
+description = "Shared ops domain configuration and SQLAlchemy ORM models."
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "shared",
+]
+
+[build-system]
+requires = ["uv_build>=0.11,<1"]
+build-backend = "uv_build"

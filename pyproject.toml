@@ -1,37 +1,16 @@
-[project]
-name = "ai-agent-ops-flow"
-version = "0.1.0"
-description = "Enterprise Workspace Ops Hub reference architecture with Hybrid RAG, Bounded LangGraph, FastMCP, and Observability."
-requires-python = ">=3.12,<3.14"
-dependencies = [
-    "fastapi>=0.115,<1",
-    "uvicorn[standard]>=0.34,<1",
-    "pydantic-settings>=2.7,<3",
-    "psycopg[binary,pool]>=3.3.4,<4",
-    "pgvector>=0.5.1,<0.6",
-    "langgraph>=1.3.3,<2",
-    "langgraph-checkpoint-postgres>=3.2.1,<4",
-    "langchain-openai>=1.8.10,<2",
-    "langchain-mcp-adapters>=0.3.2,<0.4",
-    "langfuse>=5.3.0,<6",
-    "redis[hiredis]>=8.0,<9",
-    "prometheus-client>=0.21,<1",
-    "kiwipiepy>=0.26.0,<0.27",
-    "httpx>=0.29.0,<0.30",
-    "aio-pika>=10.0,<11",
-    "sqlalchemy[asyncio]>=2.0.36,<3",
-    "alembic>=1.14,<2",
-    "structlog>=25.1,<26",
+[tool.uv.workspace]
+# 빈 확장 슬롯이나 비-패키지 디렉터리로 인한 uv lock 실패를 막기 위해 와일드카드 대신 명시 나열한다.
+members = [
+    "backend/shared",
+    "backend/ops/common",
+    "backend/ops/api",
+    "backend/ops/outbox-publisher",
+    "backend/knowledge/common",
+    "backend/knowledge/api",
+    "backend/knowledge/index-worker",
+    "db/migrations",
 ]
-
-[project.optional-dependencies]
-ml-prep = [
-    "optimum[onnxruntime]>=1.24",
-    "onnx>=1.17",
-    "huggingface-hub>=0.28",
-    "transformers>=4.49",
-    "torch>=2.0",
-]
+exclude = ["backend/ops/mcp"]
 
 [dependency-groups]
 dev = [
@@ -39,6 +18,13 @@ dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
     "ruff>=0.11",
+]
+ml-prep = [
+    "optimum[onnxruntime]>=1.24",
+    "onnx>=1.17",
+    "huggingface-hub>=0.28",
+    "transformers>=4.49",
+    "torch>=2.0",
 ]
 
 [[tool.uv.index]]
@@ -50,13 +36,25 @@ explicit = true
 torch = [
     { index = "pytorch-cpu", marker = "sys_platform == 'linux'" },
 ]
+shared = { workspace = true }
+ops-common = { workspace = true }
+knowledge-common = { workspace = true }
 
 [tool.pytest.ini_options]
-addopts = "--strict-markers"
+addopts = "--strict-markers --import-mode=importlib"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["."]
-testpaths = ["tests"]
+testpaths = [
+    "backend/shared/tests",
+    "backend/ops/common/tests",
+    "backend/ops/api/tests",
+    "backend/ops/outbox-publisher/tests",
+    "backend/knowledge/common/tests",
+    "backend/knowledge/api/tests",
+    "backend/knowledge/index-worker/tests",
+    "tests",
+]
 filterwarnings = [
     "error",
     "ignore:(?s)Pydantic serializer warnings.*PydanticSerializationUnexpectedValue.*field_name='parsed':UserWarning:pydantic\\.main",
@@ -110,16 +108,42 @@ ignore = ["E501"]
 [tool.ruff.lint.mccabe]
 max-complexity = 15
 
+[tool.ruff.lint.isort]
+known-first-party = [
+    "shared",
+    "ops_common",
+    "ops_api",
+    "ops_outbox_publisher",
+    "ops_mcp",
+    "knowledge_common",
+    "knowledge_api",
+    "knowledge_index_worker",
+    "db_migrations",
+    "tools",
+    "tests",
+]
+
 [tool.ruff.lint.per-file-ignores]
-"scripts/**" = ["T201"]
-"scripts/seed_data.py" = ["E402"]
-"scripts/eval_benchmark.py" = ["E402"]
-"scripts/eval/config.py" = ["E402"]
+"tools/**" = ["T201"]
+"tools/seed_data.py" = ["E402"]
+"tools/eval_benchmark.py" = ["E402"]
+"tools/eval/config.py" = ["E402"]
 "tests/**" = ["S105", "S106", "S107", "S608"]
+"backend/**/tests/**" = ["S105", "S106", "S107", "S608"]
 
 [tool.mypy]
 python_version = "3.12"
 explicit_package_bases = true
+mypy_path = [
+    "backend/shared/src",
+    "backend/ops/common/src",
+    "backend/ops/api/src",
+    "backend/ops/outbox-publisher/src",
+    "backend/knowledge/common/src",
+    "backend/knowledge/api/src",
+    "backend/knowledge/index-worker/src",
+    "db/migrations/src",
+]
 disallow_untyped_defs = true
 check_untyped_defs = true
 warn_unused_ignores = true

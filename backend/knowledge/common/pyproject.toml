@@ -1,0 +1,15 @@
+[project]
+name = "knowledge-common"
+version = "0.1.0"
+description = "Shared knowledge domain ORM (halfvec), Kiwi tokenizer, and LiteLLM ML client."
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "shared",
+    "pgvector>=0.5.1,<0.6",
+    "kiwipiepy>=0.26.0,<0.27",
+    "httpx>=0.29.0,<0.30",
+]
+
+[build-system]
+requires = ["uv_build>=0.11,<1"]
+build-backend = "uv_build"

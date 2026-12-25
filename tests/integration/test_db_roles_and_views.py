@@ -6,16 +6,16 @@ import pytest
 from pgvector import HalfVector
 from psycopg import errors
 
-from app.ops.api.infra.locks import LockLease, RedisThreadLock
-from app.ops.common.config import OpsSettings
-from app.shared.contracts.ids import new_uuidv7
-from app.shared.db.pool import (
+from db_migrations.runner import apply_migrations
+from ops_api.infra.locks import LockLease, RedisThreadLock
+from ops_common.config import OpsSettings
+from shared.contracts.ids import new_uuidv7
+from shared.db.pool import (
     check_db_health,
     create_knowledge_pool,
     create_langgraph_pool,
     create_ops_pool,
 )
-from migrations.runner import apply_migrations
 
 
 @pytest.mark.asyncio
@@ -482,7 +482,7 @@ async def test_ops_app_health_ready_and_metrics_with_real_db_pool(
     ops_test_db_dsn: str,
     clean_redis_test_db: str,
 ) -> None:
-    from app.ops.api.main import create_app
+    from ops_api.main import create_app
 
     del migrated_test_db
     settings = OpsSettings(
@@ -499,7 +499,7 @@ async def test_ops_app_health_ready_and_metrics_with_real_db_pool(
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             health_resp = await client.get("/health")
             assert health_resp.status_code == 200
-            assert health_resp.json() == {"status": "ok", "service": "api"}
+            assert health_resp.json() == {"status": "ok", "service": "ops-api"}
 
             ready_resp = await client.get("/ready")
             assert ready_resp.status_code == 200

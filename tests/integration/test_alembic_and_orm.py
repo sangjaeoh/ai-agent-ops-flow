@@ -23,13 +23,13 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 
-from app.knowledge.common.models import KnowledgeBase
-from app.shared.db.sqlalchemy import (
+from db_migrations.runner import BASELINE_REVISION, apply_migrations
+from knowledge_common.models import KnowledgeBase
+from shared.db.sqlalchemy import (
     check_engine_health,
     create_async_pg_engine,
     probe_engine_startup,
 )
-from migrations.runner import BASELINE_REVISION, apply_migrations
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_HEAD_REVISIONS = [BASELINE_REVISION]
@@ -131,7 +131,7 @@ async def test_fresh_db_alembic_apply_idempotent_and_zero_diff_check(
         env["MIGRATION_DB_DSN"] = target_dsn
         proc = await asyncio.to_thread(
             subprocess.run,
-            [sys.executable, "-m", "alembic", "check"],
+            [sys.executable, "-m", "alembic", "-c", str(REPO_ROOT / "db" / "migrations" / "alembic.ini"), "check"],
             cwd=REPO_ROOT,
             env=env,
             capture_output=True,
@@ -187,7 +187,7 @@ async def test_fresh_db_alembic_apply_idempotent_and_zero_diff_check(
 async def test_initial_revision_blocks_destructive_downgrade() -> None:
     import importlib
 
-    initial_mod = importlib.import_module(f"migrations.versions.{BASELINE_REVISION}")
+    initial_mod = importlib.import_module(f"db_migrations.versions.{BASELINE_REVISION}")
     assert initial_mod.revision == BASELINE_REVISION
     assert initial_mod.down_revision is None
     with pytest.raises(NotImplementedError):
@@ -290,7 +290,7 @@ async def test_alembic_begin_hook_enforces_5s_lock_timeout_and_releases_advisory
 
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_migrations = Path(tmpdir) / "migrations"
-            shutil.copytree(REPO_ROOT / "migrations", tmp_migrations)
+            shutil.copytree(REPO_ROOT / "db" / "migrations" / "src" / "db_migrations", tmp_migrations)
             probe_rev = tmp_migrations / "versions" / "0003_lock_timeout_probe.py"
             probe_rev.write_text(
                 (

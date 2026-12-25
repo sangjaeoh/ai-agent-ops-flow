@@ -9,20 +9,20 @@ import pytest
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 
-from app.knowledge.api.main import create_retrieval_app
-from app.knowledge.common.config import RetrievalSettings
-from app.ops.api.chat.sse_protocol import SseEventName
-from app.ops.api.core.auth import get_current_user, require_operator, validate_auth_settings
-from app.ops.api.domain.identity import ActorRole, CurrentUser, EmploymentStatus, UserStatus
-from app.ops.api.main import create_app
-from app.ops.common.config import OpsSettings
-from app.shared.contracts import ids as ids_module
-from app.shared.contracts.content import (
+from knowledge_api.main import create_retrieval_app
+from knowledge_common.config import RetrievalSettings
+from ops_api.chat.sse_protocol import SseEventName
+from ops_api.core.auth import get_current_user, require_operator, validate_auth_settings
+from ops_api.domain.identity import ActorRole, CurrentUser, EmploymentStatus, UserStatus
+from ops_api.main import create_app
+from ops_common.config import OpsSettings
+from shared.contracts import ids as ids_module
+from shared.contracts.content import (
     compute_content_hash,
     format_board_post_content,
     normalize_content,
 )
-from app.shared.contracts.events import (
+from shared.contracts.events import (
     MAX_EVENT_PAYLOAD_BYTES,
     ROUTING_KEY_DELETE,
     ROUTING_KEY_UPSERT,
@@ -32,9 +32,9 @@ from app.shared.contracts.events import (
     KnowledgeSyncEvent,
     serialize_event_checked,
 )
-from app.shared.contracts.ids import new_uuidv7
-from app.shared.http.errors import ApiError, register_common_error_handlers
-from app.shared.http.middleware import SecurityHeadersMiddleware
+from shared.contracts.ids import new_uuidv7
+from shared.http.errors import ApiError, register_common_error_handlers
+from shared.http.middleware import SecurityHeadersMiddleware
 
 
 def _collect_recursive_dep_names(dependant: Any) -> set[str]:

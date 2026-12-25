@@ -22,7 +22,7 @@
 | 비즈니스 로직 · DB · 예외 · 로깅 · UI 작성 | [`docs/coding-conventions.md`](docs/coding-conventions.md) | 트랜잭션 소유권, Fail-Closed·무재시도, 로깅·타입·CSP |
 | 주석 · Docstring 작성 · 코드-문서 동기화 | [`docs/comment-conventions.md`](docs/comment-conventions.md) | 대체 우선 원칙, `Why`·경계 계약, 금지 주석, 부패·충돌 해소 |
 | 변경 브리프 · 테스트 · 검증 · 리뷰 | [`docs/verification-and-review.md`](docs/verification-and-review.md) | 착수 전 변경 브리프·테스트 승격, 테스트 계층, 필수 게이트, 적대적 리뷰 |
-| 시스템 구조 · ADR · 보안 · 장애 원칙 | [`docs/architecture.md`](docs/architecture.md) | 5서비스 구성, 스키마·3-Role 경계, 핵심 ADR, 보안·장애 격리 |
+| 시스템 구조 · ADR · 보안 · 장애 원칙 | [`docs/architecture.md`](docs/architecture.md) | 6서비스 구성, 스키마·3-Role 경계, 핵심 ADR, 보안·장애 격리 |
 
 - **착수 전 변경 브리프**: 동작을 추가·변경하거나 §1 보호 경계·고위험 영역을 건드릴 때, 또는 재현 조건이 비자명한 버그를 고칠 때는 구현 전에 5~10줄 변경 브리프(목표·제외 범위, 경계 계약 변화, Given/When/Then)를 합의하고 테스트로 승격합니다(오타·문서·동작 무변경 리팩터링 생략, 세부 절차는 [`docs/verification-and-review.md`](docs/verification-and-review.md)).
 - **흐름 문서 동기화**: 엔드포인트·워커·MCP 도구를 생성·수정·삭제하거나 핵심 분기·락·오류 흐름을 바꿀 때는 같은 작업에서 [`docs/flows.md`](docs/flows.md)도 기존 10칸 고정 레일 포맷에 맞춰 함께 갱신합니다(라우트·도구 누락과 레일 정렬은 `make check`가 검사).

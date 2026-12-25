@@ -15,26 +15,26 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse, StreamingResponse
 from langchain_core.messages import AIMessageChunk
 
-from app.ops.api.core.auth import get_current_user
-from app.ops.api.core.metrics import (
+from ops_api.core.auth import get_current_user
+from ops_api.core.metrics import (
     HTTP_REQUEST_DURATION_BUCKETS,
     SSE_STREAM_DURATION_BUCKETS,
     SSE_TTFT_BUCKETS,
     MetricsRegistry,
 )
-from app.ops.api.domain.identity import ActorRole, CurrentUser, EmploymentStatus
-from app.ops.api.infra.llm import ModelRouter
-from app.ops.api.main import create_app
-from app.ops.api.server import create_server
-from app.ops.common.config import OpsSettings
-from app.shared.contracts.ids import new_uuidv7
-from app.shared.http.middleware import (
+from ops_api.domain.identity import ActorRole, CurrentUser, EmploymentStatus
+from ops_api.infra.llm import ModelRouter
+from ops_api.main import create_app
+from ops_api.server import create_server
+from ops_common.config import OpsSettings
+from shared.contracts.ids import new_uuidv7
+from shared.http.middleware import (
     DEFAULT_CSP_POLICY,
     SecurityHeadersMiddleware,
     TraceIdMiddleware,
     resolve_trace_id,
 )
-from app.shared.runtime.logging import (
+from shared.runtime.logging import (
     REDACTED_VALUE,
     build_log_formatter,
     configure_logging,
@@ -46,7 +46,7 @@ from tests.helpers import FakeStreamingChatModel
 
 _HEX_32_RE = re.compile(r"^[0-9a-f]{32}$")
 ROOT_DIR = Path(__file__).resolve().parents[2]
-MCP_PYTHON = ROOT_DIR / "mcp_server" / ".venv" / "bin" / "python"
+MCP_PYTHON = ROOT_DIR / "backend" / "ops" / "mcp" / ".venv" / "bin" / "python"
 
 
 class TestStructlogLoggingContract:
@@ -216,81 +216,68 @@ class TestTraceIdMiddlewareSecurityHeadersAndEightMetrics:
 
 class TestMcpServerLoggingAndDbParity:
     def test_mcp_server_log_formatter_trace_id_and_db_parity(self) -> None:
-        assert MCP_PYTHON.exists(), f"Expected independent mcp_server venv at {MCP_PYTHON}. Run 'make setup' first."
-        from app.shared.db import sqlalchemy as shared_sqlalchemy
-        from app.shared.runtime import config as shared_config
-        from app.shared.runtime import logging as shared_logging
-        from mcp_server.core import database as mcp_database
-        from mcp_server.core import logging as mcp_log_config
-
-        assert mcp_log_config.REDACTED_VALUE == shared_logging.REDACTED_VALUE
-        assert mcp_log_config._SENSITIVE_EXACT_KEYS == shared_logging._SENSITIVE_EXACT_KEYS
-        assert mcp_database.DEFAULT_POOL_TIMEOUT_SEC == shared_sqlalchemy.DEFAULT_POOL_TIMEOUT_SEC
-        assert mcp_database.DEFAULT_POOL_RECYCLE_SEC == shared_sqlalchemy.DEFAULT_POOL_RECYCLE_SEC
-        assert mcp_database.DEFAULT_QUERY_CACHE_SIZE == shared_sqlalchemy.DEFAULT_QUERY_CACHE_SIZE
-        assert mcp_database.DEFAULT_CONNECT_TIMEOUT_SEC == shared_sqlalchemy.DEFAULT_CONNECT_TIMEOUT_SEC
+        assert MCP_PYTHON.exists(), f"Expected independent ops-mcp venv at {MCP_PYTHON}. Run 'make setup' first."
+        from shared.db import sqlalchemy as shared_sqlalchemy
+        from shared.runtime import config as shared_config
+        from shared.runtime import logging as shared_logging
 
         with patch.object(shared_sqlalchemy, "create_async_engine") as spy_shared:
             shared_sqlalchemy.create_async_pg_engine("postgresql://u:p@db:5432/ops", pool_size=2, max_overflow=2)
-        with patch.object(mcp_database, "create_async_engine") as spy_mcp:
-            mcp_database.create_mcp_engine("postgresql://u:p@db:5432/ops", pool_size=2, max_overflow=2)
-        assert spy_shared.call_args.kwargs["connect_args"] == spy_mcp.call_args.kwargs["connect_args"]
+        shared_connect_args = spy_shared.call_args.kwargs["connect_args"]
 
-        # Shared vs MCP behavioral masking parity on identical sensitive/allowlisted vector
-        shared_fmt = build_log_formatter("api", log_format="json", app_env="local")
-        mcp_fmt = mcp_log_config.McpJsonFormatter("mcp-server")
+        # Shared side behavioral masking parity on identical sensitive/allowlisted vector
+        shared_fmt = build_log_formatter("ops-api", log_format="json", app_env="local")
         try:
             raise RuntimeError("redis://:exc_secret@redis:6379/0")
         except RuntimeError:
             parity_exc_info = sys.exc_info()
 
-        def _make_parity_record() -> logging.LogRecord:
-            rec = logging.LogRecord(
-                name="parity.test",
-                level=logging.INFO,
-                pathname=__file__,
-                lineno=1,
-                msg="연결 %s",
-                args=("postgresql://mcp_readonly:dsn_secret_pw@postgres:5432/ops_flow",),
-                exc_info=parity_exc_info,
-            )
-            rec.event = "parity_check"
-            rec.authorization = "Bearer top-secret"
-            rec.mcp_api_token = "tok-secret"
-            rec.client_secret = "cli-secret"
-            rec.litellm_master_key = "sk-master"
-            rec.lock_token = "lock-uuid-keep-visible"
-            rec.output_tokens = 42
-            rec.nested = {
-                "api_key": "nested-api-key",
-                "X-Internal-Token": "nested-token",
-                "dsn": "amqp://ops_flow:amqp_secret@rabbitmq:5672/ops_flow",
-            }
-            return rec
-
-        shared_parsed = json.loads(shared_fmt.format(_make_parity_record()))
-        mcp_parsed = json.loads(mcp_fmt.format(_make_parity_record()))
-        for parsed in (shared_parsed, mcp_parsed):
-            assert parsed["message"] == "연결 postgresql://[REDACTED]@postgres:5432/ops_flow"
-            assert parsed["authorization"] == REDACTED_VALUE
-            assert parsed["mcp_api_token"] == REDACTED_VALUE
-            assert parsed["client_secret"] == REDACTED_VALUE
-            assert parsed["litellm_master_key"] == REDACTED_VALUE
-            assert parsed["nested"]["api_key"] == REDACTED_VALUE
-            assert parsed["nested"]["X-Internal-Token"] == REDACTED_VALUE
-            assert parsed["nested"]["dsn"] == "amqp://[REDACTED]@rabbitmq:5672/ops_flow"
-            assert "exc_secret" not in parsed["exception"]
-            assert "[REDACTED]" in parsed["exception"]
-            assert parsed["lock_token"] == "lock-uuid-keep-visible"
-            assert parsed["output_tokens"] == 42
+        rec = logging.LogRecord(
+            name="parity.test",
+            level=logging.INFO,
+            pathname=__file__,
+            lineno=1,
+            msg="연결 %s",
+            args=("postgresql://mcp_readonly:dsn_secret_pw@postgres:5432/ops_flow",),
+            exc_info=parity_exc_info,
+        )
+        rec.event = "parity_check"
+        rec.authorization = "Bearer top-secret"
+        rec.mcp_api_token = "tok-secret"
+        rec.client_secret = "cli-secret"
+        rec.litellm_master_key = "sk-master"
+        rec.lock_token = "lock-uuid-keep-visible"
+        rec.output_tokens = 42
+        rec.nested = {
+            "api_key": "nested-api-key",
+            "X-Internal-Token": "nested-token",
+            "dsn": "amqp://ops_flow:amqp_secret@rabbitmq:5672/ops_flow",
+        }
+        shared_parsed = json.loads(shared_fmt.format(rec))
 
         default_passwords = sorted(shared_config.DEFAULT_LOCAL_DSN_PASSWORDS)
         pg_schemes = list(shared_config.PG_DSN_SCHEMES)
         probe = (
             "import json, logging, sys\n"
-            "from mcp_server.core import runtime as mcp_runtime\n"
-            "from mcp_server.core.config import McpServerSettings, validate_mcp_settings\n"
-            "from mcp_server.core.logging import McpJsonFormatter, trace_id_var\n"
+            "from unittest.mock import patch\n"
+            "from ops_mcp.core import database as mcp_database\n"
+            "from ops_mcp.core import logging as mcp_log_config\n"
+            "from ops_mcp.core import runtime as mcp_runtime\n"
+            "from ops_mcp.core.config import McpServerSettings, validate_mcp_settings\n"
+            "from ops_mcp.core.logging import McpJsonFormatter, trace_id_var\n"
+            "with patch.object(mcp_database, 'create_async_engine') as spy_mcp:\n"
+            "    mcp_database.create_mcp_engine('postgresql://u:p@db:5432/ops', pool_size=2, max_overflow=2)\n"
+            "mcp_connect_args = spy_mcp.call_args.kwargs['connect_args']\n"
+            "try:\n"
+            "    raise RuntimeError('redis://:exc_secret@redis:6379/0')\n"
+            "except RuntimeError:\n"
+            "    parity_exc = sys.exc_info()\n"
+            "prec = logging.LogRecord('parity.test', logging.INFO, 'p.py', 1, '연결 %s', ('postgresql://mcp_readonly:dsn_secret_pw@postgres:5432/ops_flow',), parity_exc)\n"
+            "prec.event = 'parity_check'; prec.authorization = 'Bearer top-secret'; prec.mcp_api_token = 'tok-secret'\n"
+            "prec.client_secret = 'cli-secret'; prec.litellm_master_key = 'sk-master'; prec.lock_token = 'lock-uuid-keep-visible'\n"
+            "prec.output_tokens = 42\n"
+            "prec.nested = {'api_key': 'nested-api-key', 'X-Internal-Token': 'nested-token', 'dsn': 'amqp://ops_flow:amqp_secret@rabbitmq:5672/ops_flow'}\n"
+            "mcp_parsed = json.loads(McpJsonFormatter('ops-mcp').format(prec))\n"
             "mcp_runtime.get_http_headers = lambda: {'x-trace-id': 'ABCDEF0123456789ABCDEF0123456789'}\n"
             "tid, tok = mcp_runtime.bind_request_trace_id()\n"
             "assert tid == 'abcdef0123456789abcdef0123456789'\n"
@@ -298,10 +285,10 @@ class TestMcpServerLoggingAndDbParity:
             "    raise RuntimeError('postgresql://u:boom_secret@db:5432/ops')\n"
             "except RuntimeError:\n"
             "    exc_info = sys.exc_info()\n"
-            "rec = logging.LogRecord('mcp_server.test', logging.INFO, 's.py', 1, 'ok %s', ('redis://:rpw@r:6379/0',), exc_info)\n"
+            "rec = logging.LogRecord('ops_mcp.test', logging.INFO, 's.py', 1, 'ok %s', ('redis://:rpw@r:6379/0',), exc_info)\n"
             "rec.event = 'mcp_ok'; rec.mcp_api_token = 'secret'; rec.lock_token = 'keep'; rec.output_tokens = 9\n"
             "rec.nested = {'api_key': 'nested-secret', 'dsn': 'amqp://u:apw@mq:5672/vh'}\n"
-            "out = json.loads(McpJsonFormatter('mcp-server').format(rec))\n"
+            "out = json.loads(McpJsonFormatter('ops-mcp').format(rec))\n"
             "trace_id_var.reset(tok)\n"
             "assert out['trace_id'] == tid and out['mcp_api_token'] == '[REDACTED]'\n"
             "assert out['nested']['api_key'] == '[REDACTED]' and 'apw' not in out['nested']['dsn']\n"
@@ -325,6 +312,39 @@ class TestMcpServerLoggingAndDbParity:
             "        mcp_readonly_db_dsn=f'{scheme}://mcp_readonly:Str0ngMcp99@db.prod.internal:5432/ops_flow',\n"
             "    )\n"
             "    validate_mcp_settings(good)\n"
+            "print(json.dumps({\n"
+            "    'redacted_value': mcp_log_config.REDACTED_VALUE,\n"
+            "    'sensitive_keys': sorted(mcp_log_config._SENSITIVE_EXACT_KEYS),\n"
+            "    'pool_timeout': mcp_database.DEFAULT_POOL_TIMEOUT_SEC,\n"
+            "    'pool_recycle': mcp_database.DEFAULT_POOL_RECYCLE_SEC,\n"
+            "    'query_cache_size': mcp_database.DEFAULT_QUERY_CACHE_SIZE,\n"
+            "    'connect_timeout': mcp_database.DEFAULT_CONNECT_TIMEOUT_SEC,\n"
+            "    'connect_args': mcp_connect_args,\n"
+            "    'mcp_parsed': mcp_parsed,\n"
+            "}))\n"
         )
         proc = subprocess.run([str(MCP_PYTHON), "-c", probe], cwd=ROOT_DIR, capture_output=True, text=True, check=False)
         assert proc.returncode == 0, proc.stderr
+        mcp_data = json.loads(proc.stdout.strip().splitlines()[-1])
+
+        assert mcp_data["redacted_value"] == shared_logging.REDACTED_VALUE
+        assert set(mcp_data["sensitive_keys"]) == shared_logging._SENSITIVE_EXACT_KEYS
+        assert mcp_data["pool_timeout"] == shared_sqlalchemy.DEFAULT_POOL_TIMEOUT_SEC
+        assert mcp_data["pool_recycle"] == shared_sqlalchemy.DEFAULT_POOL_RECYCLE_SEC
+        assert mcp_data["query_cache_size"] == shared_sqlalchemy.DEFAULT_QUERY_CACHE_SIZE
+        assert mcp_data["connect_timeout"] == shared_sqlalchemy.DEFAULT_CONNECT_TIMEOUT_SEC
+        assert mcp_data["connect_args"] == shared_connect_args
+
+        for parsed in (shared_parsed, mcp_data["mcp_parsed"]):
+            assert parsed["message"] == "연결 postgresql://[REDACTED]@postgres:5432/ops_flow"
+            assert parsed["authorization"] == REDACTED_VALUE
+            assert parsed["mcp_api_token"] == REDACTED_VALUE
+            assert parsed["client_secret"] == REDACTED_VALUE
+            assert parsed["litellm_master_key"] == REDACTED_VALUE
+            assert parsed["nested"]["api_key"] == REDACTED_VALUE
+            assert parsed["nested"]["X-Internal-Token"] == REDACTED_VALUE
+            assert parsed["nested"]["dsn"] == "amqp://[REDACTED]@rabbitmq:5672/ops_flow"
+            assert "exc_secret" not in parsed["exception"]
+            assert "[REDACTED]" in parsed["exception"]
+            assert parsed["lock_token"] == "lock-uuid-keep-visible"
+            assert parsed["output_tokens"] == 42

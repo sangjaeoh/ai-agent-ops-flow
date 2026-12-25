@@ -1,5 +1,5 @@
 # Local caches, virtualenvs & bytecode
-.venv
+**/.venv
 venv
 .cache
 **/.mypy_cache
@@ -41,10 +41,13 @@ AGENTS.md
 Makefile
 docker-compose*.yml
 docker-compose*.yaml
-docker
+infra/postgres
+infra/rabbitmq
+infra/litellm
 docs
 data
-scripts
+tools
 tests
-mcp_server
-web
+backend/**/tests
+backend/ops/mcp
+frontend

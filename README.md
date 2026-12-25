@@ -45,9 +45,9 @@
 ### 사전 요구사항
 
 - **Docker, Docker Compose**: 컨테이너 12개를 함께 띄우므로 Docker 메모리 8 GiB 이상, ONNX 모델 캐시용 디스크 몇 GB를 권장합니다.
-- **Python 3.12~3.13, `uv`**: 호스트 스크립트를 돌리고 루트와 `mcp_server` 가상환경을 맞출 때 씁니다.
-- **Google Gemini API 키**: [docker/litellm/litellm_config.yaml](docker/litellm/litellm_config.yaml)에 지정한 채팅 모델을 호출할 때 씁니다.
-- **Node.js 22 이상**: Next.js 16 웹 콘솔(`web/`) 개발·빌드·테스트(`make test-frontend`, `make build-frontend`, `make smoke-frontend`)에 필요합니다.
+- **Python 3.12~3.13, `uv`**: 호스트 스크립트를 돌리고 `uv workspace`와 독립 `backend/ops/mcp` 가상환경을 맞출 때 씁니다.
+- **Google Gemini API 키**: [infra/litellm/litellm_config.yaml](infra/litellm/litellm_config.yaml)에 지정한 채팅 모델을 호출할 때 씁니다.
+- **Node.js 22 이상**: Next.js 16 웹 콘솔(`frontend/web/`) 개발·빌드·테스트(`make test-frontend`, `make build-frontend`, `make smoke-frontend`)에 필요합니다.
 
 ### 빠른 실행
 
@@ -103,14 +103,14 @@ docker compose down -v    # 컨테이너와 PostgreSQL 볼륨까지 초기화
 
 - **로컬 포트 충돌**: 호스트에서 PostgreSQL `5432`, Redis `6379`, RabbitMQ `5672`, API `8000` 포트를 이미 쓰고 있다면 `.env`의 `*_HOST_PORT` 값을 바꾼 뒤 `make up`을 실행하세요.
 - **`make up`에서 ONNX 캐시 없음 오류**: `.cache/infinity_onnx/`가 없으면 기동이 막힙니다. `make prepare-onnx`를 먼저 실행하세요.
-- **`make seed` 60초 타임아웃**: 첫 임베딩 워밍업 중 CPU 부하로 기본 60초를 넘길 수 있습니다. 시드는 중복 데이터를 건너뛰므로 `make seed`를 다시 실행하거나 `uv run python scripts/seed_data.py --wait --timeout 180`을 쓰세요.
-- **컨테이너 상태와 로그 확인**: `docker compose ps`와 `docker compose logs -f api rag-worker retrieval-service`로 준비 상태와 오류 원인을 확인합니다.
+- **`make seed` 60초 타임아웃**: 첫 임베딩 워밍업 중 CPU 부하로 기본 60초를 넘길 수 있습니다. 시드는 중복 데이터를 건너뛰므로 `make seed`를 다시 실행하거나 `uv run --frozen --all-packages python tools/seed_data.py --wait --timeout 180`을 쓰세요.
+- **컨테이너 상태와 로그 확인**: `docker compose ps`와 `docker compose logs -f ops-api index-worker knowledge-api`로 준비 상태와 오류 원인을 확인합니다.
 
 </details>
 
 ## 아키텍처 요약
 
-업무 영역 `ops`, 검색과 색인 영역 `knowledge`, 독립 도구 서버 `mcp-server` 세 영역으로 나뉩니다. PostgreSQL 하나를 `ops`, `knowledge`, `extensions` 스키마로 쪼개고, 서비스마다 자기 스키마만 열려 있는 전용 DB Role을 붙였습니다. 외부 LLM과 로컬 임베딩, 리랭킹 호출은 모두 LiteLLM 게이트웨이 하나를 거칩니다.
+업무 영역 `ops`, 검색과 색인 영역 `knowledge`, 독립 도구 서버 `ops-mcp` 세 영역으로 나뉩니다. PostgreSQL 하나를 `ops`, `knowledge`, `extensions` 스키마로 쪼개고, 서비스마다 자기 스키마만 열려 있는 전용 DB Role을 붙였습니다. 외부 LLM과 로컬 임베딩, 리랭킹 호출은 모두 LiteLLM 게이트웨이 하나를 거칩니다.
 
 실선은 실시간 요청, 점선은 비동기 색인과 외부 연동입니다. 기동할 때 한 번 돌고 끝나는 `migration` 러너와 Next.js 웹 콘솔(`web`)까지 합쳐 컨테이너 12개입니다.
 
@@ -123,17 +123,17 @@ flowchart TB
     end
 
     subgraph Ops["Ops · ops_api_rw"]
-        API["api :8000<br/>FastAPI + 5-Node LangGraph"]
-        Relay["outbox-relay<br/>Outbox Publisher"]
+        API["ops-api :8000<br/>FastAPI + 5-Node LangGraph"]
+        Relay["outbox-publisher<br/>Outbox Publisher"]
     end
 
     subgraph Knowledge["Knowledge · knowledge_rw"]
-        Retrieval["retrieval-service :8002<br/>Hybrid RRF + Rerank"]
-        Worker["rag-worker<br/>Chunking + Kiwi + Embed"]
+        Retrieval["knowledge-api :8002<br/>Hybrid RRF + Rerank"]
+        Worker["index-worker<br/>Chunking + Kiwi + Embed"]
     end
 
     subgraph Tool["MCP · mcp_readonly"]
-        MCP["mcp-server :8001<br/>FastMCP Standalone"]
+        MCP["ops-mcp :8001<br/>FastMCP Standalone"]
     end
 
     subgraph Gateway["AI Gateway & Local ML"]
@@ -175,34 +175,34 @@ flowchart TB
 
 ### 핵심 데이터 흐름
 
-1. **비동기 색인**: `api`가 게시글이나 규정과 `ops.domain_outbox`를 한 트랜잭션에 저장 → `outbox-relay`가 RabbitMQ `upsert`나 `delete` 큐로 발행 → `rag-worker`가 청킹, Kiwi 형태소 분석, 임베딩 후 `knowledge.rag_chunks` 갱신
-2. **병렬 읽기 채팅**: `api`가 스레드 소유권 확인과 Redis 분산 락 획득 → 5노드 LangGraph가 `retrieval-service` 검색과 `mcp-server` 조회를 병렬 호출 → 근거 문서와 답변 토큰 SSE 스트리밍
-3. **쓰기 도구 사람 승인**: 쓰기 도구를 부르면 체크포인트 저장 후 중단하고 락 해제 → `/api/v1/chat/resume`에서 소유권과 대기 승인 ID 재확인 → `mcp-server`가 허용 채널을 확인한 뒤 SHA-256 `X-Idempotency-Key`로 외부 HTTP 1회 발송
+1. **비동기 색인**: `ops-api`가 게시글이나 규정과 `ops.domain_outbox`를 한 트랜잭션에 저장 → `outbox-publisher`가 RabbitMQ `upsert`나 `delete` 큐로 발행 → `index-worker`가 청킹, Kiwi 형태소 분석, 임베딩 후 `knowledge.rag_chunks` 갱신
+2. **병렬 읽기 채팅**: `ops-api`가 스레드 소유권 확인과 Redis 분산 락 획득 → 5노드 LangGraph가 `knowledge-api` 검색과 `ops-mcp` 조회를 병렬 호출 → 근거 문서와 답변 토큰 SSE 스트리밍
+3. **쓰기 도구 사람 승인**: 쓰기 도구를 부르면 체크포인트 저장 후 중단하고 락 해제 → `/api/v1/chat/resume`에서 소유권과 대기 승인 ID 재확인 → `ops-mcp`가 허용 채널을 확인한 뒤 SHA-256 `X-Idempotency-Key`로 외부 HTTP 1회 발송
 
 ### 서비스와 코드 경로
 
 | 서비스 | 포트 | 소스 경로 | 역할 | DB 권한 |
 | :--- | :--- | :--- | :--- | :--- |
-| **`web`** | `3000` | `web/` | Next.js 16 App Router 웹 콘솔, Nonce CSP, BFF 프록시 | — |
-| **`api`** | `8000` | `app/ops/api/` | CRUD, 5노드 LangGraph SSE, `/metrics` | `ops_api_rw` |
-| **`outbox-relay`** | — | `app/ops/worker/` | Outbox 폴링과 RabbitMQ 발행 | `ops_api_rw` |
-| **`rag-worker`** | — | `app/knowledge/worker/` | `upsert`와 `delete` 큐 소비, 청킹, Kiwi 분석, 임베딩 | `knowledge_rw` |
-| **`retrieval-service`** | `8002` | `app/knowledge/api/` | 2채널 하이브리드 RRF 검색과 리랭킹 | `knowledge_rw` |
-| **`mcp-server`** | `8001` | `mcp_server/` | 독립 이미지와 `.venv`, 사내 조회와 웹훅 발송 | `mcp_readonly` |
-| **`migration`** | — | `migrations/` | 1회성 Alembic, 체크포인터, 3-Role 권한 초기화 | 슈퍼유저 |
+| **`web`** | `3000` | `frontend/web/` | Next.js 16 App Router 웹 콘솔, Nonce CSP, BFF 프록시 | — |
+| **`ops-api`** | `8000` | `backend/ops/api/` | CRUD, 5노드 LangGraph SSE, `/metrics` | `ops_api_rw` |
+| **`outbox-publisher`** | — | `backend/ops/outbox-publisher/` | Outbox 폴링과 RabbitMQ 발행 | `ops_api_rw` |
+| **`index-worker`** | — | `backend/knowledge/index-worker/` | `upsert`와 `delete` 큐 소비, 청킹, Kiwi 분석, 임베딩 | `knowledge_rw` |
+| **`knowledge-api`** | `8002` | `backend/knowledge/api/` | 2채널 하이브리드 RRF 검색과 리랭킹 | `knowledge_rw` |
+| **`ops-mcp`** | `8001` | `backend/ops/mcp/` | 독립 이미지와 `.venv`, 사내 조회와 웹훅 발송 | `mcp_readonly` |
+| **`migration`** | — | `db/migrations/` | 1회성 Alembic, 체크포인터, 3-Role 권한 초기화 | 슈퍼유저 |
 
-공용 계약과 DB, 브로커 유틸은 `app/shared/`에 두고 도메인 간 직접 import는 금지합니다. 인프라는 PostgreSQL 17, Redis 7.4, RabbitMQ 3.13, LiteLLM, Infinity 5개이고, 상세 패키지 구조는 [docs/package-structure.md](docs/package-structure.md)에 있습니다.
+공용 계약과 DB, 브로커 유틸은 `backend/shared/`에 두고 도메인 간 직접 import는 금지합니다. 인프라는 PostgreSQL 17, Redis 7.4, RabbitMQ 3.13, LiteLLM, Infinity 5개(`infra/`)이고, 상세 패키지 구조는 [docs/package-structure.md](docs/package-structure.md)에 있습니다.
 
 ### 에이전트 도구 구성
 
 | 도구 | 구분 | 실행 서비스 | 역할 |
 | :--- | :--- | :--- | :--- |
-| `search_workspace_knowledge` | 읽기 | `retrieval-service` | 벡터와 Kiwi 전문 검색 2채널 RRF 병합과 리랭킹 |
-| `get_employee_profile` | 읽기 | `mcp-server` | 직원 프로필 조회, 사번은 LLM 인자 대신 API 서버가 직접 주입 |
-| `get_board_stats` | 읽기 | `mcp-server` | 기간별, 분류별 게시글 통계와 최근 제목 집계 |
-| `list_active_policies` | 읽기 | `mcp-server` | 현재 활성 사내 규정 목록 조회 |
-| `get_kr_holidays_and_workdays` | 읽기 | `mcp-server` | 한국 공휴일과 영업일 계산, 외부 API 장애 시 로컬 폴백 |
-| `send_team_webhook` | **쓰기, 승인 필요** | `mcp-server` | 허용 채널 검증 후 리다이렉트 차단 상태로 외부 HTTP POST 1회 발송 |
+| `search_workspace_knowledge` | 읽기 | `knowledge-api` | 벡터와 Kiwi 전문 검색 2채널 RRF 병합과 리랭킹 |
+| `get_employee_profile` | 읽기 | `ops-mcp` | 직원 프로필 조회, 사번은 LLM 인자 대신 API 서버가 직접 주입 |
+| `get_board_stats` | 읽기 | `ops-mcp` | 기간별, 분류별 게시글 통계와 최근 제목 집계 |
+| `list_active_policies` | 읽기 | `ops-mcp` | 현재 활성 사내 규정 목록 조회 |
+| `get_kr_holidays_and_workdays` | 읽기 | `ops-mcp` | 한국 공휴일과 영업일 계산, 외부 API 장애 시 로컬 폴백 |
+| `send_team_webhook` | **쓰기, 승인 필요** | `ops-mcp` | 허용 채널 검증 후 리다이렉트 차단 상태로 외부 HTTP POST 1회 발송 |
 
 ### 핵심 설계와 보안 원칙
 
@@ -211,11 +211,11 @@ flowchart TB
 - **Fail-Closed 장애 격리와 정상 종료**: 검색이나 로컬 ML에 장애가 나면 추측해서 답하지 않고 오류를 돌려줍니다. Langfuse가 죽어도 채팅 응답은 그대로 나가고, `SIGTERM`을 받으면 새 채팅만 막은 채 열려 있는 SSE 연결이 끝날 때까지 기다렸다 종료합니다.
 - **운영 기동 차단**: `APP_ENV=production`에서 기본 시크릿, 평문 무인증 Redis, 값이 들어 있는 `DEFAULT_USER_ID`, `ALLOW_EVAL_SEARCH_MODE=true`, HTTPS가 아닌 웹훅 설정이 남아 있으면 서비스가 뜨지 않고 바로 종료됩니다.
 
-ADR 6건의 상세 근거와 장애 모드별 복구 표는 [docs/architecture.md](docs/architecture.md)에, 전체 라우트와 도구 실행 흐름은 [docs/flows.md](docs/flows.md)에 정리했습니다.
+ADR 7건의 상세 근거와 장애 모드별 복구 표는 [docs/architecture.md](docs/architecture.md)에, 전체 라우트와 도구 실행 흐름은 [docs/flows.md](docs/flows.md)에 정리했습니다.
 
 ## 테스트와 RAG 품질 평가
 
-테스트 전 `make setup`으로 루트와 `mcp_server/.venv` 가상환경을 동기화하세요.
+테스트 전 `make setup`으로 `uv workspace`와 독립 `backend/ops/mcp/.venv` 가상환경을 동기화하세요.
 
 ```bash
 # 락파일(Python + Web), 린트, 포맷, strict Mypy, 단위 테스트, OpenAPI/TS 정합, ESLint, Vitest
@@ -231,10 +231,10 @@ make test-int
 
 통합 테스트는 `ops_flow_test` DB를 따로 써서 로컬 개발 데이터를 건드리지 않습니다. 기존 볼륨에 `ops_flow_test`가 없다면 `docker compose down -v`로 비운 뒤 다시 띄우세요.
 
-스택을 띄우고 `make seed`까지 마친 뒤 5개 유형 20문항 골든셋 [data/eval_golden_set.json](data/eval_golden_set.json)으로 로컬 `retrieval-service`의 `vector`, `lexical`, `hybrid_rerank` 모드를 비교합니다. 외부 LLM은 호출하지 않으며 `.env`의 `ALLOW_EVAL_SEARCH_MODE=true`가 필요합니다.
+스택을 띄우고 `make seed`까지 마친 뒤 5개 유형 20문항 골든셋 [data/eval_golden_set.json](data/eval_golden_set.json)으로 로컬 `knowledge-api`의 `vector`, `lexical`, `hybrid_rerank` 모드를 비교합니다. 외부 LLM은 호출하지 않으며 `.env`의 `ALLOW_EVAL_SEARCH_MODE=true`가 필요합니다.
 
 ```bash
-uv run python scripts/eval_benchmark.py
+uv run --frozen --all-packages python tools/eval_benchmark.py
 ```
 
 통과 기준은 `hybrid_rerank`가 단일 `vector` 이상, `Hit@5 >= 0.80`, `MRR >= 0.70`, 답변 불가 질의 거절률 `>= 80%`입니다. 테스트 계층, CI 구성, 적대적 리뷰 규약은 [docs/verification-and-review.md](docs/verification-and-review.md)를 참고하세요.
@@ -243,7 +243,7 @@ uv run python scripts/eval_benchmark.py
 
 | 문서 | 다루는 내용 |
 | :--- | :--- |
-| [docs/architecture.md](docs/architecture.md) | 5개 서비스 구성, 3-Role 스키마 경계, ADR 6건, 보안과 장애 격리 기준 |
+| [docs/architecture.md](docs/architecture.md) | 6개 서비스 구성, 3-Role 스키마 경계, ADR 7건, 보안과 장애 격리 기준 |
 | [docs/flows.md](docs/flows.md) | 전체 API 라우트, 백그라운드 워커, MCP 도구 5종의 단계별 실행 흐름 |
 | [docs/package-structure.md](docs/package-structure.md) | 도메인과 프로세스 격리 원칙, 표준 파일별 책임, 새 기능 추가 절차 |
 | [docs/coding-conventions.md](docs/coding-conventions.md) | 트랜잭션 소유권, Fail-Closed와 무재시도, 구조화 로깅, 타입과 CSP 규칙 |

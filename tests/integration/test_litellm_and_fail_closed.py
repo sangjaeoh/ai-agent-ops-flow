@@ -13,19 +13,19 @@ from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 from langfuse import Langfuse
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from app.ops.api.chat.agent.graph import build_ops_graph
-from app.ops.api.chat.agent.state import AgentContext
-from app.ops.api.chat.agent.tools import NO_RELEVANT_DOCUMENTS_SIGNAL, RAG_SERVICE_UNAVAILABLE_SIGNAL
-from app.ops.api.core.auth import get_current_user
-from app.ops.api.core.metrics import MetricsRegistry
-from app.ops.api.domain.identity import ActorRole, CurrentUser, EmploymentStatus
-from app.ops.api.infra.llm import ModelRouter
-from app.ops.api.infra.mcp_client import McpClient
-from app.ops.api.infra.observability import LiteLLMAwareCallbackHandler, ObservabilityManager
-from app.ops.api.infra.retrieval_client import RetrievalClient
-from app.ops.api.main import create_app
-from app.ops.common.config import OpsSettings
-from app.shared.contracts.ids import new_uuidv7
+from ops_api.chat.agent.graph import build_ops_graph
+from ops_api.chat.agent.state import AgentContext
+from ops_api.chat.agent.tools import NO_RELEVANT_DOCUMENTS_SIGNAL, RAG_SERVICE_UNAVAILABLE_SIGNAL
+from ops_api.core.auth import get_current_user
+from ops_api.core.metrics import MetricsRegistry
+from ops_api.domain.identity import ActorRole, CurrentUser, EmploymentStatus
+from ops_api.infra.llm import ModelRouter
+from ops_api.infra.mcp_client import McpClient
+from ops_api.infra.observability import LiteLLMAwareCallbackHandler, ObservabilityManager
+from ops_api.infra.retrieval_client import RetrievalClient
+from ops_api.main import create_app
+from ops_common.config import OpsSettings
+from shared.contracts.ids import new_uuidv7
 from tests.helpers import FakeStreamingChatModel, ScriptedChatModel, parse_sse_events
 
 

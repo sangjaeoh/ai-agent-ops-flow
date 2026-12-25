@@ -21,21 +21,17 @@ import pytest
 from langchain_core.messages import AIMessage
 from psycopg import errors as pg_errors
 
-from app.ops.api.chat.agent.nodes.tool_execution import make_approval_id
-from app.ops.api.infra.llm import ModelRouter
-from app.ops.api.infra.mcp_client import McpClient
-from app.ops.api.main import create_app
-from app.ops.common.config import OpsSettings
-from app.shared.contracts.ids import new_uuidv7
-from mcp_server.tools.external import (
-    get_kr_holidays_and_workdays_impl,
-    send_team_webhook_impl,
-)
+from ops_api.chat.agent.nodes.tool_execution import make_approval_id
+from ops_api.infra.llm import ModelRouter
+from ops_api.infra.mcp_client import McpClient
+from ops_api.main import create_app
+from ops_common.config import OpsSettings
+from shared.contracts.ids import new_uuidv7
 from tests.helpers import ScriptedChatModel, parse_sse_events
 from tests.integration.helpers import get_free_port, seed_department, seed_employee, seed_user
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-MCP_PYTHON = ROOT_DIR / "mcp_server" / ".venv" / "bin" / "python"
+MCP_PYTHON = ROOT_DIR / "backend" / "ops" / "mcp" / ".venv" / "bin" / "python"
 
 
 class _WebhookRecorder:
@@ -106,7 +102,7 @@ def live_test_mcp_server(
 ) -> Iterator[dict[str, str]]:
     """Run an isolated FastMCP server bound to ops_flow_test (`mcp_readonly`) for deterministic E2E tests."""
     assert MCP_PYTHON.exists(), (
-        f"Standalone mcp_server venv not found at {MCP_PYTHON}. Run `uv sync --directory mcp_server --no-install-project`."
+        f"Standalone ops-mcp venv not found at {MCP_PYTHON}. Run `uv sync --directory backend/ops/mcp --frozen`."
     )
     port = get_free_port()
     token = "test-mcp-integration-secret"
@@ -130,7 +126,7 @@ def live_test_mcp_server(
     )
 
     proc = subprocess.Popen(
-        [str(MCP_PYTHON), "-m", "mcp_server.server"],
+        [str(MCP_PYTHON), "-m", "ops_mcp.server"],
         cwd=str(ROOT_DIR),
         env=env,
         stdout=subprocess.PIPE,
@@ -337,7 +333,7 @@ async def test_mcp_server_bearer_auth_health_bypass_and_prod_token_guard(
             [
                 str(MCP_PYTHON),
                 "-c",
-                "from mcp_server.core.config import McpServerSettings, validate_mcp_settings; "
+                "from ops_mcp.core.config import McpServerSettings, validate_mcp_settings; "
                 "validate_mcp_settings(McpServerSettings())",
             ],
             cwd=str(ROOT_DIR),
@@ -441,30 +437,43 @@ async def test_holiday_fallback_local_json_deduplication_and_out_of_range_warnin
     finally:
         await mcp_client.aclose()
 
-    def _timeout_transport(_request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("simulated Nager.Date timeout")
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(_timeout_transport)) as mock_http:
-        out_range = await get_kr_holidays_and_workdays_impl(
-            start_date="2029-05-01",
-            end_date="2029-05-05",
-            http_client=mock_http,
-        )
+    fallback_probe = (
+        "import asyncio, json, httpx\n"
+        "from ops_mcp.tools.external import get_kr_holidays_and_workdays_impl\n"
+        "async def run():\n"
+        "    def _timeout(_req):\n"
+        "        raise httpx.ReadTimeout('simulated Nager.Date timeout')\n"
+        "    async with httpx.AsyncClient(transport=httpx.MockTransport(_timeout)) as h:\n"
+        "        out_range = await get_kr_holidays_and_workdays_impl(\n"
+        "            start_date='2029-05-01', end_date='2029-05-05', http_client=h\n"
+        "        )\n"
+        "    def _partial(req):\n"
+        "        if '/2026/KR' in str(req.url):\n"
+        "            return httpx.Response(200, json=[{'date': '2026-12-25', 'localName': '기독탄신일'}])\n"
+        "        return httpx.Response(503, text='upstream down')\n"
+        "    async with httpx.AsyncClient(transport=httpx.MockTransport(_partial)) as h:\n"
+        "        cross = await get_kr_holidays_and_workdays_impl(\n"
+        "            start_date='2026-12-30', end_date='2027-01-04', http_client=h\n"
+        "        )\n"
+        "    print(json.dumps({'out_range': out_range, 'cross': cross}))\n"
+        "asyncio.run(run())\n"
+    )
+    proc = await asyncio.to_thread(
+        subprocess.run,
+        [str(MCP_PYTHON), "-c", fallback_probe],
+        cwd=str(ROOT_DIR),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"holiday fallback probe failed:\n{proc.stdout}\n{proc.stderr}"
+    probe_data = json.loads(proc.stdout.strip().splitlines()[-1])
+    out_range = probe_data["out_range"]
     assert out_range["source"] == "local_fallback"
     assert out_range["warning"] is not None
     assert "2029" in out_range["warning"]
 
-    def _partial_transport(request: httpx.Request) -> httpx.Response:
-        if "/2026/KR" in str(request.url):
-            return httpx.Response(200, json=[{"date": "2026-12-25", "localName": "기독탄신일"}])
-        return httpx.Response(503, text="upstream down")
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(_partial_transport)) as partial_http:
-        cross = await get_kr_holidays_and_workdays_impl(
-            start_date="2026-12-30",
-            end_date="2027-01-04",
-            http_client=partial_http,
-        )
+    cross = probe_data["cross"]
     assert cross["source"] == "partial_fallback"
     assert cross["total_days"] == 6
     assert cross["weekend_days"] == 2
@@ -479,22 +488,42 @@ async def test_webhook_allowlist_ssrf_guard_mock_mode_redirect_block_and_idempot
 ) -> None:
     webhook_recorder.clear()
 
-    with pytest.raises(ValueError, match="not allowed"):
-        await send_team_webhook_impl(
-            channel_key="http://169.254.169.254/latest/meta-data",
-            title="SSRF",
-            message="attack",
-            idempotency_key="t:abc",
-            webhook_channels={"general_affairs": "", "ops_alert": ""},
-        )
-
-    redirect_res = await send_team_webhook_impl(
-        channel_key="ops_alert",
-        title="Redirect Test",
-        message="Must not follow 302",
-        idempotency_key="t:redir123",
-        webhook_channels={"ops_alert": f"http://127.0.0.1:{webhook_recorder.port}/redirect"},
+    ssrf_probe = (
+        "import asyncio, json\n"
+        "from ops_mcp.tools.external import send_team_webhook_impl\n"
+        "async def run():\n"
+        "    rejected = False\n"
+        "    try:\n"
+        "        await send_team_webhook_impl(\n"
+        "            channel_key='http://169.254.169.254/latest/meta-data',\n"
+        "            title='SSRF',\n"
+        "            message='attack',\n"
+        "            idempotency_key='t:abc',\n"
+        "            webhook_channels={'general_affairs': '', 'ops_alert': ''},\n"
+        "        )\n"
+        "    except ValueError as exc:\n"
+        "        rejected = 'not allowed' in str(exc)\n"
+        "    assert rejected, 'SSRF channel was not rejected'\n"
+        "    redirect_res = await send_team_webhook_impl(\n"
+        "        channel_key='ops_alert',\n"
+        "        title='Redirect Test',\n"
+        "        message='Must not follow 302',\n"
+        "        idempotency_key='t:redir123',\n"
+        f"        webhook_channels={{'ops_alert': 'http://127.0.0.1:{webhook_recorder.port}/redirect'}},\n"
+        "    )\n"
+        "    print(json.dumps(redirect_res))\n"
+        "asyncio.run(run())\n"
     )
+    ssrf_proc = await asyncio.to_thread(
+        subprocess.run,
+        [str(MCP_PYTHON), "-c", ssrf_probe],
+        cwd=str(ROOT_DIR),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ssrf_proc.returncode == 0, f"webhook SSRF/redirect probe failed:\n{ssrf_proc.stdout}\n{ssrf_proc.stderr}"
+    redirect_res = json.loads(ssrf_proc.stdout.strip().splitlines()[-1])
     assert redirect_res["status"] == "failed"
     assert redirect_res["error_code"] == "FAILED_NO_RETRY"
     assert webhook_recorder.received == []
@@ -851,9 +880,9 @@ async def test_mcp_ready_503_zero_prepared_statements_and_views_information_sche
 
     ready_503_script = (
         "import asyncio, httpx\n"
-        "from mcp_server.core.database import check_mcp_engine_health, create_mcp_engine\n"
-        "from mcp_server.core.config import McpServerSettings\n"
-        "from mcp_server.server import create_mcp_server\n"
+        "from ops_mcp.core.database import check_mcp_engine_health, create_mcp_engine\n"
+        "from ops_mcp.core.config import McpServerSettings\n"
+        "from ops_mcp.server import create_mcp_server\n"
         "async def run():\n"
         "    mcp = create_mcp_server(McpServerSettings(mcp_api_token='tok-ready-test'))\n"
         "    http_app = mcp.http_app(stateless_http=True)\n"
@@ -887,7 +916,7 @@ async def test_mcp_ready_503_zero_prepared_statements_and_views_information_sche
     prep_script = (
         "import asyncio, os\n"
         "from sqlalchemy import text\n"
-        "from mcp_server.core.database import check_mcp_engine_health, create_mcp_engine\n"
+        "from ops_mcp.core.database import check_mcp_engine_health, create_mcp_engine\n"
         "async def run():\n"
         "    engine = create_mcp_engine(os.environ['MCP_READONLY_DB_DSN'], pool_size=2, max_overflow=2)\n"
         "    try:\n"
@@ -914,34 +943,44 @@ async def test_mcp_ready_503_zero_prepared_statements_and_views_information_sche
     )
     assert proc_prep.returncode == 0, f"mcp prepared_statements probe failed:\n{proc_prep.stdout}\n{proc_prep.stderr}"
 
-    from sqlalchemy import BigInteger, Date, DateTime, Integer, Numeric, String
-    from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+    views_probe = (
+        "import json\n"
+        "from sqlalchemy import BigInteger, Date, DateTime, Integer, Numeric, String\n"
+        "from sqlalchemy.dialects.postgresql import UUID as PG_UUID\n"
+        "from ops_mcp.core.views import ops_views_metadata\n"
+        "def _udt(t):\n"
+        "    if isinstance(t, PG_UUID): return 'uuid'\n"
+        "    if isinstance(t, BigInteger): return 'int8'\n"
+        "    if isinstance(t, Integer): return 'int4'\n"
+        "    if isinstance(t, Numeric): return 'numeric'\n"
+        "    if isinstance(t, String): return 'varchar'\n"
+        "    if isinstance(t, DateTime): return 'timestamptz'\n"
+        "    if isinstance(t, Date): return 'date'\n"
+        "    raise AssertionError(f'Unsupported view column type: {t!r}')\n"
+        "out = {\n"
+        "    f'{tbl.schema}.{tbl.name}': {col.name: _udt(col.type) for col in tbl.columns}\n"
+        "    for tbl in ops_views_metadata.tables.values()\n"
+        "}\n"
+        "print(json.dumps(out))\n"
+    )
+    proc_views = await asyncio.to_thread(
+        subprocess.run,
+        [str(MCP_PYTHON), "-c", views_probe],
+        cwd=str(ROOT_DIR),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_views.returncode == 0, f"mcp views probe failed:\n{proc_views.stdout}\n{proc_views.stderr}"
+    declared_views: dict[str, dict[str, str]] = json.loads(proc_views.stdout.strip().splitlines()[-1])
 
-    from mcp_server.core.views import ops_views_metadata
-
-    def _udt_for_col(col_type: object) -> str:
-        if isinstance(col_type, PG_UUID):
-            return "uuid"
-        if isinstance(col_type, BigInteger):
-            return "int8"
-        if isinstance(col_type, Integer):
-            return "int4"
-        if isinstance(col_type, Numeric):
-            return "numeric"
-        if isinstance(col_type, String):
-            return "varchar"
-        if isinstance(col_type, DateTime):
-            return "timestamptz"
-        if isinstance(col_type, Date):
-            return "date"
-        raise AssertionError(f"Unsupported view column type: {col_type!r}")
-
-    assert len(ops_views_metadata.tables) == 3
+    assert len(declared_views) == 3
     async with (
         await psycopg.AsyncConnection.connect(migration_test_db_dsn, prepare_threshold=None) as conn,
         conn.cursor() as cur,
     ):
-        for view_table in ops_views_metadata.tables.values():
+        for qualified_name, decl_cols in declared_views.items():
+            schema_name, view_name = qualified_name.split(".", 1)
             await cur.execute(
                 """
                 SELECT column_name, udt_name
@@ -949,12 +988,11 @@ async def test_mcp_ready_503_zero_prepared_statements_and_views_information_sche
                 WHERE table_schema = %s AND table_name = %s
                 ORDER BY ordinal_position
                 """,
-                (view_table.schema, view_table.name),
+                (schema_name, view_name),
             )
             db_cols = dict(await cur.fetchall())
-            decl_cols = {col.name: _udt_for_col(col.type) for col in view_table.columns}
             assert decl_cols == db_cols, (
-                f"View schema mismatch for {view_table.schema}.{view_table.name}: views.py={decl_cols} vs DB={db_cols}"
+                f"View schema mismatch for {qualified_name}: views.py={decl_cols} vs DB={db_cols}"
             )
 
 
@@ -1148,9 +1186,9 @@ async def test_chat_threads_repository_atomic_ownership_monotonic_tiebreak_and_s
     migrated_test_db: str,
 ) -> None:
     """Verify real Postgres SQL for upsert conflict->False, GREATEST monotonic update, equal-timestamp tiebreak, and touch->False rollback."""
-    from app.ops.api.chat.repository import list_chat_threads, touch_chat_thread, upsert_chat_thread
-    from app.ops.api.chat.sse import _persist_assistant_audit_log
-    from app.shared.db.sqlalchemy import create_async_pg_engine, create_session_factory
+    from ops_api.chat.repository import list_chat_threads, touch_chat_thread, upsert_chat_thread
+    from ops_api.chat.sse import _persist_assistant_audit_log
+    from shared.db.sqlalchemy import create_async_pg_engine, create_session_factory
 
     seeded = await _seed_ops_fixtures(migrated_test_db)
     u1, u2, u_tie = seeded["user1"], seeded["user2"], seeded["user_tie"]

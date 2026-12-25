@@ -14,25 +14,46 @@ from typing import Any
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_INITIAL_MIGRATION_REL = "migrations/versions/0001_v0_1_0_initial.py"
+_INITIAL_MIGRATION_REL = "db/migrations/src/db_migrations/versions/0001_v0_1_0_initial.py"
 _INITIAL_MIGRATION_SHA256 = "7463ee7b68bd9993ab253beb23d80974f4c3eae566e276ad87b55ffa5047cc1c"
 _FORBIDDEN_UNIT_SKIP_MARKERS: frozenset[str] = frozenset({"skip", "skipif", "xfail"})
 _FORBIDDEN_UNIT_SKIP_CALLS: frozenset[str] = frozenset({"skip", "xfail"})
 
-_FUTURE_ROOTS: tuple[str, ...] = ("app", "mcp_server", "migrations", "scripts")
-_LOG_ROOTS: tuple[str, ...] = ("app", "mcp_server", "migrations")
-_SETTINGS_ROOTS: tuple[str, ...] = ("app", "migrations")
+_WORKSPACE_SRC_ROOTS: tuple[str, ...] = (
+    "backend/shared/src",
+    "backend/ops/common/src",
+    "backend/ops/api/src",
+    "backend/ops/outbox-publisher/src",
+    "backend/knowledge/common/src",
+    "backend/knowledge/api/src",
+    "backend/knowledge/index-worker/src",
+    "db/migrations/src",
+)
+_LOG_ROOTS: tuple[str, ...] = (*_WORKSPACE_SRC_ROOTS, "backend/ops/mcp/src")
+_FUTURE_ROOTS: tuple[str, ...] = (*_LOG_ROOTS, "tools")
+_SETTINGS_ROOTS: tuple[str, ...] = _WORKSPACE_SRC_ROOTS
+_UNIT_TEST_ROOTS: tuple[str, ...] = (
+    "backend/shared/tests",
+    "backend/ops/common/tests",
+    "backend/ops/api/tests",
+    "backend/ops/outbox-publisher/tests",
+    "backend/ops/mcp/tests",
+    "backend/knowledge/common/tests",
+    "backend/knowledge/api/tests",
+    "backend/knowledge/index-worker/tests",
+    "tests/unit",
+)
 _LOG_METHODS: frozenset[str] = frozenset({"debug", "info", "warning", "error", "exception", "critical"})
 _SNAKE_CASE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _KOREAN_CHAR_RE = re.compile(r"[가-힣]")
 _BASE_SETTINGS_ALLOWED: frozenset[tuple[str, str]] = frozenset(
     {
-        ("app/shared/runtime/config.py", "BaseServiceSettings"),
+        ("backend/shared/src/shared/runtime/config.py", "BaseServiceSettings"),
     }
 )
 _NON_STR_ENUM_ALLOWED: frozenset[tuple[str, str]] = frozenset(
     {
-        ("app/ops/api/chat/agent/tools.py", "_Unset"),
+        ("backend/ops/api/src/ops_api/chat/agent/tools.py", "_Unset"),
     }
 )
 _NON_STR_ENUM_BASES: frozenset[str] = frozenset({"Enum", "IntEnum", "Flag", "IntFlag", "ReprEnum"})
@@ -366,14 +387,14 @@ def _collect_fastapi_routes(routes: Iterable[Any], *, prefix: str = "") -> set[t
 
 
 def _collect_mcp_routes_and_tools() -> tuple[set[tuple[str, str]], set[str]]:
-    mcp_python = REPO_ROOT / "mcp_server" / ".venv" / "bin" / "python"
-    assert mcp_python.exists(), f"Expected independent mcp_server venv at {mcp_python}. Run 'make setup' first."
+    mcp_python = REPO_ROOT / "backend" / "ops" / "mcp" / ".venv" / "bin" / "python"
+    assert mcp_python.exists(), f"Expected independent ops-mcp venv at {mcp_python}. Run 'make setup' first."
 
     probe_script = (
         "import asyncio, json\n"
         "from starlette.routing import Route\n"
-        "from mcp_server.core.config import McpServerSettings\n"
-        "from mcp_server.server import create_mcp_server\n"
+        "from ops_mcp.core.config import McpServerSettings\n"
+        "from ops_mcp.server import create_mcp_server\n"
         "mcp = create_mcp_server(\n"
         "    McpServerSettings(\n"
         "        _env_file=None,\n"
@@ -395,7 +416,6 @@ def _collect_mcp_routes_and_tools() -> tuple[set[tuple[str, str]], set[str]]:
         "print(json.dumps({'tools': tools, 'routes': sorted(routes)}))\n"
     )
     clean_env = {k: os.environ[k] for k in ("PATH", "HOME", "SYSTEMROOT") if k in os.environ}
-    clean_env["PYTHONPATH"] = str(REPO_ROOT)
     result = subprocess.run(
         [str(mcp_python), "-c", probe_script],
         cwd=str(REPO_ROOT),
@@ -541,7 +561,7 @@ def _parse_flows_doc(
 
 class TestCodeConsistency:
     def test_all_python_modules_start_with_future_annotations(self) -> None:
-        """`app/`, `mcp_server/`, `migrations/`, `scripts/` 내 모든 비-`__init__.py` 파일이 `from __future__ import annotations`로 시작하는지 검증한다."""
+        """전 백엔드 패키지, `db/migrations`, `tools/` 내 비-`__init__.py` 파일이 `from __future__ import annotations`로 시작하는지 검증한다."""
         py_files = _iter_python_files(_FUTURE_ROOTS)
         assert py_files
         missing: list[str] = []
@@ -552,7 +572,7 @@ class TestCodeConsistency:
         assert missing == [], f"Files missing leading 'from __future__ import annotations': {missing}"
 
     def test_all_logger_calls_use_lazy_formatting_and_snake_case_event(self) -> None:
-        """`app/`, `mcp_server/`, `migrations/` 모든 logger 호출이 lazy `%s`, 한국어 원칙, `extra['event']` snake_case 규약을 따르는지 AST로 검증한다."""
+        """전 백엔드 패키지 및 `db/migrations` 모든 logger 호출이 lazy `%s`, 한국어 원칙, `extra['event']` snake_case 규약을 따르는지 AST로 검증한다."""
         py_files = _iter_python_files(_LOG_ROOTS)
         assert py_files
         violations: list[str] = []
@@ -561,7 +581,7 @@ class TestCodeConsistency:
         assert violations == [], f"Logger consistency violations detected: {violations}"
 
     def test_domain_settings_do_not_subclass_base_settings_directly(self) -> None:
-        """`app/`, `migrations/` 내 설정 클래스는 `BaseServiceSettings` 외에 `BaseSettings`를 직접 상속하지 않음을 AST로 검증한다."""
+        """워크스페이스 패키지 및 `db/migrations` 내 설정 클래스는 `BaseServiceSettings` 외에 `BaseSettings`를 직접 상속하지 않음을 AST로 검증한다."""
         violations: list[str] = []
         for py_file in _iter_python_files(_SETTINGS_ROOTS):
             rel_path = py_file.relative_to(REPO_ROOT).as_posix()
@@ -575,7 +595,7 @@ class TestCodeConsistency:
         assert violations == [], f"Direct BaseSettings subclasses forbidden outside BaseServiceSettings: {violations}"
 
     def test_domain_enums_use_str_enum(self) -> None:
-        """`app/`, `mcp_server/`, `migrations/` 내 도메인 열거형이 `StrEnum`을 사용하는지 AST로 검증한다."""
+        """전 백엔드 패키지 및 `db/migrations` 내 도메인 열거형이 `StrEnum`을 사용하는지 AST로 검증한다."""
         violations: list[str] = []
         for py_file in _iter_python_files(_LOG_ROOTS):
             rel_path = py_file.relative_to(REPO_ROOT).as_posix()
@@ -590,13 +610,13 @@ class TestCodeConsistency:
 
     def test_preserved_contract_symbols_remain_exported(self) -> None:
         """`AGENTS.md` §1 계약 보존 심볼(`OptionalOpsSessionFactoryDep`, `get_optional_ops_session_factory`)이 삭제되지 않았음을 검증한다."""
-        from app.ops.api.core import dependencies as ops_deps
+        from ops_api.core import dependencies as ops_deps
 
         assert hasattr(ops_deps, "OptionalOpsSessionFactoryDep")
         assert callable(getattr(ops_deps, "get_optional_ops_session_factory", None))
 
     def test_initial_migration_file_is_immutable(self) -> None:
-        """`AGENTS.md` §1 절대 무변경 파일(`0001_v0_1_0_initial.py`)이 수정·삭제·이동되지 않았음을 SHA-256으로 검증한다."""
+        """확정 마이그레이션 리비전(`0001_v0_1_0_initial.py`)의 내용이 1바이트도 수정되지 않았음을 SHA-256으로 검증한다."""
         mig_path = REPO_ROOT / _INITIAL_MIGRATION_REL
         assert mig_path.is_file(), f"Missing immutable migration file: {_INITIAL_MIGRATION_REL}"
         actual_sha256 = hashlib.sha256(mig_path.read_bytes()).hexdigest()
@@ -626,22 +646,20 @@ class TestCodeConsistency:
         assert tracked_secrets == [], f"Tracked dotenv secret files forbidden: {tracked_secrets}"
 
     def test_unit_tests_forbid_skip_skipif_and_xfail(self) -> None:
-        """`tests/unit/` 내 `@pytest.mark.skip`/`skipif`/`xfail` 및 `pytest.skip()`/`xfail()` 무음 우회를 AST로 차단한다."""
-        unit_files = sorted((REPO_ROOT / "tests" / "unit").rglob("*.py"))
+        """전 모듈 단위 테스트 및 `tests/unit/` 내 `@pytest.mark.skip`/`skipif`/`xfail` 및 `pytest.skip()`/`xfail()` 무음 우회를 AST로 차단한다."""
+        unit_files = _iter_python_files(_UNIT_TEST_ROOTS)
         assert unit_files
         violations: list[str] = []
         for py_file in unit_files:
-            if "__pycache__" in py_file.parts:
-                continue
             violations.extend(_scan_unit_test_skip_violations(py_file))
-        assert violations == [], f"Forbidden skip/skipif/xfail usage in tests/unit: {violations}"
+        assert violations == [], f"Forbidden skip/skipif/xfail usage in unit tests: {violations}"
 
     def test_flows_doc_matches_code_routes_mcp_tools_and_rail_format(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """`docs/flows.md`가 실제 마운트된 API 라우트·MCP 도구와 1:1 일치하고 10칸 고정 레일 규약을 지키는지 검증한다."""
-        from app.knowledge.api.main import create_retrieval_app
-        from app.knowledge.common.config import RetrievalSettings
-        from app.ops.api.main import create_app
-        from app.ops.common.config import OpsSettings
+        from knowledge_api.main import create_retrieval_app
+        from knowledge_common.config import RetrievalSettings
+        from ops_api.main import create_app
+        from ops_common.config import OpsSettings
 
         flows_path = REPO_ROOT / _FLOWS_DOC_REL
         assert flows_path.is_file(), f"Missing flow documentation: {_FLOWS_DOC_REL}"

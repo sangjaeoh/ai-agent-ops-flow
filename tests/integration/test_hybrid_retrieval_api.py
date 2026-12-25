@@ -7,26 +7,26 @@ from pgvector import HalfVector
 from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import psycopg as pg_psycopg
 
-from app.knowledge.api.search.repository import (
+from knowledge_api.search.repository import (
     build_dense_candidates_stmt,
     build_fts_candidates_stmt,
     configure_search_read_transaction,
     fetch_dense_candidates,
 )
-from app.knowledge.api.search.service import PostgresHybridRetriever
-from app.knowledge.common.tokenizer import build_tsquery
-from app.knowledge.worker.service import KnowledgeIndexer
-from app.ops.worker.service import OutboxRelay
-from app.shared.broker.protocol import QUEUE_UPSERT, DeliveryContext
-from app.shared.broker.rabbitmq import RabbitMQEventConsumer, RabbitMQEventPublisher
-from app.shared.contracts.content import compute_content_hash
-from app.shared.contracts.events import EventMetadata, EventPayload, KnowledgeSyncEvent
-from app.shared.contracts.ids import new_uuidv7
-from app.shared.db.sqlalchemy import create_async_pg_engine, create_session_factory
-from scripts.eval_benchmark import compute_hit_at_k, compute_mrr
-from scripts.seed_data import seed_database
+from knowledge_api.search.service import PostgresHybridRetriever
+from knowledge_common.tokenizer import build_tsquery
+from knowledge_index_worker.service import KnowledgeIndexer
+from ops_outbox_publisher.service import OutboxRelay
+from shared.broker.protocol import QUEUE_UPSERT, DeliveryContext
+from shared.broker.rabbitmq import RabbitMQEventConsumer, RabbitMQEventPublisher
+from shared.contracts.content import compute_content_hash
+from shared.contracts.events import EventMetadata, EventPayload, KnowledgeSyncEvent
+from shared.contracts.ids import new_uuidv7
+from shared.db.sqlalchemy import create_async_pg_engine, create_session_factory
 from tests.helpers import FakeEmbeddings, FakeReranker
 from tests.integration.helpers import SCENARIO2_QUERY, wait_until
+from tools.eval_benchmark import compute_hit_at_k, compute_mrr
+from tools.seed_data import seed_database
 
 
 @pytest.mark.asyncio
@@ -199,7 +199,7 @@ async def test_seed_explain_analyze_two_indexes_and_hybrid_search_scenario2(
     assert second_seed["posts_inserted"] == 0
     assert second_seed["outbox_inserted"] == 0
 
-    from scripts.eval.config import load_post_alias_maps
+    from tools.eval.config import load_post_alias_maps
 
     alias_to_uuid, _uuid_to_alias, _uuid_to_title = load_post_alias_maps()
 
