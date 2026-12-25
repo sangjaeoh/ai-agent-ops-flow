@@ -371,13 +371,6 @@ ROUTER  | 200 반환
 
 ### 1.6 `system`
 
-#### `GET /` — 웹 콘솔 HTML 조회
-- 응답: `200 text/html`
-
-```text
-ROUTER  | 정적 index.html 200 반환
-```
-
 #### `GET /health` — 생존 확인
 - 응답: `200 HealthResponse`
 
@@ -664,4 +657,46 @@ ROUTER  | 즉시 200 반환
 ROUTER  | 읽기 전용 DB(mcp_readonly) 상태 확인
         |   실패 → 503
         | 200 반환
+```
+
+---
+
+## 4. Web BFF (Next.js)
+
+### 4.1 `proxy`
+
+#### `ALL /api/v1/{...path}` — REST API 화이트리스트 프록시
+- 진입: `web/src/app/api/v1/[...path]/route.ts` → `web/src/lib/bff-proxy.ts`
+- 응답: 업스트림 상태 코드 (`204` 빈 본문 보존 · 오류 시 RFC 9457 `502`/`504`)
+
+```text
+ROUTER  | 32-hex X-Trace-Id 정규화 · 원시 경로 순회 및 15개 REST 화이트리스트 검증
+        |   비허용 경로·메서드 → 400 또는 404 Problem Details
+        |   요청 본문 1 MiB 초과 → 413 payload_too_large
+INFRA   | 싱글톤 Undici Agent로 api:8000 전달 (redirect: manual · 허용 헤더만 전달)
+        |   업스트림 3xx · 연결 오류 → 502 bad_gateway
+        |   업스트림 타임아웃 → 504 gateway_timeout
+ROUTER  | 허용 응답 헤더만 필터링해 204 null 본문 또는 응답 본문 반환
+```
+
+#### `POST /api/v1/chat/stream` · `POST /api/v1/chat/resume` — 무버퍼 SSE 프록시
+- 진입: `web/src/app/api/v1/chat/{stream,resume}/route.ts` (`compress: false`)
+- 응답: `200 text/event-stream` (`Cache-Control: no-cache, no-transform`, `X-Accel-Buffering: no`)
+
+```text
+ROUTER  | 32-hex X-Trace-Id 정규화 · 요청 본문 1 MiB 상한 검증
+INFRA   | 싱글톤 SSE Undici Agent로 api:8000 POST 전달 (request.signal abort 연동)
+        |   업스트림 비-2xx 또는 비-SSE → 오류 응답 본문 반환
+ROUTER  | pull 기반 ReadableStream으로 청크 즉시 전달
+        |   클라이언트 abort 또는 스트림 cancel → 업스트림 abort · reader.cancel 즉시 전파
+```
+
+#### `GET /ready` · `GET /docs` · `GET /openapi.json` · `GET /api/web-health` — 상태 · 문서 프록시
+- 진입: 명시적 고정 경로 Route Handler (`web/src/app/{ready,docs,openapi.json,api/web-health}/route.ts`)
+
+```text
+ROUTER  | /api/web-health → 즉시 200 JSON 반환
+INFRA   | /ready (6초 타임아웃) · /docs · /docs/oauth2-redirect · /openapi.json을 api:8000에 전달
+        |   연결 오류 · 타임아웃 → 502 또는 504 Problem Details
+ROUTER  | /ready 503 바디 포함 응답 반환
 ```

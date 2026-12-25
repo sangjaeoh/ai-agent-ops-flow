@@ -16,7 +16,7 @@ concurrency:
 jobs:
   quality:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -31,12 +31,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "web/package-lock.json"
 
-      - name: Sync root and isolated mcp_server virtual environments
+      - name: Sync Python and Next.js web dependencies
         run: make setup
 
-      - name: Run lockfile parity and full static/unit/frontend checks
-        run: make lock-check && make check
+      - name: Run lockfile parity, static/unit/frontend checks, standalone build, and smoke test
+        run: make lock-check && make check && make build-frontend && make smoke-frontend
 
   integration:
     runs-on: ubuntu-latest
@@ -52,7 +54,7 @@ jobs:
           enable-cache: true
 
       - name: Sync root and isolated mcp_server virtual environments
-        run: make setup
+        run: make setup-python
 
       - name: Start Postgres, Redis, and RabbitMQ via Docker Compose
         env:

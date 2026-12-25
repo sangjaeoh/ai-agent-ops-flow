@@ -5,7 +5,7 @@
 ![LangGraph](https://img.shields.io/badge/LangGraph-1.3%2B-18181b?style=flat-square)
 ![FastMCP](https://img.shields.io/badge/FastMCP-4.2%2B-18181b?style=flat-square)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17%20%7C%20pgvector%20%7C%20pg__bigm-18181b?style=flat-square)
-![Docker Compose](https://img.shields.io/badge/Docker%20Compose-11%20Containers-52525b?style=flat-square)
+![Docker Compose](https://img.shields.io/badge/Docker%20Compose-12%20Containers-52525b?style=flat-square)
 
 게시판과 사내 규정 관리, AI 에이전트 채팅, 비동기 하이브리드 RAG, 독립 MCP 도구 서버를 한 스택에 묶었습니다. 임베딩과 리랭킹은 CPU에서 오프라인 ONNX로 돌아서, 외부 API 키는 `GEMINI_API_KEY` 하나만 넣으면 전체 서비스를 로컬에서 띄울 수 있습니다.
 
@@ -44,10 +44,10 @@
 
 ### 사전 요구사항
 
-- **Docker, Docker Compose**: 컨테이너 11개를 함께 띄우므로 Docker 메모리 8 GiB 이상, ONNX 모델 캐시용 디스크 몇 GB를 권장합니다.
+- **Docker, Docker Compose**: 컨테이너 12개를 함께 띄우므로 Docker 메모리 8 GiB 이상, ONNX 모델 캐시용 디스크 몇 GB를 권장합니다.
 - **Python 3.12~3.13, `uv`**: 호스트 스크립트를 돌리고 루트와 `mcp_server` 가상환경을 맞출 때 씁니다.
 - **Google Gemini API 키**: [docker/litellm/litellm_config.yaml](docker/litellm/litellm_config.yaml)에 지정한 채팅 모델을 호출할 때 씁니다.
-- **Node.js 22 이상**: 프론트엔드 정적 테스트 `make test-frontend`를 돌릴 때만 필요합니다.
+- **Node.js 22 이상**: Next.js 16 웹 콘솔(`web/`) 개발·빌드·테스트(`make test-frontend`, `make build-frontend`, `make smoke-frontend`)에 필요합니다.
 
 ### 빠른 실행
 
@@ -69,7 +69,7 @@ make seed
 - 기존 `BIGSERIAL` 로컬 볼륨은 인플레이스 업그레이드를 지원하지 않으므로, 최초 갱신 시 `docker compose down -v && docker compose up -d --build`로 클린 리셋한 뒤 `make seed`를 실행하세요.
 - `GEMINI_API_KEY`가 비어 있어도 `make up`, `/ready`, `make seed`까지는 통과하고 첫 채팅 요청에서 오류가 납니다. 실행 전에 `.env`에 키를 채워 두세요.
 - `make prepare-onnx`는 `BAAI/bge-m3`와 `BAAI/bge-reranker-v2-m3`를 현재 CPU 아키텍처에 맞게 양자화해 `.cache/infinity_onnx/`에 저장합니다. 한 번 만들어 두면 다음부터는 오프라인으로 재사용합니다.
-- `make seed`가 끝나면 브라우저에서 `http://127.0.0.1:8000`을 열면 됩니다. OpenAPI 문서는 `http://127.0.0.1:8000/docs`에 있습니다.
+- `make seed`가 끝나면 브라우저에서 `http://127.0.0.1:3000`을 열면 됩니다(채팅 `/chat`, 게시글 `/posts`, 사내 규정 `/policies`, 동기화 상태 `/sync` URL 라우팅 지원). OpenAPI 문서는 `http://127.0.0.1:3000/docs` 또는 `http://127.0.0.1:8000/docs`에 있습니다.
 
 ### 동작 확인 시나리오
 
@@ -83,7 +83,8 @@ make seed
 
 | 서비스 | 주소 | 주요 경로 |
 | :--- | :--- | :--- |
-| **Ops API & 웹 콘솔** | `http://127.0.0.1:8000` | `/`, `/docs`, `/health`, `/ready`, `/metrics` |
+| **Web 콘솔 & BFF (Next.js)** | `http://127.0.0.1:3000` | `/chat`, `/posts`, `/policies`, `/sync`, `/docs`, `/api/web-health` |
+| **Ops API** | `http://127.0.0.1:8000` | `/api/v1/*`, `/docs`, `/health`, `/ready`, `/metrics` |
 | **FastMCP 도구 서버** | `http://127.0.0.1:8001` | `/mcp`, `/health`, `/ready` |
 | **내부 검색 서비스** | `http://127.0.0.1:8002` | `/v1/search`, `/v1/sync-status`, `/health`, `/ready` |
 | **LiteLLM 게이트웨이** | `http://127.0.0.1:4000` | `/health/liveliness`, `/health/readiness` |
@@ -111,11 +112,15 @@ docker compose down -v    # 컨테이너와 PostgreSQL 볼륨까지 초기화
 
 업무 영역 `ops`, 검색과 색인 영역 `knowledge`, 독립 도구 서버 `mcp-server` 세 영역으로 나뉩니다. PostgreSQL 하나를 `ops`, `knowledge`, `extensions` 스키마로 쪼개고, 서비스마다 자기 스키마만 열려 있는 전용 DB Role을 붙였습니다. 외부 LLM과 로컬 임베딩, 리랭킹 호출은 모두 LiteLLM 게이트웨이 하나를 거칩니다.
 
-실선은 실시간 요청, 점선은 비동기 색인과 외부 연동입니다. 기동할 때 한 번 돌고 끝나는 `migration` 러너까지 합쳐 컨테이너 11개입니다.
+실선은 실시간 요청, 점선은 비동기 색인과 외부 연동입니다. 기동할 때 한 번 돌고 끝나는 `migration` 러너와 Next.js 웹 콘솔(`web`)까지 합쳐 컨테이너 12개입니다.
 
 ```mermaid
 flowchart TB
-    Client["Client / Web Console"]
+    Client["Browser (:3000)"]
+
+    subgraph Web["Web · Next.js 16 Standalone"]
+        WEB["web :3000<br/>App Router + Nonce CSP + BFF Proxy"]
+    end
 
     subgraph Ops["Ops · ops_api_rw"]
         API["api :8000<br/>FastAPI + 5-Node LangGraph"]
@@ -145,7 +150,8 @@ flowchart TB
     Gemini["Gemini API<br/>External LLM"]
     Webhook["Webhook Target<br/>or Local Mock"]
 
-    Client -->|"HTTP / SSE"| API
+    Client -->|"HTML / REST / SSE"| WEB
+    WEB -->|"Allowlist HTTP / SSE"| API
     API --> PG
     API --> Redis
     API --> LiteLLM
@@ -177,7 +183,8 @@ flowchart TB
 
 | 서비스 | 포트 | 소스 경로 | 역할 | DB 권한 |
 | :--- | :--- | :--- | :--- | :--- |
-| **`api`** | `8000` | `app/ops/api/`, `app/static/` | 웹 콘솔, CRUD, 5노드 LangGraph SSE, `/metrics` | `ops_api_rw` |
+| **`web`** | `3000` | `web/` | Next.js 16 App Router 웹 콘솔, Nonce CSP, BFF 프록시 | — |
+| **`api`** | `8000` | `app/ops/api/` | CRUD, 5노드 LangGraph SSE, `/metrics` | `ops_api_rw` |
 | **`outbox-relay`** | — | `app/ops/worker/` | Outbox 폴링과 RabbitMQ 발행 | `ops_api_rw` |
 | **`rag-worker`** | — | `app/knowledge/worker/` | `upsert`와 `delete` 큐 소비, 청킹, Kiwi 분석, 임베딩 | `knowledge_rw` |
 | **`retrieval-service`** | `8002` | `app/knowledge/api/` | 2채널 하이브리드 RRF 검색과 리랭킹 | `knowledge_rw` |
@@ -211,8 +218,11 @@ ADR 6건의 상세 근거와 장애 모드별 복구 표는 [docs/architecture.m
 테스트 전 `make setup`으로 루트와 `mcp_server/.venv` 가상환경을 동기화하세요.
 
 ```bash
-# 락파일, 린트, 포맷, strict Mypy, 단위 테스트, 프론트엔드 테스트
+# 락파일(Python + Web), 린트, 포맷, strict Mypy, 단위 테스트, OpenAPI/TS 정합, ESLint, Vitest
 make lock-check && make check
+
+# Next.js standalone 프로덕션 빌드 및 실전 서버 스모크 검증(보안 헤더, Nonce CSP, SSE 무버퍼/중단)
+make build-frontend && make smoke-frontend
 
 # 인프라 3종을 띄운 뒤 DB 권한, 분산 락, Outbox, 승인 흐름, SSRF 차단 통합 테스트 실행, GEMINI_API_KEY 불필요
 docker compose up -d --build --wait postgres redis rabbitmq

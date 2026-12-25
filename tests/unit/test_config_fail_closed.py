@@ -410,6 +410,7 @@ class TestRuntimeContractsComposeAndStaticHygiene:
         assert services["retrieval-service"]["command"] == ["python", "-m", "app.knowledge.api.main"]
         assert "api-2" not in services
         assert services["api"]["ports"] == ["${API_BIND_ADDR:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"]
+        assert services["web"]["ports"] == ["${WEB_BIND_ADDR:-127.0.0.1}:${WEB_HOST_PORT:-3000}:3000"]
         assert (
             services["retrieval-service"]["environment"]["ALLOW_EVAL_SEARCH_MODE"] == "${ALLOW_EVAL_SEARCH_MODE:-false}"
         )
@@ -423,12 +424,19 @@ class TestRuntimeContractsComposeAndStaticHygiene:
         }
         assert not (non_docker_vars - declared_vars)
 
-        # Keep EMP-001 hardcoded check and zero-innerHTML XSS hygiene check across app/static/**/*.{html,js}
-        static_dir = ROOT_DIR / "app" / "static"
-        static_files = sorted(p for p in static_dir.rglob("*") if p.is_file() and p.suffix.lower() in {".html", ".js"})
-        assert static_files
-        forbidden_dom_sinks = ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write")
-        for file_path in static_files:
+        # Keep EMP-001 hardcoded check and zero-XSS sink hygiene check across web/src/**/*.{ts,tsx}
+        web_src_dir = ROOT_DIR / "web" / "src"
+        web_files = sorted(p for p in web_src_dir.rglob("*") if p.is_file() and p.suffix.lower() in {".ts", ".tsx"})
+        assert web_files
+        assert not (ROOT_DIR / "app" / "static").exists()
+        forbidden_dom_sinks = (
+            "dangerouslySetInnerHTML",
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "document.write",
+        )
+        for file_path in web_files:
             content = file_path.read_text(encoding="utf-8")
             assert "EMP-001" not in content, f"Hardcoded EMP-001 found in {file_path}"
             for sink in forbidden_dom_sinks:

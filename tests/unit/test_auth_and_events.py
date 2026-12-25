@@ -432,7 +432,6 @@ class TestAuthAndFailClosed:
         )
         ops_routes = _collect_api_route_deps(ops_app)
         expected_ops_guards: dict[tuple[str, str], set[str]] = {
-            ("GET", "/"): set(),
             ("GET", "/health"): set(),
             ("GET", "/ready"): set(),
             ("GET", "/metrics"): set(),

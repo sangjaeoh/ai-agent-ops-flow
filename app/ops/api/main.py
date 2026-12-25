@@ -2,12 +2,9 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
 from starlette.types import Scope
 
 from app.ops.api.chat.router import router as chat_router
@@ -30,9 +27,6 @@ from app.ops.api.system.router import router as system_router
 from app.ops.common.config import OpsSettings, get_ops_settings
 from app.shared.http.middleware import SecurityHeadersMiddleware, TraceIdMiddleware
 from app.shared.runtime.version import APP_VERSION
-
-STATIC_DIR = Path(__file__).resolve().parents[2] / "static"
-STATIC_INDEX_PATH = STATIC_DIR / "index.html"
 
 
 def create_app(
@@ -106,7 +100,6 @@ def create_app(
     register_error_handlers(application)
     application.add_middleware(SecurityHeadersMiddleware, vary_header="X-User-Id")
     application.add_middleware(TraceIdMiddleware, on_request_complete=_on_request_complete)
-    application.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     application.include_router(system_router)
     application.include_router(directory_router)
@@ -114,9 +107,5 @@ def create_app(
     application.include_router(posts_router)
     application.include_router(policies_router)
     application.include_router(rag_router)
-
-    @application.get("/", include_in_schema=False)
-    async def index() -> FileResponse:
-        return FileResponse(STATIC_INDEX_PATH, media_type="text/html; charset=utf-8")
 
     return application

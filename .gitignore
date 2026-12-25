@@ -33,3 +33,10 @@ Thumbs.db
 .idea/
 .vscode/
 **/.claude/settings.local.json
+
+# Next.js frontend artifacts
+web/node_modules/
+web/.next/
+web/out/
+web/coverage/
+web/tsconfig.tsbuildinfo

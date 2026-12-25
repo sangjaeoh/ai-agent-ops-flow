@@ -6,11 +6,15 @@
 
 ## 1. 시스템 구성
 
-애플리케이션 서비스 5개, 인프라 5개, 초기화용 마이그레이션 러너 1개로 돌아갑니다.
+애플리케이션 서비스 6개(`web` Next.js BFF/콘솔 포함), 인프라 5개, 초기화용 마이그레이션 러너 1개로 돌아갑니다.
 
 ```mermaid
 flowchart LR
-    Client["Client / Web Console"]
+    Client["Browser (http://127.0.0.1:3000)"]
+
+    subgraph Web["Web Console & BFF (Next.js 16 Standalone)"]
+        WEB["web:3000\nApp Router + Nonce CSP + Allowlist BFF Proxy"]
+    end
 
     subgraph Ops["Ops Domain (Role: ops_api_rw, Schema: ops)"]
         API["api:8000\nFastAPI + 5-Node LangGraph + /metrics"]
@@ -37,7 +41,8 @@ flowchart LR
         RMQ[("rabbitmq:5672\nUpsert / Delete / Retry / DLQ")]
     end
 
-    Client -->|"HTTP / SSE"| API
+    Client -->|"HTML / REST / SSE"| WEB
+    WEB -->|"Allowlist HTTP / Unbuffered SSE"| API
     API --> PG
     API --> Redis
     API --> LiteLLM
@@ -59,7 +64,8 @@ flowchart LR
 
 | 서비스 | 역할 | 접근 경계 |
 | :--- | :--- | :--- |
-| **`api`** | 웹 콘솔, 디렉터리·게시글·규정 CRUD, 채팅 SSE·5노드 ReAct 에이전트, `/metrics` | `ops` 스키마(`ops_api_rw`), Redis 락, `retrieval-service`·`mcp-server`·`litellm` 호출 |
+| **`web`** | Next.js 16 App Router 웹 콘솔, 화면별 URL 라우팅, 요청별 Nonce CSP, 화이트리스트 REST·무버퍼 SSE BFF 프록시 | DB·Redis 직접 접근 없음, `api:8000` 내부 HTTP(`/api/v1/*`, `/ready`, `/docs`)만 호출 |
+| **`api`** | 디렉터리·게시글·규정 CRUD, 채팅 SSE·5노드 ReAct 에이전트, `/metrics` | `ops` 스키마(`ops_api_rw`), Redis 락, `retrieval-service`·`mcp-server`·`litellm` 호출 |
 | **`outbox-relay`** | `ops.domain_outbox`를 단일 CTE로 선점해 RabbitMQ `upsert`/`delete` 큐로 발행 | `ops` 스키마(`ops_api_rw`), RabbitMQ |
 | **`rag-worker`** | 큐 이벤트를 소비해 청킹·Kiwi 형태소 분석·임베딩 후 `knowledge.source_documents`·`rag_chunks` 갱신 | `knowledge` 스키마(`knowledge_rw`), RabbitMQ, `litellm` |
 | **`retrieval-service`** | `halfvec(1024)` 벡터·형태소 2채널 분리 조회 + 앱 RRF 병합과 Cross-Encoder 리랭킹 | `knowledge` 스키마(`knowledge_rw`), `litellm` |

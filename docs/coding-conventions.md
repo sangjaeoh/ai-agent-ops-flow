@@ -39,7 +39,8 @@
 
 ---
 
-## 5. 프론트엔드 무번들러 · 엄격 CSP
-- `app/static/`은 번들러 없는 순수 ES Modules와 엄격한 CSP를 유지합니다.
-- 위험한 HTML 삽입·동적 코드 실행과 인라인 `<script>`·`<style>`·`on*=`·`style=` 속성을 금지합니다.
-- 모든 상대 ES Module import는 실제 파일로 해석되어야 하며, `views/`끼리 직접 import하지 않습니다.
+## 5. 프론트엔드 (Next.js 16) · 엄격 Nonce CSP · BFF 경계
+- `web/`은 TypeScript strict, FastAPI OpenAPI 기반 자동 타입 생성(`web/openapi.json` → `web/src/lib/api/schema.d.ts`), TanStack Query v5, Zod v4, Tailwind CSS v4 + shadcn/ui 합성 패턴을 유지합니다.
+- 위험한 HTML 삽입(`dangerouslySetInnerHTML`, `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`)·동적 코드 실행(`eval`, `new Function`)·JSX 인라인 `style=` 속성을 금지하고, `src/proxy.ts`의 요청별 Nonce CSP와 `next.config.ts` 전역 보안 헤더를 유지합니다.
+- BFF 프록시(`web/src/lib/bff-proxy.ts`)는 15 REST + 2 SSE 화이트리스트, 경로 순회 차단, 1 MiB 요청 상한, `redirect: "manual"`, 무버퍼 SSE(`compress: false`) 및 클라이언트 중단 시 업스트림 즉시 취소 전파를 강제합니다.
+- 단방향 계층 의존성과 `features/*` 간 교차 import 금지를 `web/tests/static-integrity.test.ts`로 자동 검증합니다.

@@ -758,16 +758,15 @@ async def test_e2e_crud_outbox_relay_rabbitmq_worker_retrieval_within_5s(
                         assert bff_issues["items"] == []
                         assert bff_issues["total_items"] == 0
 
-                        # 8. Console HTML includes BFF sync-status badge and ES module recovery hooks
-                        html_resp = await ops_client.get("/")
-                        assert html_resp.status_code == 200
-                        assert "outbox-sync-badge" in html_resp.text
-                        assert "/static/js/main.js" in html_resp.text
+                        # 8. FastAPI no longer serves legacy static console (delegated to Next.js web:3000)
+                        root_resp = await ops_client.get("/")
+                        assert root_resp.status_code == 404
+                        assert root_resp.headers["content-type"].startswith("application/problem+json")
+                        assert root_resp.json()["code"] == "not_found"
 
-                        sync_js_resp = await ops_client.get("/static/js/views/sync.js")
-                        assert sync_js_resp.status_code == 200
-                        assert "knowledge_status" in sync_js_resp.text
-                        assert "worker_counts" in sync_js_resp.text
+                        legacy_static_resp = await ops_client.get("/static/js/views/sync.js")
+                        assert legacy_static_resp.status_code == 404
+                        assert legacy_static_resp.headers["content-type"].startswith("application/problem+json")
             finally:
                 await retrieval_http.aclose()
     finally:

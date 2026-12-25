@@ -12,11 +12,11 @@
 | `app/<domain>/common/` | 단일 도메인 내 API·워커 진짜 공용 계층 | `ops`는 `config.py`·`models.py`(`OpsBase`, `DomainOutbox`), `knowledge`는 `config.py`·`models.py`(`KnowledgeBase`, `SourceDocument`, `RagChunk`)·`ml_client.py`·`tokenizer.py`만 배치. API 전용 모델과 `api`·`worker` 및 웹·에이전트·브로커 프레임워크 import 금지(`knowledge/common`의 `sqlalchemy`는 `models.py`에만 허용) |
 | `app/<domain>/api/` | 도메인 HTTP API 서비스 | 진입점, 공통 커널(`core/`), 순수 공유 도메인 리프(`domain/`), 외부 어댑터(`infra/`), 기능 슬라이스(`<slice>/`) 배치. `worker` import 금지 |
 | `app/<domain>/worker/` | 도메인 백그라운드 워커 | 비동기 소비·폴링·색인 워커 배치. `api`, 웹 프레임워크, HTTP 공용 계층 import 금지 |
-| `app/static/` | 무번들러 웹 콘솔 | ES Modules 기반 화면(`views/`)과 공용 UI·클라이언트 유틸 배치 |
+| `web/` | Next.js 16 App Router 웹 콘솔 + BFF 프록시 | 독립 Node 22 이미지·단방향 계층(`app/` → `features/` → `components/patterns/` → `components/ui/` · `providers/` · `hooks/` → `lib/`). `features/*` 간 교차 import 및 클라이언트 서버모듈 import 금지 |
 | `mcp_server/` | 독립 MCP 도구 서버 | 독립 가상환경·독립 빌드 유지. `app.*` 일체 import 금지 |
 | `migrations/` | 스키마 마이그레이션·부트스트랩 | 스키마 리비전과 권한 초기화 배치. 기존 확정 리비전 수정 금지, 변경 시 새 리비전 추가 |
 | `scripts/` | 운영·시드·평가 CLI | 수동/운영 스크립트 전용. 런타임 패키지에서 import 금지 |
-| `tests/` | 자동화 테스트 | `unit/`, `integration/`, `frontend/`로 계층 분리 |
+| `tests/` | Python 자동화 테스트 | `unit/`, `integration/`로 계층 분리 (프론트엔드 Vitest·standalone 스모크 테스트는 `web/tests/`에 배치) |
 
 - **0바이트 `__init__.py`**: 모든 패키지 `__init__.py`는 0바이트를 유지하며, 배럴 re-export 없이 구체 모듈 경로로 직접 import합니다.
 
@@ -60,10 +60,13 @@
 - `core/`: 독립 설정, DB 엔진, 로거, 수명주기, 읽기 전용 VIEW 메타데이터
 - `tools/`: 순수 도구 구현(RDB 조회 / 외부 연동 분리)과 MCP 도구 등록 어댑터 분리 *(DB 조회는 읽기 전용 VIEW만 허용)*
 
-### 프론트엔드 (`app/static/`)
-- **단일 진입점**: 앱 부트스트랩(`/api/v1/users`·`/api/v1/departments`), 네비게이션, 화면 간 콜백 연결
-- **`views/`**: 화면 단위 상태·렌더링 *(다른 `views/` 모듈 직접 import 금지)*
-- **공용 유틸·컴포넌트**: 재사용 DOM 유틸, API/SSE 클라이언트, 안전한 마크다운 렌더러
+### 프론트엔드 (`web/`)
+- **`src/app/`**: App Router 경로(`/chat`, `/posts`, `/policies`, `/sync`), 운영 오류 경계(`global-error`, `error`, `loading`, `not-found`), BFF Route Handlers(`/api/v1/*`, `/ready`, `/docs`, `/openapi.json`, `/api/web-health`)
+- **`src/proxy.ts`**: 요청별 16바이트 난수 Nonce CSP 발급 미들웨어
+- **`src/features/`**: 도메인 슬라이스(`chat/`, `posts/`, `policies/`, `sync/`) *(다른 `features/` 슬라이스 직접 import 금지)*
+- **`src/components/patterns/` & `src/components/ui/`**: 5종 합성 쉘(`ConsoleShell`, `MasterDetailShell`, `DocumentArticle`, `DetailPaneHeader`/`EditorFooter`, `PaginationBar`)과 shadcn/ui 프리미티브(`ConfirmDialog`, `MarkdownView` 등)
+- **`src/providers/` & `src/hooks/`**: 4종 Provider(`QueryProvider`, `ConfirmDialogProvider`, `NavigationGuardProvider`, `ConsoleSessionProvider`) 및 공통 훅(`useUrlListParams`, `useZodForm`, `useDraftPersistence`)
+- **`src/lib/`**: OpenAPI 자동 생성 타입(`api/schema.d.ts`)·`openapi-fetch` 클라이언트·TanStack Query `queryOptions` 팩토리·Zod v4 스키마·SSE/Markdown 파서·서버 전용 `bff-proxy.ts`·`env.server.ts`
 
 ---
 
