@@ -397,9 +397,13 @@ SERVICE | 평가 모드 비활성 and mode != hybrid_rerank → 403
         | if mode == hybrid_rerank:
         |   parallel (asyncio.gather):
 INFRA   |     LiteLLM/Infinity 질의 임베딩 (HalfVector 변환)
-DOMAIN  |     Kiwi 형태소 분석
-REPO    |   DB 3채널 RRF 조회 (rag_chunks halfvec HNSW · FTS · bigm) 후 최종 후보만 source_documents JOIN
-        |     후보 없음 → 200 반환 (NO_RELEVANT_DOCUMENTS)
+DOMAIN  |     Kiwi 형태소 분석 (tsquery 생성)
+SERVICE |   단명 DB 읽기 트랜잭션 (REPEATABLE READ READ ONLY · 타임아웃 · hnsw.iterative_scan):
+REPO    |     벡터 채널 후보 ID·유사도 조회 (rag_chunks halfvec HNSW, NaN 제거)
+        |     tsquery가 있으면 형태소 채널 후보 ID·점수 조회 (rag_chunks tsv_content GIN)
+SERVICE |     앱 계층 2채널 RRF 순위 융합 (상위 candidate_limit 선정)
+        |       후보 없음 → 200 반환 (NO_RELEVANT_DOCUMENTS)
+REPO    |     최종 후보 ID만 rag_chunks · source_documents 명시 컬럼 조회 (raw_body 제외)
 SERVICE |   리랭킹 잔여 시간 부족 → 503 ml_service_unavailable
 INFRA   |   LiteLLM/Infinity Cross-Encoder 리랭킹 (재시도 0회)
         |     실패 → 503 ml_service_unavailable
@@ -410,14 +414,21 @@ ROUTER  |   200 반환 (OK)
 # 3. 평가 모드 전용 경로
         | elif mode == vector:
 INFRA   |   LiteLLM/Infinity 질의 임베딩 (HalfVector 변환)
-REPO    |   DB MATERIALIZED halfvec HNSW 조회 후 source_documents JOIN
-SERVICE |   유사도 임계치 필터
+SERVICE |   단명 DB 읽기 트랜잭션 (REPEATABLE READ READ ONLY · 타임아웃 · hnsw.iterative_scan):
+REPO    |     벡터 채널 후보 ID·유사도 조회 (rag_chunks halfvec HNSW, NaN 제거)
+SERVICE |     유사도 임계치 필터 및 상위 top_k 선정
+        |       통과 없음 → 200 반환 (NO_RELEVANT_DOCUMENTS)
+REPO    |     선정 ID만 rag_chunks · source_documents 명시 컬럼 조회 (raw_body 제외)
 ROUTER  |   200 반환
 
         | elif mode == lexical:
-DOMAIN  |   Kiwi 형태소 분석
+DOMAIN  |   Kiwi 형태소 분석 (tsquery 생성)
         |     토큰 없음 → 200 반환 (NO_RELEVANT_DOCUMENTS)
-REPO    |   DB FTS · bigm RRF 조회 후 source_documents JOIN
+SERVICE |   단명 DB 읽기 트랜잭션 (REPEATABLE READ READ ONLY · 타임아웃):
+REPO    |     형태소 채널 후보 ID·점수 조회 (rag_chunks tsv_content GIN)
+SERVICE |     앱 계층 RRF 점수 부여 및 상위 top_k 선정
+        |       후보 없음 → 200 반환 (NO_RELEVANT_DOCUMENTS)
+REPO    |     선정 ID만 rag_chunks · source_documents 명시 컬럼 조회 (raw_body 제외)
 ROUTER  |   200 반환
 ```
 
@@ -432,7 +443,8 @@ ROUTER  |   200 반환
 
 ```text
 ROUTER  | 내부 토큰 불일치 → 401
-REPO    | source_documents 명시 컬럼 3쿼리 조회 (raw_body 제외: worker_counts · serving_counts · recent_states)
+SERVICE | 단명 DB 읽기 트랜잭션 (REPEATABLE READ READ ONLY · 타임아웃):
+REPO    |   source_documents 명시 컬럼 3쿼리 조회 (raw_body 제외: worker_counts · serving_counts · recent_states)
 SERVICE | 오류 코드 표준 목록으로 정규화
 ROUTER  | 200 반환
 ```

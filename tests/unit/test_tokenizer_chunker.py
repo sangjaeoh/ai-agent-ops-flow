@@ -8,8 +8,6 @@ import pytest
 
 from app.knowledge.common.tokenizer import (
     build_tsquery,
-    escape_like_pattern,
-    extract_bigm_patterns,
     extract_tokens,
     get_kiwi,
     sanitize_tsquery_token,
@@ -60,10 +58,6 @@ class TestKoreanTokenizer:
         assert "제4조의2" in tsq
         assert "제12조의10" in tsq
 
-        patterns = extract_bigm_patterns(text)
-        assert "%제4조의2%" in patterns
-        assert "%제12조의10%" in patterns
-
     def test_mixed_case_doc_code_preserved_and_deduplicated(self) -> None:
         tokens = extract_tokens("Pol-Expense 와 pol-expense 및 POL-EXPENSE 확인")
         lowered = [t.lower() for t in tokens]
@@ -74,10 +68,6 @@ class TestKoreanTokenizer:
         assert "POL-EXPENSE" in tokens
         assert "POL-EXPENSE--" not in tokens
         assert "POL-EXPENSE-" not in tokens
-
-        patterns = extract_bigm_patterns("POL-EXPENSE-- 확인")
-        assert "%pol-expense%" in patterns
-        assert "%pol-expense--%" not in patterns
 
     def test_tokenize_for_index_produces_space_delimited_tokens(self) -> None:
         indexed = tokenize_for_index("POL-EXPENSE 제4조 2항 회식비 한도")
@@ -117,30 +107,6 @@ class TestKoreanTokenizer:
     )
     def test_sanitize_tsquery_token(self, raw: str, expected: str) -> None:
         assert sanitize_tsquery_token(raw) == expected
-
-    def test_escape_like_pattern_escapes_wildcards_and_lowercases(self) -> None:
-        assert escape_like_pattern("POL-EXPENSE") == "%pol-expense%"
-        assert escape_like_pattern(r"100%_test\path") == r"%100\%\_test\\path%"
-        assert escape_like_pattern("제4조") == "%제4조%"
-
-    def test_extract_bigm_patterns_filters_short_tokens_and_caps_at_8(self) -> None:
-        query = (
-            "사내 규정 POL-EXPENSE 제4조 2항 경비 한도랑 방금 총무팀이 공지 게시판에 올린 "
-            "12월 회식 예외 안내와 야근 택시비 정산 기준 알려줘."
-        )
-        patterns = extract_bigm_patterns(query, max_patterns=8)
-        assert 1 <= len(patterns) <= 8
-        assert "%pol-expense%" in patterns
-        assert "%제4조%" in patterns
-        assert "%2항%" in patterns
-        # Every inner token must have length >= 2 (wrapped with leading/trailing %)
-        for pat in patterns:
-            assert pat.startswith("%") and pat.endswith("%")
-            assert len(pat) >= 4
-
-    @pytest.mark.parametrize("raw", ["", "   ", "!@#", "a"])
-    def test_extract_bigm_patterns_empty_guard(self, raw: str) -> None:
-        assert extract_bigm_patterns(raw) == []
 
     def test_get_kiwi_uses_cong_model_and_single_worker(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import app.knowledge.common.tokenizer as tok_mod

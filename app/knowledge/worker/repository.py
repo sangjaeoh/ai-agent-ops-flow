@@ -8,7 +8,7 @@ from sqlalchemy import CursorResult, delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.knowledge.worker.models import RagChunk, SourceDocument
+from app.knowledge.common.models import RagChunk, SourceDocument
 from app.shared.contracts.enums import ServingStatus, SyncStatus
 from app.shared.contracts.ids import new_uuidv7
 

@@ -9,7 +9,7 @@
 | 패키지 경로 | 역할 | 의존성 경계 원칙 |
 | :--- | :--- | :--- |
 | `app/shared/` | 다중 도메인 공용 계층 (`ids.py`, 계약, DB·브로커·로깅 유틸) | 2개 이상 도메인이 공용하고 프로세스 격리를 해치지 않는 모듈만 배치. 도메인(`app.<domain>`) 및 `mcp_server` 역참조 금지 |
-| `app/<domain>/common/` | 단일 도메인 내 API·워커 진짜 공용 계층 | `ops`는 `config.py`와 `models.py`(`OpsBase`, `DomainOutbox`)만 배치. API 전용 모델과 `api`·`worker` 및 웹·에이전트·브로커 프레임워크 import 금지 |
+| `app/<domain>/common/` | 단일 도메인 내 API·워커 진짜 공용 계층 | `ops`는 `config.py`·`models.py`(`OpsBase`, `DomainOutbox`), `knowledge`는 `config.py`·`models.py`(`KnowledgeBase`, `SourceDocument`, `RagChunk`)·`ml_client.py`·`tokenizer.py`만 배치. API 전용 모델과 `api`·`worker` 및 웹·에이전트·브로커 프레임워크 import 금지(`knowledge/common`의 `sqlalchemy`는 `models.py`에만 허용) |
 | `app/<domain>/api/` | 도메인 HTTP API 서비스 | 진입점, 공통 커널(`core/`), 순수 공유 도메인 리프(`domain/`), 외부 어댑터(`infra/`), 기능 슬라이스(`<slice>/`) 배치. `worker` import 금지 |
 | `app/<domain>/worker/` | 도메인 백그라운드 워커 | 비동기 소비·폴링·색인 워커 배치. `api`, 웹 프레임워크, HTTP 공용 계층 import 금지 |
 | `app/static/` | 무번들러 웹 콘솔 | ES Modules 기반 화면(`views/`)과 공용 UI·클라이언트 유틸 배치 |

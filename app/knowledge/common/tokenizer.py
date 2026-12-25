@@ -20,18 +20,6 @@ ALLOWED_POS_TAGS: frozenset[str] = frozenset(
     }
 )
 
-# 낮을수록 pg_bigm 패턴 선택 우선순위가 높다.
-_BIGM_TAG_PRIORITY: dict[str, int] = {
-    "NNP": 1,
-    "SL": 1,
-    "NNG": 2,
-    "NR": 3,
-    "SN": 3,
-    "VV": 4,
-    "VA": 4,
-    "NNB": 5,
-}
-
 # kiwipiepy가 쪼갤 수 있는 조항 번호와 문서 코드 보존 패턴
 _CLAUSE_ARTICLE_RE = re.compile(r"제\d+조(?:의\d+)?")
 _CLAUSE_PARAGRAPH_RE = re.compile(r"\d+항")
@@ -66,16 +54,16 @@ def _extract_preserved_tokens(text: str) -> list[str]:
     return preserved
 
 
-def _analyze_kiwi_tokens(text: str) -> list[tuple[str, str]]:
+def _analyze_kiwi_tokens(text: str) -> list[str]:
     kiwi = get_kiwi()
     with _kiwi_lock:
         raw_tokens = kiwi.tokenize(text)
-    result: list[tuple[str, str]] = []
+    result: list[str] = []
     for tok in raw_tokens:
         if tok.tag in ALLOWED_POS_TAGS:
             form = tok.form.strip()
             if form:
-                result.append((form, tok.tag))
+                result.append(form)
     return result
 
 
@@ -92,7 +80,7 @@ def extract_tokens(text: str) -> list[str]:
             seen_lower.add(key)
             tokens.append(token)
 
-    for form, _tag in _analyze_kiwi_tokens(text):
+    for form in _analyze_kiwi_tokens(text):
         key = form.lower()
         if key not in seen_lower:
             seen_lower.add(key)
@@ -129,38 +117,3 @@ def build_tsquery(text: str) -> str:
             sanitized.append(clean)
 
     return " | ".join(sanitized)
-
-
-def escape_like_pattern(token: str) -> str:
-    escaped = token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped.lower()}%"
-
-
-def extract_bigm_patterns(text: str, *, max_patterns: int = 8) -> list[str]:
-    if not text or not text.strip() or max_patterns <= 0:
-        return []
-
-    prioritized: list[tuple[int, int, str]] = []
-    seen_lower: set[str] = set()
-    order = 0
-
-    for token in _extract_preserved_tokens(text):
-        if len(token) < 2:
-            continue
-        key = token.lower()
-        if key not in seen_lower:
-            seen_lower.add(key)
-            prioritized.append((0, order, token))
-            order += 1
-
-    for form, tag in _analyze_kiwi_tokens(text):
-        if len(form) < 2:
-            continue
-        key = form.lower()
-        if key not in seen_lower:
-            seen_lower.add(key)
-            prioritized.append((_BIGM_TAG_PRIORITY.get(tag, 9), order, form))
-            order += 1
-
-    prioritized.sort(key=lambda item: (item[0], item[1]))
-    return [escape_like_pattern(token) for _, _, token in prioritized[:max_patterns]]

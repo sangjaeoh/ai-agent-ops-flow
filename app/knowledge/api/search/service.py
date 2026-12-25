@@ -8,17 +8,19 @@ from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
 
 from pgvector import HalfVector
-from psycopg_pool import AsyncConnectionPool
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.knowledge.api.core.errors import EvalSearchModeDisabledError
 from app.knowledge.api.search.repository import (
     DEFAULT_DB_STATEMENT_TIMEOUT_MS,
-    fetch_hybrid_rrf_candidates,
-    fetch_lexical_rrf_candidates,
-    fetch_vector_candidates,
+    DenseCandidate,
+    configure_search_read_transaction,
+    fetch_chunks_by_ids,
+    fetch_dense_candidates,
+    fetch_fts_candidates,
 )
 from app.knowledge.common.ml_client import EmbeddingsProtocol, MLServiceUnavailableError, RerankerProtocol
-from app.knowledge.common.tokenizer import build_tsquery, extract_bigm_patterns
+from app.knowledge.common.tokenizer import build_tsquery
 from app.shared.contracts.enums import RetrievalSignal, SearchMode, SourceType
 from app.shared.contracts.retrieval import SearchItem, SearchRequest, SearchResponse
 
@@ -43,6 +45,13 @@ class RetrievedChunk:
     rrf_score: float = 0.0
     channel_ranks: dict[str, int] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class FusedCandidate:
+    chunk_id: UUID
+    rrf_score: float
+    channel_ranks: dict[str, int]
 
 
 @dataclass(frozen=True)
@@ -73,6 +82,39 @@ class RetrievalResult:
             abstained=abstained,
             signal=RetrievalSignal.NO_RELEVANT_DOCUMENTS if abstained else RetrievalSignal.OK,
         )
+
+
+def fuse_rrf_candidates(
+    channel_rankings: Mapping[str, Sequence[UUID]],
+    *,
+    rrf_k: int = 60,
+    candidate_limit: int = 12,
+) -> list[FusedCandidate]:
+    if candidate_limit <= 0 or rrf_k < 1:
+        return []
+
+    scores: dict[UUID, float] = {}
+    ranks_by_id: dict[UUID, dict[str, int]] = {}
+    for channel_name, chunk_ids in channel_rankings.items():
+        seen_in_channel: set[UUID] = set()
+        rank = 0
+        for chunk_id in chunk_ids:
+            if chunk_id in seen_in_channel:
+                continue
+            seen_in_channel.add(chunk_id)
+            rank += 1
+            scores[chunk_id] = scores.get(chunk_id, 0.0) + (1.0 / (rrf_k + rank))
+            ranks_by_id.setdefault(chunk_id, {})[channel_name] = rank
+
+    ordered_ids = sorted(scores, key=lambda cid: (-scores[cid], cid))[:candidate_limit]
+    return [
+        FusedCandidate(
+            chunk_id=cid,
+            rrf_score=scores[cid],
+            channel_ranks=ranks_by_id[cid],
+        )
+        for cid in ordered_ids
+    ]
 
 
 def apply_rerank_cutoff(
@@ -126,6 +168,7 @@ def row_to_retrieved_chunk(
     *,
     score: float,
     rrf_score: float = 0.0,
+    channel_ranks: Mapping[str, int] | None = None,
 ) -> RetrievedChunk:
     metadata = row.get("metadata") or {}
     if not isinstance(metadata, dict):
@@ -149,11 +192,14 @@ def row_to_retrieved_chunk(
         doc_title=doc_title,
     )
 
-    channel_ranks: dict[str, int] = {}
-    for key, col in (("dense", "dense_rank"), ("fts", "fts_rank"), ("bigm", "bigm_rank")):
-        val = row.get(col)
-        if val is not None:
-            channel_ranks[key] = int(val)
+    resolved_ranks: dict[str, int] = {}
+    if channel_ranks is not None:
+        resolved_ranks = {str(k): int(v) for k, v in channel_ranks.items()}
+    else:
+        for key, col in (("dense", "dense_rank"), ("fts", "fts_rank")):
+            val = row.get(col)
+            if val is not None:
+                resolved_ranks[key] = int(val)
 
     return RetrievedChunk(
         chunk_id=chunk_id,
@@ -169,7 +215,7 @@ def row_to_retrieved_chunk(
         content_hash=str(row["content_hash"]),
         score=float(score),
         rrf_score=float(rrf_score),
-        channel_ranks=channel_ranks,
+        channel_ranks=resolved_ranks,
         metadata=metadata,
     )
 
@@ -188,16 +234,14 @@ def filter_vector_candidates(
         sim = float(row["cosine_sim"])
         if not (math.isfinite(sim) and sim >= threshold):
             continue
-        row_with_rank = dict(row)
-        row_with_rank["dense_rank"] = idx
-        items.append(row_to_retrieved_chunk(row_with_rank, score=sim))
+        items.append(row_to_retrieved_chunk(row, score=sim, channel_ranks={"dense": idx}))
         if len(items) >= top_k:
             break
     return items
 
 
-def _tokenize_query(query: str) -> tuple[str, list[str]]:
-    return build_tsquery(query), extract_bigm_patterns(query)
+def _tokenize_query(query: str) -> str:
+    return build_tsquery(query)
 
 
 @runtime_checkable
@@ -215,7 +259,7 @@ class PostgresHybridRetriever:
     def __init__(
         self,
         *,
-        pool: AsyncConnectionPool[Any],
+        session_factory: async_sessionmaker[AsyncSession],
         embeddings: EmbeddingsProtocol,
         reranker: RerankerProtocol,
         rerank_top_k: int = 12,
@@ -227,7 +271,7 @@ class PostgresHybridRetriever:
         rerank_min_remaining_sec: float = DEFAULT_RERANK_MIN_REMAINING_SEC,
         db_statement_timeout_ms: int = DEFAULT_DB_STATEMENT_TIMEOUT_MS,
     ) -> None:
-        self._pool = pool
+        self._session_factory = session_factory
         self._embeddings = embeddings
         self._reranker = reranker
         self._rerank_top_k = max(1, rerank_top_k)
@@ -269,38 +313,79 @@ class PostgresHybridRetriever:
     async def _search_vector(self, query: str, *, top_k: int) -> RetrievalResult:
         query_vec = HalfVector(await self._embeddings.aembed_query(query))
         fetch_limit = max(top_k, self._channel_limit)
-        rows = await fetch_vector_candidates(
-            self._pool,
-            query_vec=query_vec,
-            fetch_limit=fetch_limit,
-            statement_timeout_ms=self._db_statement_timeout_ms,
-        )
 
-        items = filter_vector_candidates(
-            rows,
-            threshold=self._vector_score_threshold,
-            top_k=top_k,
-        )
+        async with self._session_factory() as session, session.begin():
+            await configure_search_read_transaction(
+                session,
+                statement_timeout_ms=self._db_statement_timeout_ms,
+                enable_hnsw_iterative_scan=True,
+            )
+            dense_candidates = await fetch_dense_candidates(
+                session,
+                query_vec=query_vec,
+                limit=fetch_limit,
+            )
+            ranked_kept: list[tuple[int, DenseCandidate]] = []
+            for idx, cand in enumerate(dense_candidates, start=1):
+                if math.isfinite(cand.cosine_sim) and cand.cosine_sim >= self._vector_score_threshold:
+                    ranked_kept.append((idx, cand))
+                    if len(ranked_kept) >= top_k:
+                        break
+            if not ranked_kept:
+                return RetrievalResult.abstained_empty(query, SearchMode.VECTOR)
+            hydrated_by_id = await fetch_chunks_by_ids(
+                session,
+                chunk_ids=[cand.chunk_id for _, cand in ranked_kept],
+            )
+
+        items = [
+            row_to_retrieved_chunk(
+                hydrated_by_id[cand.chunk_id],
+                score=cand.cosine_sim,
+                channel_ranks={"dense": dense_rank},
+            )
+            for dense_rank, cand in ranked_kept
+            if cand.chunk_id in hydrated_by_id
+        ]
         return RetrievalResult.from_items(query, SearchMode.VECTOR, items)
 
     async def _search_lexical(self, query: str, *, top_k: int) -> RetrievalResult:
-        tsquery_str, bigm_patterns = await asyncio.to_thread(_tokenize_query, query)
-        if not tsquery_str and not bigm_patterns:
+        tsquery_str = await asyncio.to_thread(_tokenize_query, query)
+        if not tsquery_str:
             return RetrievalResult.abstained_empty(query, SearchMode.LEXICAL)
 
-        rows = await fetch_lexical_rrf_candidates(
-            self._pool,
-            tsquery=tsquery_str,
-            bigm_patterns=bigm_patterns,
-            channel_limit=self._channel_limit,
-            rrf_k=self._rrf_k,
-            candidate_limit=top_k,
-            statement_timeout_ms=self._db_statement_timeout_ms,
-        )
+        async with self._session_factory() as session, session.begin():
+            await configure_search_read_transaction(
+                session,
+                statement_timeout_ms=self._db_statement_timeout_ms,
+                enable_hnsw_iterative_scan=False,
+            )
+            fts_candidates = await fetch_fts_candidates(
+                session,
+                tsquery=tsquery_str,
+                limit=self._channel_limit,
+            )
+            fused = fuse_rrf_candidates(
+                {"fts": [c.chunk_id for c in fts_candidates]},
+                rrf_k=self._rrf_k,
+                candidate_limit=top_k,
+            )
+            if not fused:
+                return RetrievalResult.abstained_empty(query, SearchMode.LEXICAL)
+            hydrated_by_id = await fetch_chunks_by_ids(
+                session,
+                chunk_ids=[item.chunk_id for item in fused],
+            )
 
         items = [
-            row_to_retrieved_chunk(row, score=float(row["rrf_score"]), rrf_score=float(row["rrf_score"]))
-            for row in rows
+            row_to_retrieved_chunk(
+                hydrated_by_id[item.chunk_id],
+                score=item.rrf_score,
+                rrf_score=item.rrf_score,
+                channel_ranks=item.channel_ranks,
+            )
+            for item in fused
+            if item.chunk_id in hydrated_by_id
         ]
         return RetrievalResult.from_items(query, SearchMode.LEXICAL, items)
 
@@ -311,31 +396,60 @@ class PostgresHybridRetriever:
         top_k: int,
         deadline: float,
     ) -> RetrievalResult:
-        raw_vec, (tsquery_str, bigm_patterns) = await asyncio.gather(
+        raw_vec, tsquery_str = await asyncio.gather(
             self._embeddings.aembed_query(query),
             asyncio.to_thread(_tokenize_query, query),
         )
         query_vec = HalfVector(raw_vec)
-
         candidate_limit = max(self._rerank_top_k, top_k)
-        rows = await fetch_hybrid_rrf_candidates(
-            self._pool,
-            query_vec=query_vec,
-            tsquery=tsquery_str,
-            bigm_patterns=bigm_patterns,
-            channel_limit=self._channel_limit,
-            rrf_k=self._rrf_k,
-            candidate_limit=candidate_limit,
-            statement_timeout_ms=self._db_statement_timeout_ms,
-        )
 
-        if not rows:
-            return RetrievalResult.abstained_empty(query, SearchMode.HYBRID_RERANK)
+        async with self._session_factory() as session, session.begin():
+            await configure_search_read_transaction(
+                session,
+                statement_timeout_ms=self._db_statement_timeout_ms,
+                enable_hnsw_iterative_scan=True,
+            )
+            dense_candidates = await fetch_dense_candidates(
+                session,
+                query_vec=query_vec,
+                limit=self._channel_limit,
+            )
+            fts_candidates = (
+                await fetch_fts_candidates(
+                    session,
+                    tsquery=tsquery_str,
+                    limit=self._channel_limit,
+                )
+                if tsquery_str
+                else []
+            )
+            fused = fuse_rrf_candidates(
+                {
+                    "dense": [c.chunk_id for c in dense_candidates],
+                    "fts": [c.chunk_id for c in fts_candidates],
+                },
+                rrf_k=self._rrf_k,
+                candidate_limit=candidate_limit,
+            )
+            if not fused:
+                return RetrievalResult.abstained_empty(query, SearchMode.HYBRID_RERANK)
+            hydrated_by_id = await fetch_chunks_by_ids(
+                session,
+                chunk_ids=[item.chunk_id for item in fused],
+            )
 
         candidates = [
-            row_to_retrieved_chunk(row, score=float(row["rrf_score"]), rrf_score=float(row["rrf_score"]))
-            for row in rows
+            row_to_retrieved_chunk(
+                hydrated_by_id[item.chunk_id],
+                score=item.rrf_score,
+                rrf_score=item.rrf_score,
+                channel_ranks=item.channel_ranks,
+            )
+            for item in fused
+            if item.chunk_id in hydrated_by_id
         ]
+        if not candidates:
+            return RetrievalResult.abstained_empty(query, SearchMode.HYBRID_RERANK)
 
         remaining_sec = deadline - asyncio.get_running_loop().time()
         if remaining_sec < self._rerank_min_remaining_sec:

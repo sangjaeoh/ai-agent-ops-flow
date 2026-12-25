@@ -289,19 +289,22 @@ class TestRuntimeContractsComposeAndStaticHygiene:
             assert len(await list_chat_history(_Sess([row]), new_uuidv7(), limit=1)) == 1  # type: ignore[arg-type]
             assert len(await list_active_policies(_pol_sf, limit=1)) == 1  # type: ignore[arg-type]
 
+        from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
+
         from app.knowledge.api.main import create_retrieval_app
         from app.knowledge.api.sync import router as sync_router
+        from app.knowledge.api.system import router as retrieval_system_router
         from app.shared.contracts.retrieval import KnowledgeSyncStatusResponse, ServingSyncCounts, WorkerSyncCounts
 
         captured_sync_kwargs: dict[str, Any] = {}
 
         async def _fake_sync_status(
-            pool: Any,
+            session_factory: Any,
             *,
             limit: int = 20,
             statement_timeout_ms: int = 3000,
         ) -> KnowledgeSyncStatusResponse:
-            captured_sync_kwargs["pool"] = pool
+            captured_sync_kwargs["session_factory"] = session_factory
             captured_sync_kwargs["limit"] = limit
             captured_sync_kwargs["statement_timeout_ms"] = statement_timeout_ms
             return KnowledgeSyncStatusResponse(
@@ -310,29 +313,53 @@ class TestRuntimeContractsComposeAndStaticHygiene:
                 recent_states=[],
             )
 
+        async def _fake_unhealthy_engine(_engine: Any) -> tuple[bool, str | None]:
+            return False, "database_unavailable"
+
+        class _PoolSaturatedRetriever:
+            async def search(self, _query: str, *, top_k: int = 5, mode: Any = "hybrid_rerank") -> Any:
+                del top_k, mode
+                raise SQLAlchemyTimeoutError("QueuePool limit reached")
+
         monkeypatch.setattr(sync_router, "get_knowledge_sync_status", _fake_sync_status)
+        monkeypatch.setattr(retrieval_system_router, "check_engine_health", _fake_unhealthy_engine)
         ret_settings = RetrievalSettings(
             _env_file=None,
             app_env="local",
             internal_api_token="sync-timeout-tok",
             db_statement_timeout_ms=1234,
         )
-        ret_app = create_retrieval_app(settings=ret_settings, open_db_pool=False)
-        fake_pool = object()
+        ret_app = create_retrieval_app(
+            settings=ret_settings,
+            retriever=_PoolSaturatedRetriever(),
+            open_db_pool=False,
+        )
+        fake_session_factory = object()
         async with ret_app.router.lifespan_context(ret_app):
-            ret_app.state.runtime.knowledge_pool = fake_pool
+            ret_app.state.runtime.knowledge_session_factory = fake_session_factory
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=ret_app), base_url="http://test") as client:
                 sync_resp = await client.get(
                     "/v1/sync-status",
                     params={"limit": 7},
                     headers={"Authorization": "Bearer sync-timeout-tok"},
                 )
+                ready_resp = await client.get("/ready")
+                pool_timeout_resp = await client.post(
+                    "/v1/search",
+                    json={"query": "경비 한도", "top_k": 5, "mode": "hybrid_rerank"},
+                    headers={"Authorization": "Bearer sync-timeout-tok"},
+                )
         assert sync_resp.status_code == 200
         assert captured_sync_kwargs == {
-            "pool": fake_pool,
+            "session_factory": fake_session_factory,
             "limit": 7,
             "statement_timeout_ms": 1234,
         }
+        assert ready_resp.status_code == 503
+        assert ready_resp.json() == {"status": "not_ready", "knowledge_db": "error"}
+        assert pool_timeout_resp.status_code == 503
+        assert pool_timeout_resp.headers.get("retry-after") == "5"
+        assert pool_timeout_resp.json()["code"] == "db_pool_exhausted"
 
     def test_compose_env_example_parity_and_static_xss_emp001_hygiene(self) -> None:
         from app.ops.api.posts.schemas import PostCategory

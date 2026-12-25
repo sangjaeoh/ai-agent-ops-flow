@@ -4,7 +4,7 @@ import logging
 
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
-from psycopg_pool import PoolTimeout
+from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 
 from app.knowledge.common.ml_client import MLServiceUnavailableError
 from app.shared.http.errors import register_common_error_handlers
@@ -42,8 +42,8 @@ def register_error_handlers(app: FastAPI) -> None:
             headers={"Retry-After": "5"},
         )
 
-    @app.exception_handler(PoolTimeout)
-    async def handle_pool_timeout(_request: Request, _exc: PoolTimeout) -> JSONResponse:
+    @app.exception_handler(SQLAlchemyTimeoutError)
+    async def handle_pool_timeout(_request: Request, _exc: SQLAlchemyTimeoutError) -> JSONResponse:
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content={"code": "db_pool_exhausted", "detail": "Knowledge DB connection pool is saturated."},

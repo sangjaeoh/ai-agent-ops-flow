@@ -66,8 +66,8 @@ FORBIDDEN_RELAY_MODULES: frozenset[str] = frozenset(
 
 FORBIDDEN_RETRIEVAL_MODULES: frozenset[str] = frozenset(
     {
-        "sqlalchemy",
         "alembic",
+        "psycopg_pool",
         "langchain_core",
         "langgraph",
         "app.ops",
@@ -174,7 +174,7 @@ _RETRIEVAL_SHARED_ALLOWLIST: tuple[str, ...] = (
     "app.shared.runtime.version",
     "app.shared.http.errors",
     "app.shared.http.middleware",
-    "app.shared.db.pool",
+    "app.shared.db.sqlalchemy",
 )
 
 _RAG_WORKER_SHARED_ALLOWLIST: tuple[str, ...] = (
@@ -534,7 +534,7 @@ class TestApiImportIsolation:
         modules = _discover_package_modules("app/ops/worker", "app/ops/common") + _RELAY_SHARED_ALLOWLIST
         _run_import_probe(modules, FORBIDDEN_RELAY_MODULES, label="outbox-relay")
 
-    def test_retrieval_service_imports_do_not_load_sqlalchemy_or_alembic(self) -> None:
+    def test_retrieval_service_imports_do_not_load_forbidden_modules(self) -> None:
         modules = _discover_package_modules("app/knowledge/api", "app/knowledge/common") + _RETRIEVAL_SHARED_ALLOWLIST
         _run_import_probe(modules, FORBIDDEN_RETRIEVAL_MODULES, label="retrieval-service")
 
@@ -681,11 +681,17 @@ class TestApiImportIsolation:
                     "app.knowledge.api",
                     "app.knowledge.worker",
                     "fastapi",
-                    "sqlalchemy",
                     "langgraph",
                     "aio_pika",
                 ),
                 label="knowledge_common",
+            ),
+            *_scan_layer_violations(
+                tuple(
+                    p for p in _discover_non_init_files("app/knowledge/common") if p != "app/knowledge/common/models.py"
+                ),
+                forbidden_prefixes=("sqlalchemy",),
+                label="knowledge_common_non_models",
             ),
             *_scan_layer_violations(
                 _discover_non_init_files("app/ops/api/domain"),
@@ -732,6 +738,7 @@ class TestApiImportIsolation:
             "app/knowledge/api/schemas.py",
             "app/knowledge/api/sync_status.py",
             "app/knowledge/worker/indexer.py",
+            "app/knowledge/worker/models.py",
         )
         existing_legacy = [rel for rel in legacy_paths if (REPO_ROOT / rel).exists()]
         assert existing_legacy == [], f"Legacy paths still exist: {existing_legacy}"

@@ -9,7 +9,7 @@
 - 작업 성격에 따라 리소스 주입 방식을 통일합니다.
   - **`ops` API 전 라우터·서비스 및 인증 가드**: 요청 수명 `yield` 세션(`OpsSessionDep`)을 두지 않고 `OpsSessionFactoryDep`(`async_sessionmaker[AsyncSession]`) 단일 패턴으로 단명 세션을 열고 닫아 2-커넥션 자가 데드락을 원천 차단하고, 외부 I/O 구간에는 DB 커넥션을 점유하지 않습니다.
   - **백그라운드 워커**: 세션 팩토리로 트랜잭션을 브로커·임베딩 I/O와 분리해 짧게 유지합니다.
-  - **ORM을 쓰지 않는 검색 서비스**: 커넥션 풀을 직접 쓰고 모든 쿼리에 타임아웃을 겁니다.
+  - **검색 서비스 (`retrieval-service`)**: 세션 팩토리로 단명 `REPEATABLE READ READ ONLY` 트랜잭션을 열어 모든 쿼리에 타임아웃을 걸고, 임베딩·리랭킹 외부 I/O 구간에는 DB 커넥션을 점유하지 않습니다.
   - **독립 MCP 서버**: 읽기 전용 엔진만 주입받습니다.
 - **대용량 원문 보호 (`SELECT *` 금지)**: `knowledge.source_documents`는 `raw_body` TOAST 컬럼을 포함하므로 상태 조회·락 조회·검색 JOIN 전 경로에서 `SELECT *`를 금지하고 필요한 컬럼만 명시 조회합니다.
 - **2-계층 무결성 경계 (DB `CHECK` vs 앱 검증)**: 보안·프로토콜·워터마크·자연키·수치 경계처럼 닫힌 불변식은 DB `CHECK`와 명시적 제약 이름으로 강제하고, 개방형 도메인 어휘(`source_type`, `category`, `last_error_code`)와 다중 컬럼 상태 전이는 앱 계층(Pydantic·서비스)이 책임집니다.

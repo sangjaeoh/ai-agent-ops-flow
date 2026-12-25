@@ -1,6 +1,6 @@
 """공용 SQLAlchemy 2.0 Async 엔진 유틸리티.
 
-retrieval-service는 sqlalchemy 격리 규칙을 지키기 위해 이 모듈을 임포트하지 않는다.
+LangGraph 체크포인터(ADR-5)를 제외한 전 앱 서비스(`api`, `outbox-relay`, `rag-worker`, `retrieval-service`)가 공용한다.
 """
 
 from __future__ import annotations

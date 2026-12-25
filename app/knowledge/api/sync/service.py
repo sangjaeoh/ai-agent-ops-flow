@@ -3,10 +3,11 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from psycopg_pool import AsyncConnectionPool
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.knowledge.api.sync.repository import (
     DEFAULT_DB_STATEMENT_TIMEOUT_MS,
+    configure_sync_read_transaction,
     fetch_sync_status_snapshot,
 )
 from app.shared.contracts.enums import ServingStatus, SyncErrorCode, SyncStatus
@@ -75,15 +76,16 @@ def build_sync_status_response(
 
 
 async def get_knowledge_sync_status(
-    pool: AsyncConnectionPool[Any],
+    session_factory: async_sessionmaker[AsyncSession],
     *,
     limit: int = 20,
     statement_timeout_ms: int = DEFAULT_DB_STATEMENT_TIMEOUT_MS,
 ) -> KnowledgeSyncStatusResponse:
     capped_limit = max(1, min(100, limit))
-    worker_count_rows, serving_count_rows, recent_rows = await fetch_sync_status_snapshot(
-        pool,
-        limit=capped_limit,
-        statement_timeout_ms=statement_timeout_ms,
-    )
+    async with session_factory() as session, session.begin():
+        await configure_sync_read_transaction(session, statement_timeout_ms=statement_timeout_ms)
+        worker_count_rows, serving_count_rows, recent_rows = await fetch_sync_status_snapshot(
+            session,
+            limit=capped_limit,
+        )
     return build_sync_status_response(worker_count_rows, serving_count_rows, recent_rows)

@@ -1,6 +1,6 @@
-"""rag-worker 전용 knowledge 스키마 ORM 모델.
+"""`knowledge` 도메인 공용 ORM 모델(`rag-worker` · `retrieval-service` 공유).
 
-retrieval-service의 sqlalchemy 의존성 격리를 위해 app/knowledge/worker/ 경계 안에 둔다.
+Alembic은 `ops` 스키마만 관리하며, 이 모델과 실제 DB 스키마의 정합성은 통합 테스트가 검증한다.
 """
 
 from __future__ import annotations

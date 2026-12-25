@@ -10,7 +10,7 @@
 게시판과 사내 규정 관리, AI 에이전트 채팅, 비동기 하이브리드 RAG, 독립 MCP 도구 서버를 한 스택에 묶었습니다. 임베딩과 리랭킹은 CPU에서 오프라인 ONNX로 돌아서, 외부 API 키는 `GEMINI_API_KEY` 하나만 넣으면 전체 서비스를 로컬에서 띄울 수 있습니다.
 
 - **조회와 승인 분리**: 한 턴에 직원 DB 조회와 규정, 게시글 검색을 동시에 돌려 스트리밍으로 답합니다. 외부 웹훅 발송처럼 바깥에 영향을 주는 쓰기 작업은 사람 승인을 받아야 한 번만 실행합니다.
-- **비동기 하이브리드 RAG**: 문서를 저장하면 백그라운드에서 색인합니다. 검색할 때는 의미 검색, 한국어 형태소 검색, 2-gram 부분일치 결과를 합친 뒤 로컬 리랭커로 다시 정렬합니다.
+- **비동기 하이브리드 RAG**: 문서를 저장하면 백그라운드에서 색인합니다. 검색할 때는 의미 검색과 한국어 형태소 검색 결과를 합친 뒤 로컬 리랭커로 다시 정렬합니다.
 - **독립 MCP 도구 서버**: 사내 DB 조회, 공휴일 계산, 웹훅 발송을 별도 컨테이너의 FastMCP 서버로 떼어 놓았습니다. DB는 읽기 전용 뷰 3개만 열고, 직원 조회 사번은 API 서버가 직접 넣습니다.
 - **장애 격리와 관측성**: 검색이나 인프라에 장애가 나면 추측해서 답하지 않고 오류를 돌려줍니다. 전 서비스가 `X-Trace-Id`를 전파해 JSON 로그를 남기고, Prometheus `/metrics`와 선택형 Langfuse 트레이싱을 붙일 수 있습니다.
 
@@ -180,7 +180,7 @@ flowchart TB
 | **`api`** | `8000` | `app/ops/api/`, `app/static/` | 웹 콘솔, CRUD, 5노드 LangGraph SSE, `/metrics` | `ops_api_rw` |
 | **`outbox-relay`** | — | `app/ops/worker/` | Outbox 폴링과 RabbitMQ 발행 | `ops_api_rw` |
 | **`rag-worker`** | — | `app/knowledge/worker/` | `upsert`와 `delete` 큐 소비, 청킹, Kiwi 분석, 임베딩 | `knowledge_rw` |
-| **`retrieval-service`** | `8002` | `app/knowledge/api/` | 3채널 하이브리드 RRF 검색과 리랭킹 | `knowledge_rw` |
+| **`retrieval-service`** | `8002` | `app/knowledge/api/` | 2채널 하이브리드 RRF 검색과 리랭킹 | `knowledge_rw` |
 | **`mcp-server`** | `8001` | `mcp_server/` | 독립 이미지와 `.venv`, 사내 조회와 웹훅 발송 | `mcp_readonly` |
 | **`migration`** | — | `migrations/` | 1회성 Alembic, 체크포인터, 3-Role 권한 초기화 | 슈퍼유저 |
 
@@ -190,7 +190,7 @@ flowchart TB
 
 | 도구 | 구분 | 실행 서비스 | 역할 |
 | :--- | :--- | :--- | :--- |
-| `search_workspace_knowledge` | 읽기 | `retrieval-service` | 벡터, Kiwi 전문 검색, `pg_bigm` 2-gram RRF 병합과 리랭킹 |
+| `search_workspace_knowledge` | 읽기 | `retrieval-service` | 벡터와 Kiwi 전문 검색 2채널 RRF 병합과 리랭킹 |
 | `get_employee_profile` | 읽기 | `mcp-server` | 직원 프로필 조회, 사번은 LLM 인자 대신 API 서버가 직접 주입 |
 | `get_board_stats` | 읽기 | `mcp-server` | 기간별, 분류별 게시글 통계와 최근 제목 집계 |
 | `list_active_policies` | 읽기 | `mcp-server` | 현재 활성 사내 규정 목록 조회 |

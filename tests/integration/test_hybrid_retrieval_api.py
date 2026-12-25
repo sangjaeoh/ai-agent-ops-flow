@@ -4,10 +4,17 @@ from uuid import UUID
 
 import pytest
 from pgvector import HalfVector
+from sqlalchemy import text
+from sqlalchemy.dialects.postgresql import psycopg as pg_psycopg
 
-from app.knowledge.api.search.repository import build_hybrid_rrf_sql, fetch_hybrid_rrf_candidates
+from app.knowledge.api.search.repository import (
+    build_dense_candidates_stmt,
+    build_fts_candidates_stmt,
+    configure_search_read_transaction,
+    fetch_dense_candidates,
+)
 from app.knowledge.api.search.service import PostgresHybridRetriever
-from app.knowledge.common.tokenizer import build_tsquery, extract_bigm_patterns
+from app.knowledge.common.tokenizer import build_tsquery
 from app.knowledge.worker.service import KnowledgeIndexer
 from app.ops.worker.service import OutboxRelay
 from app.shared.broker.protocol import QUEUE_UPSERT, DeliveryContext
@@ -15,7 +22,6 @@ from app.shared.broker.rabbitmq import RabbitMQEventConsumer, RabbitMQEventPubli
 from app.shared.contracts.content import compute_content_hash
 from app.shared.contracts.events import EventMetadata, EventPayload, KnowledgeSyncEvent
 from app.shared.contracts.ids import new_uuidv7
-from app.shared.db.pool import create_knowledge_pool
 from app.shared.db.sqlalchemy import create_async_pg_engine, create_session_factory
 from scripts.eval_benchmark import compute_hit_at_k, compute_mrr
 from scripts.seed_data import seed_database
@@ -29,15 +35,15 @@ async def test_halfvec_hybrid_vector_lexical_search_content_hash_and_zero_vector
     knowledge_test_db_dsn: str,
 ) -> None:
     """Standalone halfvec(1024) test verifying source_documents parent join, content_hash,
-    post:<uuid> doc_key, hybrid/vector/lexical modes, and NaN zero-vector discard.
+    post:<uuid> doc_key, 2-channel hybrid/vector/lexical modes, and NaN zero-vector discard.
     """
     del migrated_test_db
-    knowledge_pool = create_knowledge_pool(knowledge_test_db_dsn, min_size=1, max_size=4)
+    retrieval_engine = create_async_pg_engine(knowledge_test_db_dsn, pool_size=4, max_overflow=0)
     worker_engine = create_async_pg_engine(knowledge_test_db_dsn, pool_size=2, max_overflow=2)
+    retrieval_sf = create_session_factory(retrieval_engine)
     embeddings = FakeEmbeddings()
     reranker = FakeReranker()
     indexer = KnowledgeIndexer(session_factory=create_session_factory(worker_engine), embeddings=embeddings)
-    await knowledge_pool.open(wait=True)
 
     try:
         post_uuid = str(new_uuidv7())
@@ -78,36 +84,44 @@ async def test_halfvec_hybrid_vector_lexical_search_content_hash_and_zero_vector
             DeliveryContext(queue_name=QUEUE_UPSERT, retry_count=0),
         )
 
-        # Insert zero-vector parent + chunk -> vector mode must discard NaN cosine similarity
+        # Insert zero-vector parent + chunk -> vector & hybrid channels must discard NaN cosine similarity
         zero_doc_id = new_uuidv7()
         zero_chunk_id = new_uuidv7()
-        async with knowledge_pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
-            await cur.execute(
-                """
-                INSERT INTO knowledge.source_documents (
-                    id, source_type, source_key, title, serving_status, serving_version,
-                    serving_op_rank, last_attempt_version, last_attempt_op_rank, last_attempt_status
-                )
-                VALUES (%s, 'BOARD_POST', 'zero-vec-post', '영벡터 문서', 'ACTIVE', 1, 0, 1, 0, 'SYNCED')
-                """,
-                (zero_doc_id,),
+        async with retrieval_sf() as session, session.begin():
+            await session.execute(
+                text(
+                    """
+                    INSERT INTO knowledge.source_documents (
+                        id, source_type, source_key, title, serving_status, serving_version,
+                        serving_op_rank, last_attempt_version, last_attempt_op_rank, last_attempt_status
+                    )
+                    VALUES (:doc_id, 'BOARD_POST', 'zero-vec-post', '영벡터 문서', 'ACTIVE', 1, 0, 1, 0, 'SYNCED')
+                    """
+                ),
+                {"doc_id": zero_doc_id},
             )
-            await cur.execute(
-                """
-                INSERT INTO knowledge.rag_chunks (
-                    id, source_document_id, chunk_index, section_title,
-                    content, tokenized_content, embedding, content_hash
-                )
-                VALUES (
-                    %s, %s, 0, 'zero', '영벡터 테스트 청크', '영벡터 테스트',
-                    %s::extensions.halfvec, 'zero-vec-hash'
-                )
-                """,
-                (zero_chunk_id, zero_doc_id, HalfVector([0.0] * 1024)),
+            await session.execute(
+                text(
+                    """
+                    INSERT INTO knowledge.rag_chunks (
+                        id, source_document_id, chunk_index, section_title,
+                        content, tokenized_content, embedding, content_hash
+                    )
+                    VALUES (
+                        :chunk_id, :doc_id, 0, 'zero', '영벡터 테스트 청크', '영벡터 테스트',
+                        CAST(:vec AS extensions.halfvec), 'zero-vec-hash'
+                    )
+                    """
+                ),
+                {
+                    "chunk_id": zero_chunk_id,
+                    "doc_id": zero_doc_id,
+                    "vec": HalfVector([0.0] * 1024).to_text(),
+                },
             )
 
         retriever = PostgresHybridRetriever(
-            pool=knowledge_pool,
+            session_factory=retrieval_sf,
             embeddings=embeddings,
             reranker=reranker,
             rerank_top_k=12,
@@ -124,20 +138,26 @@ async def test_halfvec_hybrid_vector_lexical_search_content_hash_and_zero_vector
             assert isinstance(item.chunk_id, UUID)
             assert item.chunk_id.version == 7
             assert item.content_hash == compute_content_hash(item.content)
+            assert set(item.channel_ranks).issubset({"dense", "fts"})
 
-        # Direct hybrid RRF SQL check: zero-vector NaN MUST NOT receive dense_rank=1
-        raw_hybrid_rows = await fetch_hybrid_rrf_candidates(
-            knowledge_pool,
-            query_vec=HalfVector(await embeddings.aembed_query("경비 규정 50,000원")),
-            tsquery="",
-            bigm_patterns=[],
-            channel_limit=20,
-            rrf_k=60,
-            candidate_limit=12,
-        )
-        assert raw_hybrid_rows
-        assert all(row["source_key"] != "zero-vec-post" for row in raw_hybrid_rows)
-        assert raw_hybrid_rows[0]["dense_rank"] == 1
+        # Direct dense channel & read-transaction isolation check: zero-vector NaN MUST be excluded
+        async with retrieval_sf() as session, session.begin():
+            await configure_search_read_transaction(
+                session,
+                statement_timeout_ms=3000,
+                enable_hnsw_iterative_scan=True,
+            )
+            assert (await session.execute(text("SHOW transaction_isolation"))).scalar_one() == "repeatable read"
+            assert (await session.execute(text("SHOW transaction_read_only"))).scalar_one() == "on"
+            assert (await session.execute(text("SHOW hnsw.iterative_scan"))).scalar_one() == "relaxed_order"
+
+            dense_candidates = await fetch_dense_candidates(
+                session,
+                query_vec=HalfVector(await embeddings.aembed_query("경비 규정 50,000원")),
+                limit=20,
+            )
+        assert dense_candidates
+        assert all(cand.chunk_id != zero_chunk_id for cand in dense_candidates)
 
         v_res = await retriever.search("경비 규정 50,000원", top_k=5, mode="vector")
         assert not v_res.abstained
@@ -148,14 +168,15 @@ async def test_halfvec_hybrid_vector_lexical_search_content_hash_and_zero_vector
         l_res = await retriever.search("POL-EXPENSE 제4조", top_k=5, mode="lexical")
         assert not l_res.abstained
         assert any(item.doc_key == "policy:POL-EXPENSE" for item in l_res.items)
+        assert all(set(item.channel_ranks) == {"fts"} for item in l_res.items)
     finally:
         indexer.close()
-        await knowledge_pool.close()
+        await retrieval_engine.dispose()
         await worker_engine.dispose()
 
 
 @pytest.mark.asyncio
-async def test_seed_explain_analyze_three_indexes_and_hybrid_search_scenario2(
+async def test_seed_explain_analyze_two_indexes_and_hybrid_search_scenario2(
     migrated_test_db: str,
     ops_test_db_dsn: str,
     knowledge_test_db_dsn: str,
@@ -188,14 +209,14 @@ async def test_seed_explain_analyze_three_indexes_and_hybrid_search_scenario2(
     # 2. Relay & index all 25 docs via RabbitMQ into knowledge.*
     relay_engine = create_async_pg_engine(ops_test_db_dsn, pool_size=1, max_overflow=1)
     worker_engine = create_async_pg_engine(knowledge_test_db_dsn, pool_size=2, max_overflow=2)
-    knowledge_pool = create_knowledge_pool(knowledge_test_db_dsn, min_size=1, max_size=4)
+    retrieval_engine = create_async_pg_engine(knowledge_test_db_dsn, pool_size=4, max_overflow=0)
+    retrieval_sf = create_session_factory(retrieval_engine)
     publisher = RabbitMQEventPublisher(clean_rabbitmq_test_vhost)
     upsert_consumer = RabbitMQEventConsumer(clean_rabbitmq_test_vhost)
     embeddings = FakeEmbeddings()
     reranker = FakeReranker()
     indexer = KnowledgeIndexer(session_factory=create_session_factory(worker_engine), embeddings=embeddings)
 
-    await knowledge_pool.open(wait=True)
     await publisher.connect()
     try:
         await upsert_consumer.start(QUEUE_UPSERT, indexer.handle_event, prefetch_count=1)
@@ -209,49 +230,60 @@ async def test_seed_explain_analyze_three_indexes_and_hybrid_search_scenario2(
         assert relayed == 25
 
         async def _all_25_synced() -> bool:
-            async with knowledge_pool.connection() as conn, conn.cursor() as cur:
-                await cur.execute(
-                    "SELECT COUNT(*) FROM knowledge.source_documents WHERE serving_status = 'ACTIVE' AND last_attempt_status = 'SYNCED'"
-                )
-                return (await cur.fetchone())[0] == 25
+            async with retrieval_sf() as session:
+                cnt = (
+                    await session.execute(
+                        text(
+                            "SELECT COUNT(*) FROM knowledge.source_documents "
+                            "WHERE serving_status = 'ACTIVE' AND last_attempt_status = 'SYNCED'"
+                        )
+                    )
+                ).scalar_one()
+                return int(cnt) == 25
 
         await wait_until(_all_25_synced, timeout_sec=10.0, description="25 seeded docs synced")
 
-        # 3. ANALYZE knowledge.rag_chunks + EXPLAIN ANALYZE all 3 indexes
-        async with knowledge_pool.connection() as conn:
-            await conn.set_autocommit(True)
-            async with conn.cursor() as cur:
-                await cur.execute("ANALYZE knowledge.rag_chunks")
-            await conn.set_autocommit(False)
+        # 3. ANALYZE knowledge.rag_chunks + EXPLAIN ANALYZE both separated channel indexes
+        async with retrieval_engine.connect() as conn:
+            autocommit_conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
+            await autocommit_conn.execute(text("ANALYZE knowledge.rag_chunks"))
 
-            query_vec = HalfVector(await embeddings.aembed_query(SCENARIO2_QUERY))
-            tsquery_str = build_tsquery(SCENARIO2_QUERY)
-            bigm_patterns = extract_bigm_patterns(SCENARIO2_QUERY)
-            hybrid_sql = build_hybrid_rrf_sql(has_fts=True, has_bigm=True)
+        query_vec = HalfVector(await embeddings.aembed_query(SCENARIO2_QUERY))
+        tsquery_str = build_tsquery(SCENARIO2_QUERY)
+        dialect = pg_psycopg.dialect()
+        dense_compiled = str(build_dense_candidates_stmt().compile(dialect=dialect))
+        fts_compiled = str(build_fts_candidates_stmt().compile(dialect=dialect))
 
-            async with conn.transaction(), conn.cursor() as cur:
-                await cur.execute("SET LOCAL enable_seqscan = OFF")
-                await cur.execute("SET LOCAL hnsw.iterative_scan = 'relaxed_order'")
-                await cur.execute(
-                    f"EXPLAIN ANALYZE {hybrid_sql}",
-                    {
-                        "query_vec": query_vec,
-                        "tsquery": tsquery_str,
-                        "bigm_patterns": bigm_patterns,
-                        "channel_limit": 20,
-                        "rrf_k": 60,
-                        "candidate_limit": 12,
-                    },
+        async with retrieval_sf() as session, session.begin():
+            await configure_search_read_transaction(
+                session,
+                statement_timeout_ms=3000,
+                enable_hnsw_iterative_scan=True,
+            )
+            await session.execute(text("SET LOCAL enable_seqscan = OFF"))
+            sa_conn = await session.connection()
+            dense_plan_rows = (
+                await sa_conn.exec_driver_sql(
+                    f"EXPLAIN ANALYZE {dense_compiled}",
+                    {"param_1": 1.0, "query_vec": query_vec.to_text(), "limit": 20},
                 )
-                plan_text = "\n".join(row[0] for row in await cur.fetchall())
+            ).all()
+            fts_plan_rows = (
+                await sa_conn.exec_driver_sql(
+                    f"EXPLAIN ANALYZE {fts_compiled}",
+                    {"to_tsquery_1": "simple", "tsquery": tsquery_str, "limit": 20},
+                )
+            ).all()
 
-        assert "Index Scan using idx_rag_chunks_embedding_hnsw" in plan_text
-        assert "Bitmap Index Scan on idx_rag_chunks_tsv_gin" in plan_text
-        assert "Bitmap Index Scan on idx_rag_chunks_bigm_gin" in plan_text
+        dense_plan_text = "\n".join(str(row[0]) for row in dense_plan_rows)
+        fts_plan_text = "\n".join(str(row[0]) for row in fts_plan_rows)
+
+        assert "Index Scan using idx_rag_chunks_embedding_hnsw" in dense_plan_text
+        assert "Bitmap Index Scan on idx_rag_chunks_tsv_gin" in fts_plan_text
 
         # 4. Hybrid RRF + Rerank search quality, Scenario 2, Abstention, Edge queries
         retriever = PostgresHybridRetriever(
-            pool=knowledge_pool,
+            session_factory=retrieval_sf,
             embeddings=embeddings,
             reranker=reranker,
             rerank_top_k=12,
@@ -323,6 +355,6 @@ async def test_seed_explain_analyze_three_indexes_and_hybrid_search_scenario2(
         await upsert_consumer.stop()
         indexer.close()
         await publisher.close()
-        await knowledge_pool.close()
+        await retrieval_engine.dispose()
         await worker_engine.dispose()
         await relay_engine.dispose()

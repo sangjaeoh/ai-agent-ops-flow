@@ -9,15 +9,21 @@ from uuid import UUID
 
 import httpx
 import pytest
+from sqlalchemy.dialects.postgresql import psycopg as pg_psycopg
 
 from app.knowledge.api.main import create_retrieval_app
-from app.knowledge.api.search.repository import build_hybrid_rrf_sql, build_lexical_rrf_sql
+from app.knowledge.api.search.repository import (
+    build_chunks_by_ids_stmt,
+    build_dense_candidates_stmt,
+    build_fts_candidates_stmt,
+)
 from app.knowledge.api.search.service import (
     HybridRetriever,
     RetrievalResult,
     RetrievedChunk,
     apply_rerank_cutoff,
     filter_vector_candidates,
+    fuse_rrf_candidates,
     row_to_retrieved_chunk,
 )
 from app.knowledge.api.sync.service import build_sync_status_response, sanitize_sync_error_code
@@ -64,27 +70,60 @@ def _unit_vector(seed: float, dim: int = EMBEDDING_DIMENSION) -> list[float]:
 
 
 class TestHybridRrfSqlAndProtocolDI:
-    def test_build_hybrid_and_lexical_rrf_sql_include_expected_channels_and_active_guards(self) -> None:
-        hybrid_all = build_hybrid_rrf_sql(has_fts=True, has_bigm=True)
-        assert "dense_raw AS" in hybrid_all
-        assert "fts_raw AS" in hybrid_all
-        assert "bigm_raw AS" in hybrid_all
-        assert "is_active" not in hybrid_all
-        assert "::extensions.halfvec" in hybrid_all
-        assert "cosine_sim <> 'NaN'::float8" in hybrid_all
-        assert "JOIN knowledge.source_documents" in hybrid_all
-        assert "LIKE ANY (%(bigm_patterns)s::text[])" in hybrid_all
-        assert "%(rrf_k)s" in hybrid_all
+    def test_separated_channel_and_hydration_statements_compile_expected_pg_sql(self) -> None:
+        dialect = pg_psycopg.dialect()
 
-        hybrid_dense_only = build_hybrid_rrf_sql(has_fts=False, has_bigm=False)
-        assert "dense_raw AS" in hybrid_dense_only
-        assert "fts_raw AS" not in hybrid_dense_only
-        assert "bigm_raw AS" not in hybrid_dense_only
+        dense_sql = str(build_dense_candidates_stmt().compile(dialect=dialect))
+        assert "knowledge.rag_chunks" in dense_sql
+        assert "HALFVEC(1024)" in dense_sql
+        assert "<=>" in dense_sql
+        assert "LIMIT %(limit)s" in dense_sql
+        assert "is_active" not in dense_sql
+        assert "source_documents" not in dense_sql
 
-        lexical_sql = build_lexical_rrf_sql(has_fts=True, has_bigm=True)
-        assert "dense_raw AS" not in lexical_sql
-        assert "fts_raw AS" in lexical_sql
-        assert "bigm_raw AS" in lexical_sql
+        fts_sql = str(build_fts_candidates_stmt().compile(dialect=dialect))
+        assert "knowledge.rag_chunks" in fts_sql
+        assert "to_tsquery(" in fts_sql
+        assert "ts_rank_cd(" in fts_sql
+        assert "@@" in fts_sql
+        assert "LIMIT %(limit)s" in fts_sql
+        assert "bigm" not in fts_sql.lower()
+
+        hydrate_sql = str(build_chunks_by_ids_stmt().compile(dialect=dialect))
+        assert "JOIN knowledge.source_documents" in hydrate_sql
+        assert "= ANY (%(chunk_ids)s::UUID[])" in hydrate_sql
+        assert "raw_body" not in hydrate_sql
+        assert "is_active" not in hydrate_sql
+
+    def test_fuse_rrf_candidates_combines_channels_breaks_ties_deduplicates_and_caps_limit(self) -> None:
+        c1, c2, c3, c4 = _chunk_uuid(1), _chunk_uuid(2), _chunk_uuid(3), _chunk_uuid(4)
+
+        fused = fuse_rrf_candidates(
+            {
+                "dense": [c1, c2, c1, c3],
+                "fts": [c2, c4, c2],
+            },
+            rrf_k=60,
+            candidate_limit=3,
+        )
+        # c2: 1/62 + 1/61 (both channels -> #1)
+        # c1: 1/61 (dense rank 1, duplicate ignored)
+        # c4: 1/62 (fts rank 2), c3: 1/63 (dense rank 3 -> cut by candidate_limit=3)
+        assert [item.chunk_id for item in fused] == [c2, c1, c4]
+        assert fused[0].rrf_score == pytest.approx((1.0 / 62) + (1.0 / 61))
+        assert fused[0].channel_ranks == {"dense": 2, "fts": 1}
+        assert fused[1].channel_ranks == {"dense": 1}
+        assert fused[2].channel_ranks == {"fts": 2}
+
+        # Exact score tie breaks deterministically by chunk_id ASC
+        tied = fuse_rrf_candidates({"dense": [c4], "fts": [c1]}, rrf_k=60, candidate_limit=5)
+        assert [item.chunk_id for item in tied] == [c1, c4]
+
+        # Empty channel and invalid bounds guards
+        dense_only = fuse_rrf_candidates({"dense": [c3, c1], "fts": []}, rrf_k=60, candidate_limit=5)
+        assert [item.chunk_id for item in dense_only] == [c3, c1]
+        assert fuse_rrf_candidates({"dense": [c1]}, rrf_k=60, candidate_limit=0) == []
+        assert fuse_rrf_candidates({"dense": [c1]}, rrf_k=0, candidate_limit=5) == []
 
     async def test_create_retrieval_app_accepts_hybrid_retriever_protocol_di(self) -> None:
         class StubHybridRetriever:
@@ -212,7 +251,6 @@ class TestVectorCutoffRowConversionAndSyncStatusAggregation:
                 "metadata": {"doc_code": "POL-EXPENSE-ALT"},
                 "dense_rank": 1,
                 "fts_rank": 3,
-                "bigm_rank": None,
             },
             score=0.88,
             rrf_score=0.042,

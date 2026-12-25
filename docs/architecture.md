@@ -19,7 +19,7 @@ flowchart LR
 
     subgraph Knowledge["Knowledge Domain (Role: knowledge_rw, Schema: knowledge)"]
         Worker["rag-worker\nKiwi + Chunking + halfvec Replace"]
-        Retrieval["retrieval-service:8002\n3-Channel Hybrid RRF + Rerank"]
+        Retrieval["retrieval-service:8002\n2-Channel Hybrid RRF + Rerank"]
     end
 
     subgraph Tool["MCP Domain (Role: mcp_readonly, 독립 이미지)"]
@@ -62,7 +62,7 @@ flowchart LR
 | **`api`** | 웹 콘솔, 디렉터리·게시글·규정 CRUD, 채팅 SSE·5노드 ReAct 에이전트, `/metrics` | `ops` 스키마(`ops_api_rw`), Redis 락, `retrieval-service`·`mcp-server`·`litellm` 호출 |
 | **`outbox-relay`** | `ops.domain_outbox`를 단일 CTE로 선점해 RabbitMQ `upsert`/`delete` 큐로 발행 | `ops` 스키마(`ops_api_rw`), RabbitMQ |
 | **`rag-worker`** | 큐 이벤트를 소비해 청킹·Kiwi 형태소 분석·임베딩 후 `knowledge.source_documents`·`rag_chunks` 갱신 | `knowledge` 스키마(`knowledge_rw`), RabbitMQ, `litellm` |
-| **`retrieval-service`** | `halfvec(1024)` 벡터·형태소·부분일치 3채널 RRF 검색과 Cross-Encoder 리랭킹 | `knowledge` 스키마(`knowledge_rw`), `litellm` |
+| **`retrieval-service`** | `halfvec(1024)` 벡터·형태소 2채널 분리 조회 + 앱 RRF 병합과 Cross-Encoder 리랭킹 | `knowledge` 스키마(`knowledge_rw`), `litellm` |
 | **`mcp-server`** | 사내 RDB 읽기 VIEW 3종, 공휴일 조회, 승인 기반 웹훅 발송 | `ops.v_*` 읽기 전용 VIEW(`mcp_readonly`), 독립 이미지·독립 `.venv` (`app.*` 비의존) |
 
 ---
@@ -75,7 +75,7 @@ flowchart LR
 - 전 11개 앱 테이블 PK와 `chat_audit_logs.turn_id`는 순수 Python RFC 9562 단조 `UUIDv7`(`app/shared/contracts/ids.py`)을 사용해 앱 소유 DB 시퀀스를 `0`건으로 유지합니다.
 - `ops_api_rw`, `knowledge_rw`, `mcp_readonly` 세 Role은 자기 영역 밖 테이블에 접근할 수 없으며, `public`과 `ops.alembic_version` 권한은 모두 회수합니다(`knowledge` 시퀀스 GRANT도 제거).
 - PostgreSQL 컨테이너는 `mem_limit: 512m` 상한에 맞춰 `docker/postgres/postgresql.conf`(`max_connections = 50`, `shared_buffers = 128MB`, `work_mem = 4MB`, `maintenance_work_mem = 32MB`, `autovacuum_work_mem = 32MB`, `autovacuum_max_workers = 2`)로 메모리와 커넥션을 캡핑합니다. 1x 스택 최대 커넥션 합계는 `34`(superuser 예약 제외 47 미만)입니다.
-- 업무·워커·MCP 4개 서비스는 SQLAlchemy 2.0 Async(`postgresql+psycopg://`)를 씁니다. 3채널 RRF CTE를 돌리는 `retrieval-service`와 SDK 계약상 `psycopg_pool`이 필요한 `api` LangGraph 체크포인터 2곳만 예외로 둡니다.
+- 전 5개 앱 서비스(`api`, `outbox-relay`, `rag-worker`, `retrieval-service`, `mcp-server`)는 SQLAlchemy 2.0 Async(`postgresql+psycopg://`)를 씁니다. SDK 계약상 `psycopg_pool`이 필요한 `api` LangGraph 체크포인터 1곳만 예외로 둡니다.
 - `python -m migrations.runner`가 세션 단위 advisory lock 아래에서 `alembic upgrade head` → LangGraph 체크포인터 초기화 → 3-Role `GRANT`/`REVOKE`를 한 번에 처리합니다. 클린 베이스라인(`0001_v0_1_0_initial`)은 데이터 손실을 막기 위해 `downgrade()`를 막아 두었습니다.
 - 코드는 `app/shared/`(다중 도메인 공용), `app/ops/`(API 전용 리프 `app/ops/api/domain/` 분리), `app/knowledge/`, `mcp_server/`(완전 독립)로 나누고, `tests/unit/test_import_isolation.py`의 AST·서브프로세스 검사로 서비스 간 금지 import를 차단합니다.
 
@@ -101,9 +101,9 @@ flowchart LR
 - **결정**: `sse-starlette`, `prometheus-fastapi-instrumentator`, `redis-py Lock`, `Celery`/`FastStream`, `tenacity` 대신 얇은 자체 어댑터를 유지합니다.
 - **이유**: 각 라이브러리가 단일 SSE 락 해제 소유권, 격리된 메트릭 레지스트리, 비블로킹 CAS 락, 서비스 간 import 격리, 앱 계층 외부 호출 무재시도(0회) 계약과 충돌합니다.
 
-### ADR-5: `psycopg_pool` 공식 예외 2경계
-- **결정**: `retrieval-service`와 LangGraph 체크포인터만 SQLAlchemy 대신 `psycopg_pool`을 직접 씁니다.
-- **이유**: `retrieval-service`는 SQLAlchemy/Alembic 로드를 피한 채 PG 네이티브 RRF SQL을 실행하고, LangGraph `AsyncPostgresSaver`는 생성자 계약상 `psycopg_pool`을 요구합니다.
+### ADR-5: `psycopg_pool` 공식 예외 1경계 (LangGraph 체크포인터) 및 2채널 분리 조회
+- **결정**: 전 5개 앱 서비스는 SQLAlchemy 2.0 Async로 통일하고, LangGraph 체크포인터(`AsyncPostgresSaver`) 1곳만 `psycopg_pool` 공식 예외로 둡니다. `retrieval-service`는 `bigm` 조회 채널을 제거하고 단일 `REPEATABLE READ READ ONLY` 트랜잭션 안에서 벡터(`halfvec`)·형태소(`tsvector`) 2채널을 SQLAlchemy Core로 순차 조회해 앱 계층 RRF로 병합한 뒤 최종 후보만 `source_documents`와 조인합니다.
+- **이유**: 단일 거대 RRF CTE를 소형 분리 쿼리로 바꾸면서 `retrieval-service`의 SQLAlchemy 예외 사유가 사라졌고, `app/knowledge/common/models.py` 단일 메타데이터로 `rag-worker`와 스키마 정합을 공유할 수 있습니다. 단일 연결 `REPEATABLE READ` 스냅샷으로 1x 커넥션 상한(`34 < 47`)과 동시 재색인 시 스냅샷 일관성을 함께 보장합니다.
 
 ### ADR-6: `halfvec(1024)` 벡터 저장과 `source_documents.raw_body` 도메인 자립성
 - **결정**: `knowledge.rag_chunks.embedding`에 fp16 `extensions.halfvec(1024)`와 `halfvec_cosine_ops` HNSW 인덱스를 쓰고, `knowledge.source_documents`에 순수 원문 `raw_body`(문서 `DELETE` 시 즉시 `NULL` 파기, 전 조회 경로 `SELECT *` 금지)를 보관합니다.

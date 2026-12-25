@@ -1,263 +1,167 @@
 from __future__ import annotations
 
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
+from uuid import UUID
 
 from pgvector import HalfVector
-from psycopg.rows import dict_row
-from psycopg_pool import AsyncConnectionPool
+from pgvector.sqlalchemy import HALFVEC
+from sqlalchemy import Integer, Select, Text, any_, bindparam, cast, func, literal, select, text
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.knowledge.common.models import RagChunk, SourceDocument
 
 DEFAULT_DB_STATEMENT_TIMEOUT_MS = 3000
 
+_SET_SEARCH_READ_ISOLATION_SQL = text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+_SET_TIMEOUT_ONLY_STMT = select(func.set_config("statement_timeout", bindparam("timeout_ms"), True))
+_SET_TIMEOUT_AND_HNSW_STMT = select(
+    func.set_config("statement_timeout", bindparam("timeout_ms"), True),
+    func.set_config("hnsw.iterative_scan", "relaxed_order", True),
+)
 
-def _statement_timeout_sql(statement_timeout_ms: int) -> str:
+
+@dataclass(frozen=True, slots=True)
+class DenseCandidate:
+    chunk_id: UUID
+    cosine_sim: float
+
+
+@dataclass(frozen=True, slots=True)
+class FtsCandidate:
+    chunk_id: UUID
+    fts_rank: float
+
+
+def _as_uuid(raw_id: Any) -> UUID:
+    return raw_id if isinstance(raw_id, UUID) else UUID(str(raw_id))
+
+
+def build_dense_candidates_stmt() -> Select[Any]:
+    # WHY: knowledge_rw Role은 search_path = knowledge, extensions를 유지하므로 HALFVEC(1024)가 extensions.halfvec로 해석된다.
+    query_vec_param = cast(bindparam("query_vec", type_=HALFVEC(1024)), HALFVEC(1024))
+    cosine_dist = RagChunk.embedding.cosine_distance(query_vec_param)
+    return (
+        select(
+            RagChunk.id,
+            (literal(1.0) - cosine_dist).label("cosine_sim"),
+        )
+        .order_by(cosine_dist.asc())
+        .limit(bindparam("limit", type_=Integer))
+    )
+
+
+def build_fts_candidates_stmt() -> Select[Any]:
+    tsq = func.to_tsquery("simple", bindparam("tsquery", type_=Text))
+    fts_rank = func.ts_rank_cd(RagChunk.tsv_content, tsq).label("fts_rank")
+    return (
+        select(
+            RagChunk.id,
+            fts_rank,
+        )
+        .where(RagChunk.tsv_content.bool_op("@@")(tsq))
+        .order_by(fts_rank.desc(), RagChunk.id.asc())
+        .limit(bindparam("limit", type_=Integer))
+    )
+
+
+def build_chunks_by_ids_stmt() -> Select[Any]:
+    # WHY: raw_body TOAST 읽기를 차단하기 위해 명시 컬럼만 조회하고, = ANY(:chunk_ids::uuid[])로 가변 IN 캐시 오염을 막는다.
+    chunk_ids_param = bindparam("chunk_ids", type_=ARRAY(PG_UUID(as_uuid=True)))
+    return (
+        select(
+            RagChunk.id,
+            SourceDocument.source_type,
+            SourceDocument.source_key,
+            SourceDocument.serving_version.label("source_version"),
+            RagChunk.chunk_index,
+            SourceDocument.title.label("doc_title"),
+            RagChunk.section_title,
+            RagChunk.content,
+            RagChunk.content_hash,
+            SourceDocument.metadata_.label("metadata"),
+        )
+        .join(SourceDocument, SourceDocument.id == RagChunk.source_document_id)
+        .where(RagChunk.id == any_(chunk_ids_param))
+    )
+
+
+_DENSE_CANDIDATES_STMT = build_dense_candidates_stmt()
+_FTS_CANDIDATES_STMT = build_fts_candidates_stmt()
+_CHUNKS_BY_IDS_STMT = build_chunks_by_ids_stmt()
+
+
+async def configure_search_read_transaction(
+    session: AsyncSession,
+    *,
+    statement_timeout_ms: int = DEFAULT_DB_STATEMENT_TIMEOUT_MS,
+    enable_hnsw_iterative_scan: bool = False,
+) -> None:
     timeout_ms = max(1, int(statement_timeout_ms))
-    return f"SET LOCAL statement_timeout = '{timeout_ms}ms'"
+    await session.execute(_SET_SEARCH_READ_ISOLATION_SQL)
+    config_stmt = _SET_TIMEOUT_AND_HNSW_STMT if enable_hnsw_iterative_scan else _SET_TIMEOUT_ONLY_STMT
+    await session.execute(config_stmt, {"timeout_ms": f"{timeout_ms}ms"})
 
 
-def _build_lexical_ctes(*, has_fts: bool, has_bigm: bool) -> tuple[str, str]:
-    fts_cte = (
-        """
-        fts_raw AS (
-            SELECT c.id,
-                   ts_rank_cd(c.tsv_content, to_tsquery('simple', %(tsquery)s)) AS fts_rank
-            FROM knowledge.rag_chunks AS c
-            WHERE c.tsv_content @@ to_tsquery('simple', %(tsquery)s)
-            ORDER BY fts_rank DESC, c.id ASC
-            LIMIT %(channel_limit)s
-        ),
-        fts AS (
-            SELECT id, ROW_NUMBER() OVER (ORDER BY fts_rank DESC, id ASC) AS rnk
-            FROM fts_raw
-        )
-        """
-        if has_fts
-        else """
-        fts AS (
-            SELECT id, 1::bigint AS rnk
-            FROM knowledge.rag_chunks
-            WHERE FALSE
-        )
-        """
-    )
-
-    bigm_cte = (
-        """
-        bigm_raw AS (
-            SELECT c.id,
-                   (
-                       SELECT COUNT(*)
-                       FROM unnest(%(bigm_patterns)s::text[]) AS pat
-                       WHERE LOWER(c.content) LIKE pat
-                   ) AS bigm_hits
-            FROM knowledge.rag_chunks AS c
-            WHERE LOWER(c.content) LIKE ANY (%(bigm_patterns)s::text[])
-            ORDER BY bigm_hits DESC, c.id ASC
-            LIMIT %(channel_limit)s
-        ),
-        bigm AS (
-            SELECT id, ROW_NUMBER() OVER (ORDER BY bigm_hits DESC, id ASC) AS rnk
-            FROM bigm_raw
-        )
-        """
-        if has_bigm
-        else """
-        bigm AS (
-            SELECT id, 1::bigint AS rnk
-            FROM knowledge.rag_chunks
-            WHERE FALSE
-        )
-        """
-    )
-    return fts_cte, bigm_cte
-
-
-def build_hybrid_rrf_sql(*, has_fts: bool, has_bigm: bool) -> str:
-    fts_cte, bigm_cte = _build_lexical_ctes(has_fts=has_fts, has_bigm=has_bigm)
-
-    return """
-        WITH dense_raw AS (
-            SELECT c.id,
-                   (1.0 - (c.embedding <=> %(query_vec)s::extensions.halfvec)) AS cosine_sim
-            FROM knowledge.rag_chunks AS c
-            ORDER BY c.embedding <=> %(query_vec)s::extensions.halfvec ASC
-            LIMIT %(channel_limit)s
-        ),
-        dense AS (
-            SELECT id, ROW_NUMBER() OVER (ORDER BY cosine_sim DESC, id ASC) AS rnk
-            FROM dense_raw
-            WHERE cosine_sim <> 'NaN'::float8
-        ),
-        __FTS_CTE__,
-        __BIGM_CTE__,
-        rrf AS (
-            SELECT COALESCE(d.id, f.id, b.id) AS id,
-                   (
-                       COALESCE(1.0 / (%(rrf_k)s + d.rnk), 0.0)
-                       + COALESCE(1.0 / (%(rrf_k)s + f.rnk), 0.0)
-                       + COALESCE(1.0 / (%(rrf_k)s + b.rnk), 0.0)
-                   ) AS rrf_score,
-                   d.rnk AS dense_rank,
-                   f.rnk AS fts_rank,
-                   b.rnk AS bigm_rank
-            FROM dense d
-            FULL OUTER JOIN fts f ON d.id = f.id
-            FULL OUTER JOIN bigm b ON COALESCE(d.id, f.id) = b.id
-        )
-        SELECT c.id,
-               d.source_type,
-               d.source_key,
-               d.serving_version AS source_version,
-               c.chunk_index,
-               d.title AS doc_title,
-               c.section_title,
-               c.content,
-               c.content_hash,
-               d.metadata,
-               r.rrf_score,
-               r.dense_rank,
-               r.fts_rank,
-               r.bigm_rank
-        FROM rrf r
-        JOIN knowledge.rag_chunks AS c ON c.id = r.id
-        JOIN knowledge.source_documents AS d ON d.id = c.source_document_id
-        ORDER BY r.rrf_score DESC, c.id ASC
-        LIMIT %(candidate_limit)s
-    """.replace("__FTS_CTE__", fts_cte).replace("__BIGM_CTE__", bigm_cte)
-
-
-def build_lexical_rrf_sql(*, has_fts: bool, has_bigm: bool) -> str:
-    fts_cte, bigm_cte = _build_lexical_ctes(has_fts=has_fts, has_bigm=has_bigm)
-
-    return """
-        WITH __FTS_CTE__,
-        __BIGM_CTE__,
-        rrf AS (
-            SELECT COALESCE(f.id, b.id) AS id,
-                   (
-                       COALESCE(1.0 / (%(rrf_k)s + f.rnk), 0.0)
-                       + COALESCE(1.0 / (%(rrf_k)s + b.rnk), 0.0)
-                   ) AS rrf_score,
-                   f.rnk AS fts_rank,
-                   b.rnk AS bigm_rank
-            FROM fts f
-            FULL OUTER JOIN bigm b ON f.id = b.id
-        )
-        SELECT c.id,
-               d.source_type,
-               d.source_key,
-               d.serving_version AS source_version,
-               c.chunk_index,
-               d.title AS doc_title,
-               c.section_title,
-               c.content,
-               c.content_hash,
-               d.metadata,
-               r.rrf_score,
-               NULL::bigint AS dense_rank,
-               r.fts_rank,
-               r.bigm_rank
-        FROM rrf r
-        JOIN knowledge.rag_chunks AS c ON c.id = r.id
-        JOIN knowledge.source_documents AS d ON d.id = c.source_document_id
-        ORDER BY r.rrf_score DESC, c.id ASC
-        LIMIT %(candidate_limit)s
-    """.replace("__FTS_CTE__", fts_cte).replace("__BIGM_CTE__", bigm_cte)
-
-
-async def fetch_vector_candidates(
-    pool: AsyncConnectionPool[Any],
+async def fetch_dense_candidates(
+    session: AsyncSession,
     *,
     query_vec: HalfVector,
-    fetch_limit: int,
-    statement_timeout_ms: int = DEFAULT_DB_STATEMENT_TIMEOUT_MS,
-) -> list[dict[str, Any]]:
-    timeout_sql = _statement_timeout_sql(statement_timeout_ms)
-    async with pool.connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute(timeout_sql)
-        await cur.execute("SET LOCAL hnsw.iterative_scan = 'relaxed_order'")
-        await cur.execute(
-            """
-            WITH vec_raw AS MATERIALIZED (
-                SELECT c.id,
-                       c.source_document_id,
-                       c.chunk_index,
-                       c.section_title,
-                       c.content,
-                       c.content_hash,
-                       (1.0 - (c.embedding <=> %(query_vec)s::extensions.halfvec)) AS cosine_sim
-                FROM knowledge.rag_chunks AS c
-                ORDER BY c.embedding <=> %(query_vec)s::extensions.halfvec ASC
-                LIMIT %(limit)s
+    limit: int,
+) -> list[DenseCandidate]:
+    if limit <= 0:
+        return []
+    rows = (
+        await session.execute(
+            _DENSE_CANDIDATES_STMT,
+            {"query_vec": query_vec, "limit": limit},
+        )
+    ).all()
+    candidates = [
+        DenseCandidate(chunk_id=_as_uuid(row.id), cosine_sim=sim)
+        for row in rows
+        if math.isfinite(sim := float(row.cosine_sim))
+    ]
+    candidates.sort(key=lambda item: (-item.cosine_sim, item.chunk_id))
+    return candidates
+
+
+async def fetch_fts_candidates(
+    session: AsyncSession,
+    *,
+    tsquery: str,
+    limit: int,
+) -> list[FtsCandidate]:
+    if not tsquery or limit <= 0:
+        return []
+    rows = (
+        await session.execute(
+            _FTS_CANDIDATES_STMT,
+            {"tsquery": tsquery, "limit": limit},
+        )
+    ).all()
+    return [FtsCandidate(chunk_id=_as_uuid(row.id), fts_rank=float(row.fts_rank)) for row in rows]
+
+
+async def fetch_chunks_by_ids(
+    session: AsyncSession,
+    *,
+    chunk_ids: Sequence[UUID],
+) -> dict[UUID, dict[str, Any]]:
+    if not chunk_ids:
+        return {}
+    rows = (
+        (
+            await session.execute(
+                _CHUNKS_BY_IDS_STMT,
+                {"chunk_ids": list(chunk_ids)},
             )
-            SELECT v.id,
-                   d.source_type,
-                   d.source_key,
-                   d.serving_version AS source_version,
-                   v.chunk_index,
-                   d.title AS doc_title,
-                   v.section_title,
-                   v.content,
-                   v.content_hash,
-                   d.metadata,
-                   v.cosine_sim
-            FROM vec_raw AS v
-            JOIN knowledge.source_documents AS d ON d.id = v.source_document_id
-            WHERE v.cosine_sim <> 'NaN'::float8
-            ORDER BY v.cosine_sim DESC, v.id ASC
-            """,
-            {"query_vec": query_vec, "limit": fetch_limit},
         )
-        return list(await cur.fetchall())
-
-
-async def fetch_lexical_rrf_candidates(
-    pool: AsyncConnectionPool[Any],
-    *,
-    tsquery: str,
-    bigm_patterns: list[str],
-    channel_limit: int,
-    rrf_k: int,
-    candidate_limit: int,
-    statement_timeout_ms: int = DEFAULT_DB_STATEMENT_TIMEOUT_MS,
-) -> list[dict[str, Any]]:
-    sql = build_lexical_rrf_sql(has_fts=bool(tsquery), has_bigm=bool(bigm_patterns))
-    params: dict[str, Any] = {
-        "tsquery": tsquery,
-        "bigm_patterns": bigm_patterns,
-        "channel_limit": channel_limit,
-        "rrf_k": rrf_k,
-        "candidate_limit": candidate_limit,
-    }
-    timeout_sql = _statement_timeout_sql(statement_timeout_ms)
-    async with pool.connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute(timeout_sql)
-        await cur.execute(sql, params)
-        return list(await cur.fetchall())
-
-
-async def fetch_hybrid_rrf_candidates(
-    pool: AsyncConnectionPool[Any],
-    *,
-    query_vec: HalfVector,
-    tsquery: str,
-    bigm_patterns: list[str],
-    channel_limit: int,
-    rrf_k: int,
-    candidate_limit: int,
-    statement_timeout_ms: int = DEFAULT_DB_STATEMENT_TIMEOUT_MS,
-) -> list[dict[str, Any]]:
-    sql = build_hybrid_rrf_sql(has_fts=bool(tsquery), has_bigm=bool(bigm_patterns))
-    params: dict[str, Any] = {
-        "query_vec": query_vec,
-        "tsquery": tsquery,
-        "bigm_patterns": bigm_patterns,
-        "channel_limit": channel_limit,
-        "rrf_k": rrf_k,
-        "candidate_limit": candidate_limit,
-    }
-    timeout_sql = _statement_timeout_sql(statement_timeout_ms)
-    async with pool.connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute(timeout_sql)
-        await cur.execute("SET LOCAL hnsw.iterative_scan = 'relaxed_order'")
-        await cur.execute(sql, params)
-        return list(await cur.fetchall())
+        .mappings()
+        .all()
+    )
+    return {_as_uuid(row["id"]): dict(row) for row in rows}

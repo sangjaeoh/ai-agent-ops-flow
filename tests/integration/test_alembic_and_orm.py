@@ -23,7 +23,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 
-from app.knowledge.worker.models import KnowledgeBase
+from app.knowledge.common.models import KnowledgeBase
 from app.shared.db.sqlalchemy import (
     check_engine_health,
     create_async_pg_engine,
@@ -195,7 +195,7 @@ async def test_initial_revision_blocks_destructive_downgrade() -> None:
 
 
 @pytest.mark.asyncio
-async def test_three_app_sqlalchemy_engines_zero_prepared_statements_and_health(
+async def test_four_app_sqlalchemy_engines_zero_prepared_statements_and_health(
     migrated_test_db: str,
     ops_test_db_dsn: str,
     knowledge_test_db_dsn: str,
@@ -205,6 +205,7 @@ async def test_three_app_sqlalchemy_engines_zero_prepared_statements_and_health(
         ("api", create_async_pg_engine(ops_test_db_dsn, pool_size=6, max_overflow=4)),
         ("outbox-relay", create_async_pg_engine(ops_test_db_dsn, pool_size=1, max_overflow=1)),
         ("rag-worker", create_async_pg_engine(knowledge_test_db_dsn, pool_size=2, max_overflow=2)),
+        ("retrieval-service", create_async_pg_engine(knowledge_test_db_dsn, pool_size=6, max_overflow=0)),
     ]
     try:
         for name, engine in engines:

@@ -323,7 +323,7 @@ def create_search_workspace_knowledge_tool(
     return StructuredTool(
         name=SEARCH_TOOL_NAME,
         description=(
-            "사내 규정집(POL-*) 및 공지 게시판(board_posts)을 3채널 하이브리드 RAG + 리랭커로 검색합니다. "
+            "사내 규정집(POL-*) 및 공지 게시판(board_posts)을 2채널(벡터·형태소) 하이브리드 RAG + 리랭커로 검색합니다. "
             "관련 문서가 없으면 NO_RELEVANT_DOCUMENTS, 검색 서비스 장애 시 RAG_SERVICE_UNAVAILABLE을 반환합니다."
         ),
         args_schema=_SearchKnowledgeArgs,

@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 
 from app.knowledge.api.core.dependencies import RetrievalRuntimeDep
 from app.knowledge.api.system.schemas import RetrievalHealthResponse, RetrievalReadyResponse
-from app.shared.db.pool import check_db_health
+from app.shared.db.sqlalchemy import check_engine_health
 
 router = APIRouter()
 
@@ -17,7 +17,7 @@ async def health(runtime: RetrievalRuntimeDep) -> RetrievalHealthResponse:
 
 @router.get("/ready", response_model=RetrievalReadyResponse, tags=["system"])
 async def ready(runtime: RetrievalRuntimeDep) -> RetrievalReadyResponse | JSONResponse:
-    db_ok = await check_db_health(runtime.knowledge_pool)
+    db_ok, _ = await check_engine_health(runtime.knowledge_engine)
     if not db_ok:
         payload = RetrievalReadyResponse(status="not_ready", knowledge_db="error")
         return JSONResponse(
