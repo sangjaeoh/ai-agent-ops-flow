@@ -30,8 +30,10 @@ from app.shared.contracts.events import (
     KnowledgeSyncEvent,
     serialize_event_checked,
 )
+from app.shared.contracts.ids import new_uuidv7
 
 DEFAULT_SEED_DIR = ROOT_DIR / "data" / "seed"
+_SEED_ACTOR_USER_KEY = "ops-console"
 
 
 class _SeedSettings(BaseSettings):
@@ -66,18 +68,283 @@ def resolve_ops_dsn(cli_dsn: str | None = None) -> str:
     )
 
 
+async def _insert_outbox_event(cur: psycopg.AsyncCursor[Any], event: KnowledgeSyncEvent) -> None:
+    serialize_event_checked(event)
+    if event.payload is None:
+        raise RuntimeError("Expected UPSERT KnowledgeSyncEvent payload to be non-null.")
+    await cur.execute(
+        """
+        INSERT INTO ops.domain_outbox (
+            id, source_type, source_key, source_version,
+            op_type, trace_id, payload_json, content_hash, status
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, 'PENDING')
+        """,
+        (
+            event.event_id,
+            event.source_type,
+            event.source_key,
+            event.source_version,
+            event.op_type,
+            event.trace_id,
+            json.dumps(event.payload.model_dump(mode="json"), ensure_ascii=False),
+            event.content_hash,
+        ),
+    )
+
+
+async def _seed_departments(
+    cur: psycopg.AsyncCursor[Any],
+    departments: list[dict[str, Any]],
+) -> tuple[int, dict[str, tuple[uuid.UUID, str]]]:
+    inserted = 0
+    for dept in departments:
+        dept_code = str(dept["dept_code"]).strip().upper()
+        name = str(dept["name"]).strip()
+        await cur.execute(
+            """
+            INSERT INTO ops.departments (id, dept_code, name, is_active)
+            VALUES (%s, %s, %s, TRUE)
+            ON CONFLICT (dept_code) DO NOTHING
+            RETURNING id
+            """,
+            (new_uuidv7(), dept_code, name),
+        )
+        if await cur.fetchone() is not None:
+            inserted += 1
+
+    await cur.execute("SELECT id, dept_code, name FROM ops.departments")
+    rows = await cur.fetchall()
+    dept_map = {str(row[1]): (cast(uuid.UUID, row[0]), str(row[2])) for row in rows}
+    return inserted, dept_map
+
+
+async def _seed_employees(
+    cur: psycopg.AsyncCursor[Any],
+    employees: list[dict[str, Any]],
+    dept_map: dict[str, tuple[uuid.UUID, str]],
+) -> tuple[int, dict[str, uuid.UUID]]:
+    inserted = 0
+    for emp in employees:
+        dept_code = str(emp["dept_code"]).strip().upper()
+        dept_id, _dept_name = dept_map[dept_code]
+        await cur.execute(
+            """
+            INSERT INTO ops.employees (
+                id, emp_code, name, department_id, role_title, employment_status,
+                remaining_leave_days, monthly_expense_limit, monthly_expense_used
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (emp_code) DO NOTHING
+            RETURNING id
+            """,
+            (
+                new_uuidv7(),
+                str(emp["emp_code"]).strip(),
+                str(emp["name"]).strip(),
+                dept_id,
+                str(emp["role_title"]).strip(),
+                str(emp.get("employment_status", "ACTIVE")).strip(),
+                emp["remaining_leave_days"],
+                int(emp["monthly_expense_limit"]),
+                int(emp["monthly_expense_used"]),
+            ),
+        )
+        if await cur.fetchone() is not None:
+            inserted += 1
+
+    await cur.execute("SELECT id, emp_code FROM ops.employees")
+    rows = await cur.fetchall()
+    emp_map = {str(row[1]): cast(uuid.UUID, row[0]) for row in rows}
+    return inserted, emp_map
+
+
+async def _seed_users(
+    cur: psycopg.AsyncCursor[Any],
+    users: list[dict[str, Any]],
+    emp_map: dict[str, uuid.UUID],
+) -> tuple[int, uuid.UUID]:
+    inserted = 0
+    for usr in users:
+        raw_emp_code = usr.get("emp_code")
+        employee_id = emp_map[str(raw_emp_code).strip()] if raw_emp_code is not None else None
+        await cur.execute(
+            """
+            INSERT INTO ops.users (
+                id, user_key, display_name, employee_id, actor_role, status
+            )
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (user_key) DO NOTHING
+            RETURNING id
+            """,
+            (
+                new_uuidv7(),
+                str(usr["user_key"]).strip(),
+                str(usr["display_name"]).strip(),
+                employee_id,
+                str(usr["actor_role"]).strip(),
+                str(usr.get("status", "ACTIVE")).strip(),
+            ),
+        )
+        if await cur.fetchone() is not None:
+            inserted += 1
+
+    await cur.execute("SELECT id FROM ops.users WHERE user_key = %s", (_SEED_ACTOR_USER_KEY,))
+    actor_row = await cur.fetchone()
+    if actor_row is None:
+        raise RuntimeError(f"Seed actor user '{_SEED_ACTOR_USER_KEY}' not found in ops.users.")
+    return inserted, cast(uuid.UUID, actor_row[0])
+
+
+async def _seed_policies(
+    cur: psycopg.AsyncCursor[Any],
+    policies: list[dict[str, Any]],
+    *,
+    seed_dir: Path,
+    actor_user_id: uuid.UUID,
+    trace_id: str,
+) -> tuple[int, int]:
+    policies_inserted = 0
+    outbox_inserted = 0
+    for pol in policies:
+        content_md = (seed_dir / pol["file"]).read_text(encoding="utf-8")
+        version = int(pol.get("version", 1))
+        doc_code = str(pol["doc_code"]).strip()
+        await cur.execute(
+            """
+            INSERT INTO ops.policies (
+                id, doc_code, latest_version, current_version,
+                created_by_user_id, updated_by_user_id
+            )
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (doc_code) DO NOTHING
+            RETURNING id
+            """,
+            (new_uuidv7(), doc_code, version, version, actor_user_id, actor_user_id),
+        )
+        row = await cur.fetchone()
+        if row is None:
+            continue
+
+        policy_id = cast(uuid.UUID, row[0])
+        await cur.execute(
+            """
+            INSERT INTO ops.policy_revisions (
+                id, policy_id, version, title, content_md, effective_date, created_by_user_id
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                new_uuidv7(),
+                policy_id,
+                version,
+                str(pol["title"]),
+                content_md,
+                pol["effective_date"],
+                actor_user_id,
+            ),
+        )
+        policies_inserted += 1
+
+        event = KnowledgeSyncEvent(
+            source_type=SourceType.POLICY_DOC,
+            source_key=doc_code,
+            source_version=version,
+            op_type=OpType.UPSERT,
+            op_rank=0,
+            content_hash=compute_content_hash(content_md),
+            trace_id=trace_id,
+            payload=EventPayload(
+                title=str(pol["title"]),
+                body=content_md,
+                metadata=EventMetadata(
+                    doc_code=doc_code,
+                    effective_date=str(pol["effective_date"]),
+                ),
+            ),
+        )
+        await _insert_outbox_event(cur, event)
+        outbox_inserted += 1
+
+    return policies_inserted, outbox_inserted
+
+
+async def _seed_posts(
+    cur: psycopg.AsyncCursor[Any],
+    posts: list[dict[str, Any]],
+    *,
+    dept_map: dict[str, tuple[uuid.UUID, str]],
+    actor_user_id: uuid.UUID,
+    trace_id: str,
+) -> tuple[int, int]:
+    posts_inserted = 0
+    outbox_inserted = 0
+    for post in posts:
+        post_id = uuid.UUID(str(post["id"]))
+        dept_code = str(post["dept_code"]).strip().upper()
+        dept_id, department_name = dept_map[dept_code]
+        await cur.execute(
+            """
+            INSERT INTO ops.board_posts (
+                id, title, content, category, department_id, version,
+                created_by_user_id, updated_by_user_id
+            )
+            VALUES (%s, %s, %s, %s, %s, 1, %s, %s)
+            ON CONFLICT (id) DO NOTHING
+            RETURNING id
+            """,
+            (
+                post_id,
+                str(post["title"]),
+                str(post["content"]),
+                str(post["category"]),
+                dept_id,
+                actor_user_id,
+                actor_user_id,
+            ),
+        )
+        row = await cur.fetchone()
+        if row is None:
+            continue
+
+        posts_inserted += 1
+        canonical_post = format_board_post_content(
+            title=str(post["title"]),
+            department=department_name,
+            category=str(post["category"]),
+            content=str(post["content"]),
+        )
+        event = KnowledgeSyncEvent(
+            source_type=SourceType.BOARD_POST,
+            source_key=str(post_id),
+            source_version=1,
+            op_type=OpType.UPSERT,
+            op_rank=0,
+            content_hash=compute_content_hash(canonical_post),
+            trace_id=trace_id,
+            payload=EventPayload(
+                title=str(post["title"]),
+                body=str(post["content"]),
+                metadata=EventMetadata(
+                    dept_code=dept_code,
+                    department_name=department_name,
+                    category=str(post["category"]),
+                ),
+            ),
+        )
+        await _insert_outbox_event(cur, event)
+        outbox_inserted += 1
+
+    return posts_inserted, outbox_inserted
+
+
 async def seed_database(dsn: str, seed_dir: Path = DEFAULT_SEED_DIR) -> dict[str, int]:
+    departments: list[dict[str, Any]] = json.loads((seed_dir / "departments.json").read_text(encoding="utf-8"))
     employees: list[dict[str, Any]] = json.loads((seed_dir / "employees.json").read_text(encoding="utf-8"))
+    users: list[dict[str, Any]] = json.loads((seed_dir / "users.json").read_text(encoding="utf-8"))
     policies: list[dict[str, Any]] = json.loads((seed_dir / "policies.json").read_text(encoding="utf-8"))
     posts: list[dict[str, Any]] = json.loads((seed_dir / "posts.json").read_text(encoding="utf-8"))
 
-    counts = {
-        "employees_inserted": 0,
-        "policies_inserted": 0,
-        "posts_inserted": 0,
-        "outbox_inserted": 0,
-        "expected_doc_count": len(policies) + len(posts),
-    }
     seed_trace_id = uuid.uuid4().hex
 
     async with (
@@ -85,169 +352,60 @@ async def seed_database(dsn: str, seed_dir: Path = DEFAULT_SEED_DIR) -> dict[str
         conn.transaction(),
         conn.cursor() as cur,
     ):
-        for emp in employees:
-            await cur.execute(
-                """
-                INSERT INTO ops.employees (
-                    emp_code, name, department, role_title,
-                    remaining_leave_days, monthly_expense_limit, monthly_expense_used
-                )
-                VALUES (
-                    %(emp_code)s, %(name)s, %(department)s, %(role_title)s,
-                    %(remaining_leave_days)s, %(monthly_expense_limit)s, %(monthly_expense_used)s
-                )
-                ON CONFLICT (emp_code) DO NOTHING
-                RETURNING id
-                """,
-                emp,
-            )
-            if await cur.fetchone() is not None:
-                counts["employees_inserted"] += 1
+        departments_inserted, dept_map = await _seed_departments(cur, departments)
+        employees_inserted, emp_map = await _seed_employees(cur, employees, dept_map)
+        users_inserted, actor_user_id = await _seed_users(cur, users, emp_map)
+        policies_inserted, pol_outbox = await _seed_policies(
+            cur,
+            policies,
+            seed_dir=seed_dir,
+            actor_user_id=actor_user_id,
+            trace_id=seed_trace_id,
+        )
+        posts_inserted, post_outbox = await _seed_posts(
+            cur,
+            posts,
+            dept_map=dept_map,
+            actor_user_id=actor_user_id,
+            trace_id=seed_trace_id,
+        )
 
-        for pol in policies:
-            content_md = (seed_dir / pol["file"]).read_text(encoding="utf-8")
-            version = int(pol.get("version", 1))
-            await cur.execute(
-                """
-                INSERT INTO ops.policy_docs (
-                    doc_code, title, version, content_md, effective_date, is_active
-                )
-                VALUES (%s, %s, %s, %s, %s, TRUE)
-                ON CONFLICT DO NOTHING
-                RETURNING id
-                """,
-                (
-                    pol["doc_code"],
-                    pol["title"],
-                    version,
-                    content_md,
-                    pol["effective_date"],
-                ),
-            )
-            row = await cur.fetchone()
-            if row is not None:
-                policy_id = int(row[0])
-                counts["policies_inserted"] += 1
-                event = KnowledgeSyncEvent(
-                    source_type=SourceType.POLICY_DOC,
-                    source_key=str(pol["doc_code"]),
-                    source_record_id=policy_id,
-                    source_version=version,
-                    op_type=OpType.UPSERT,
-                    op_rank=0,
-                    content_hash=compute_content_hash(content_md),
-                    trace_id=seed_trace_id,
-                    payload=EventPayload(
-                        title=str(pol["title"]),
-                        body=content_md,
-                        metadata=EventMetadata(
-                            doc_code=str(pol["doc_code"]),
-                            effective_date=str(pol["effective_date"]),
-                        ),
-                    ),
-                )
-                serialize_event_checked(event)
-                if event.payload is None:
-                    raise RuntimeError("Expected UPSERT KnowledgeSyncEvent payload to be non-null.")
-                await cur.execute(
-                    """
-                    INSERT INTO ops.domain_outbox (
-                        event_id, source_type, source_key, source_record_id, source_version,
-                        op_type, routing_key, trace_id, payload_json, content_hash, status, created_at
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, 'PENDING', %s)
-                    """,
-                    (
-                        event.event_id,
-                        event.source_type,
-                        event.source_key,
-                        event.source_record_id,
-                        event.source_version,
-                        event.op_type,
-                        event.routing_key,
-                        event.trace_id,
-                        json.dumps(event.payload.model_dump(mode="json"), ensure_ascii=False),
-                        event.content_hash,
-                        event.occurred_at,
-                    ),
-                )
-                counts["outbox_inserted"] += 1
+    return {
+        "departments_inserted": departments_inserted,
+        "employees_inserted": employees_inserted,
+        "users_inserted": users_inserted,
+        "policies_inserted": policies_inserted,
+        "posts_inserted": posts_inserted,
+        "outbox_inserted": pol_outbox + post_outbox,
+        "expected_doc_count": len(policies) + len(posts),
+    }
 
-        for post in posts:
-            await cur.execute(
-                """
-                INSERT INTO ops.board_posts (
-                    seed_key, title, content, category, department, version, is_deleted
-                )
-                VALUES (%s, %s, %s, %s, %s, 1, FALSE)
-                ON CONFLICT (seed_key) DO NOTHING
-                RETURNING id
-                """,
-                (
-                    post["seed_key"],
-                    post["title"],
-                    post["content"],
-                    post["category"],
-                    post["department"],
-                ),
-            )
-            row = await cur.fetchone()
-            if row is not None:
-                post_id = int(row[0])
-                counts["posts_inserted"] += 1
-                canonical_post = format_board_post_content(
-                    title=str(post["title"]),
-                    department=str(post["department"]),
-                    category=str(post["category"]),
-                    content=str(post["content"]),
-                )
-                event = KnowledgeSyncEvent(
-                    source_type=SourceType.BOARD_POST,
-                    source_key=str(post_id),
-                    source_record_id=post_id,
-                    source_version=1,
-                    op_type=OpType.UPSERT,
-                    op_rank=0,
-                    content_hash=compute_content_hash(canonical_post),
-                    trace_id=seed_trace_id,
-                    payload=EventPayload(
-                        title=str(post["title"]),
-                        body=str(post["content"]),
-                        metadata=EventMetadata(
-                            department=str(post["department"]),
-                            category=str(post["category"]),
-                            seed_key=str(post["seed_key"]),
-                        ),
-                    ),
-                )
-                serialize_event_checked(event)
-                if event.payload is None:
-                    raise RuntimeError("Expected UPSERT KnowledgeSyncEvent payload to be non-null.")
-                await cur.execute(
-                    """
-                    INSERT INTO ops.domain_outbox (
-                        event_id, source_type, source_key, source_record_id, source_version,
-                        op_type, routing_key, trace_id, payload_json, content_hash, status, created_at
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, 'PENDING', %s)
-                    """,
-                    (
-                        event.event_id,
-                        event.source_type,
-                        event.source_key,
-                        event.source_record_id,
-                        event.source_version,
-                        event.op_type,
-                        event.routing_key,
-                        event.trace_id,
-                        json.dumps(event.payload.model_dump(mode="json"), ensure_ascii=False),
-                        event.content_hash,
-                        event.occurred_at,
-                    ),
-                )
-                counts["outbox_inserted"] += 1
 
-    return counts
+def _evaluate_sync_payload(payload: dict[str, Any], *, expected_doc_count: int) -> bool:
+    outbox_pending = int(payload.get("outbox_pending", 0))
+    outbox_publishing = int(payload.get("outbox_publishing", 0))
+    outbox_dlq = int(payload.get("outbox_dead_letter", 0))
+    knowledge_status = str(payload.get("knowledge_status", "unavailable"))
+    worker_counts = payload.get("worker_counts")
+    serving_counts = payload.get("serving_counts")
+    worker_dlq = int(worker_counts.get("dead_letter", 0)) if isinstance(worker_counts, dict) else 0
+    worker_failed = int(worker_counts.get("failed", 0)) if isinstance(worker_counts, dict) else 0
+    serving_active = int(serving_counts.get("active", 0)) if isinstance(serving_counts, dict) else 0
+
+    if outbox_dlq > 0 or worker_dlq > 0:
+        raise RuntimeError(
+            f"Dead-letter detected while waiting for RAG sync: {json.dumps(payload, ensure_ascii=False)}"
+        )
+
+    return (
+        outbox_pending == 0
+        and outbox_publishing == 0
+        and knowledge_status == "ok"
+        and isinstance(worker_counts, dict)
+        and worker_failed == 0
+        and isinstance(serving_counts, dict)
+        and serving_active >= expected_doc_count
+    )
 
 
 async def wait_for_sync_completion(
@@ -270,27 +428,7 @@ async def wait_for_sync_completion(
                     payload = cast(dict[str, Any], response.json())
                     last_payload = payload
                     last_error = None
-
-                    outbox_pending = int(payload.get("outbox_pending", 0))
-                    outbox_publishing = int(payload.get("outbox_publishing", 0))
-                    outbox_dlq = int(payload.get("outbox_dead_letter", 0))
-                    knowledge_status = str(payload.get("knowledge_status", "unavailable"))
-                    worker_counts = payload.get("worker_counts")
-                    worker_dlq = int(worker_counts.get("dead_letter", 0)) if isinstance(worker_counts, dict) else 0
-                    worker_synced = int(worker_counts.get("synced", 0)) if isinstance(worker_counts, dict) else 0
-
-                    if outbox_dlq > 0 or worker_dlq > 0:
-                        raise RuntimeError(
-                            f"Dead-letter detected while waiting for RAG sync: {json.dumps(payload, ensure_ascii=False)}"
-                        )
-
-                    if (
-                        outbox_pending == 0
-                        and outbox_publishing == 0
-                        and knowledge_status == "ok"
-                        and isinstance(worker_counts, dict)
-                        and worker_synced >= expected_doc_count
-                    ):
+                    if _evaluate_sync_payload(payload, expected_doc_count=expected_doc_count):
                         return payload
                 else:
                     last_error = f"HTTP {response.status_code}: {response.text[:200]}"

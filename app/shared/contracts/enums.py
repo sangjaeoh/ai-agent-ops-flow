@@ -26,6 +26,12 @@ class SyncStatus(StrEnum):
     DEAD_LETTER = "DEAD_LETTER"
 
 
+class ServingStatus(StrEnum):
+    NONE = "NONE"
+    ACTIVE = "ACTIVE"
+    DELETED = "DELETED"
+
+
 class SyncErrorCode(StrEnum):
     ML_SERVICE_UNAVAILABLE = "ml_service_unavailable"
     DB_ERROR = "db_error"

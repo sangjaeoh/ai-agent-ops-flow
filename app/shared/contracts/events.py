@@ -3,11 +3,12 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from typing import Literal
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
 from app.shared.contracts.enums import OpType, SourceType
+from app.shared.contracts.ids import new_uuidv7
 
 ROUTING_KEY_UPSERT = "ops.knowledge.upsert"
 ROUTING_KEY_DELETE = "ops.knowledge.delete"
@@ -26,11 +27,11 @@ class EventPayloadTooLargeError(ValueError):
 
 
 class EventMetadata(BaseModel):
-    department: str | None = None
+    dept_code: str | None = None
+    department_name: str | None = None
     category: str | None = None
     doc_code: str | None = None
     effective_date: str | None = None
-    seed_key: str | None = None
 
 
 class EventPayload(BaseModel):
@@ -40,10 +41,9 @@ class EventPayload(BaseModel):
 
 
 class KnowledgeSyncEvent(BaseModel):
-    event_id: UUID = Field(default_factory=uuid4)
+    event_id: UUID = Field(default_factory=new_uuidv7)
     source_type: SourceType
     source_key: str = Field(min_length=1, max_length=64)
-    source_record_id: int = Field(ge=1)
     source_version: int = Field(ge=1)
     op_type: OpType
     op_rank: Literal[0, 1]

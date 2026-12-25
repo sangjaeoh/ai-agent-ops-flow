@@ -1,8 +1,7 @@
-import { extractApiError } from "../api.js";
-import { executeWithAdminAuth, getAdminKey, setAdminKey } from "../components/admin-auth-dialog.js";
+import { buildUserHeaders, extractApiError } from "../api.js";
 import { openConfirmDialog } from "../components/confirm-dialog.js";
 import {
-  DEFAULT_DEPARTMENT,
+  DEFAULT_DEPT_CODE,
   MAX_PAYLOAD_BYTES,
   estimateEventEnvelopeBytes,
   formatPayloadBytesLabel,
@@ -55,37 +54,123 @@ const draftPreviewMeta = document.getElementById("post-draft-preview-meta");
 const draftPreviewBody = document.getElementById("post-draft-preview-body");
 
 const titleInput = document.getElementById("post-title-input");
-const deptInput = document.getElementById("post-dept-input");
+const deptSelect = document.getElementById("post-dept-input");
 const contentInput = document.getElementById("post-content-input");
 const bytesCountEl = document.getElementById("post-bytes-count");
 const cancelBtn = document.getElementById("post-cancel-btn");
 const submitBtn = document.getElementById("post-submit-btn");
 
+const OPERATOR_TOOLTIP = "운영자(OPERATOR) 계정으로 전환해야 게시글을 작성·수정·삭제할 수 있습니다.";
+
+let getUserIdFn = () => "";
 let switchViewFn = () => {};
 let onSyncRefreshFn = () => {};
 let onCountChangeFn = () => {};
+
+function isOperator() {
+  return state.currentUser?.actor_role === "OPERATOR";
+}
+
+function shortPostCode(postId) {
+  const clean = String(postId || "").trim();
+  return clean.length > 8 ? clean.slice(0, 8) : clean;
+}
 
 function getSelectedCategory() {
   const checked = postForm.querySelector('input[name="post_category"]:checked');
   return checked ? checked.value : "NOTICE";
 }
 
-function findSelectedPost() {
-  if (state.selectedPostId === null) {
+function findDepartmentByCode(deptCode) {
+  const code = String(deptCode || "").trim().toUpperCase();
+  if (!code) {
     return null;
   }
-  return state.posts.find((p) => p.id === state.selectedPostId) || null;
+  return state.departments.find((d) => d.dept_code === code) || null;
+}
+
+function getDefaultDeptCode() {
+  if (findDepartmentByCode(DEFAULT_DEPT_CODE)) {
+    return DEFAULT_DEPT_CODE;
+  }
+  return state.departments[0]?.dept_code || "";
+}
+
+function populateDepartmentOptions(preferredCode = "") {
+  const previousValue = preferredCode || deptSelect.value;
+  deptSelect.replaceChildren();
+
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.disabled = true;
+  placeholder.textContent = state.departments.length > 0 ? "부서를 선택하세요" : "부서 목록을 불러오는 중…";
+  deptSelect.appendChild(placeholder);
+
+  for (const dept of state.departments) {
+    const opt = document.createElement("option");
+    opt.value = dept.dept_code;
+    opt.textContent = `${dept.name} (${dept.dept_code})`;
+    deptSelect.appendChild(opt);
+  }
+
+  const matched = findDepartmentByCode(previousValue);
+  if (matched) {
+    deptSelect.value = matched.dept_code;
+  } else if (state.postsMode === "create") {
+    deptSelect.value = getDefaultDeptCode();
+  } else {
+    deptSelect.value = "";
+  }
+}
+
+function syncWriteAccessUi() {
+  const allowed = isOperator();
+  for (const btn of [postsNewBtn, emptyNewBtn, editBtn, deleteBtn]) {
+    btn.disabled = !allowed;
+    btn.title = allowed ? "" : OPERATOR_TOOLTIP;
+  }
+
+  const isEditing = state.postsMode === "edit" || state.postsMode === "create";
+  if (isEditing && !allowed) {
+    detailBanner.dataset.operatorWarn = "true";
+    showScopedBanner(
+      detailBanner,
+      detailBannerDot,
+      detailBannerText,
+      detailBannerActions,
+      "warn",
+      "현재 계정은 운영자(OPERATOR) 권한이 없어 저장할 수 없습니다. 우측 상단에서 운영자 계정으로 전환해 주세요."
+    );
+  } else if (detailBanner.dataset.operatorWarn === "true") {
+    delete detailBanner.dataset.operatorWarn;
+    detailBanner.hidden = true;
+  }
+}
+
+export function syncPostsDirectoryAndAccess() {
+  populateDepartmentOptions();
+  syncWriteAccessUi();
+  updatePostBytes();
+}
+
+function findSelectedPost() {
+  if (!state.selectedPostId) {
+    return null;
+  }
+  return state.posts.find((p) => String(p.id) === String(state.selectedPostId)) || null;
 }
 
 function computeCurrentPostBytes() {
+  const deptCode = deptSelect.value || getDefaultDeptCode() || DEFAULT_DEPT_CODE;
+  const deptObj = findDepartmentByCode(deptCode);
   return estimateEventEnvelopeBytes({
     sourceType: "BOARD_POST",
     title: titleInput.value,
     body: contentInput.value,
-    department: deptInput.value || DEFAULT_DEPARTMENT,
+    deptCode,
+    departmentName: deptObj?.name || deptCode,
     category: getSelectedCategory(),
-    sourceKey: state.selectedPostId !== null ? String(state.selectedPostId) : "999999",
-    sourceRecordId: state.selectedPostId !== null ? Number(state.selectedPostId) : 999999,
+    sourceKey: state.selectedPostId ? String(state.selectedPostId) : "00000000-0000-7000-8000-000000000000",
     sourceVersion: state.editingPostVersion !== null ? Number(state.editingPostVersion) + 1 : 1,
   });
 }
@@ -124,9 +209,10 @@ export async function confirmDiscardPostsDraft() {
 function renderDraftPreview() {
   const title = titleInput.value.trim() || "(제목 없음)";
   const catLabel = formatPostCategoryLabel(getSelectedCategory());
-  const dept = deptInput.value.trim() || DEFAULT_DEPARTMENT;
+  const deptObj = findDepartmentByCode(deptSelect.value);
+  const deptLabel = deptObj ? deptObj.name : deptSelect.value || "-";
   draftPreviewTitle.textContent = title;
-  draftPreviewMeta.textContent = `${catLabel} · ${dept} · 작성 중 미리보기`;
+  draftPreviewMeta.textContent = `${catLabel} · ${deptLabel} · 작성 중 미리보기`;
   renderMarkdownInto(draftPreviewBody, contentInput.value || "(본문 없음)");
 }
 
@@ -155,13 +241,14 @@ function syncDetailPaneUi() {
   if (!isEditing) {
     if (post) {
       detailPill.hidden = false;
-      detailPill.textContent = `게시글 ${post.id}`;
+      detailPill.textContent = `${formatPostCategoryLabel(post.category)} · ${shortPostCode(post.id)}`;
+      detailPill.title = String(post.id);
       editBtn.hidden = false;
       deleteBtn.hidden = false;
       previewEmpty.hidden = true;
       previewContent.hidden = false;
       previewTitle.textContent = post.title || "(제목 없음)";
-      previewMeta.textContent = `${formatPostCategoryLabel(post.category)} · ${post.department || "-"} · ${formatIsoDate(post.updated_at)} 수정`;
+      previewMeta.textContent = `${formatPostCategoryLabel(post.category)} · ${post.department_name || post.dept_code || "-"} · ${formatIsoDate(post.updated_at)} 수정`;
       renderMarkdownInto(previewBody, post.content || "");
     } else {
       detailPill.hidden = true;
@@ -170,6 +257,7 @@ function syncDetailPaneUi() {
       previewEmpty.hidden = false;
       previewContent.hidden = true;
     }
+    syncWriteAccessUi();
     return;
   }
 
@@ -177,21 +265,22 @@ function syncDetailPaneUi() {
   editBtn.hidden = true;
   deleteBtn.hidden = state.postsMode !== "edit";
   editorContextEl.textContent =
-    state.postsMode === "edit" && post ? `게시글 수정 · ${post.id}` : "새 게시글 작성";
+    state.postsMode === "edit" && post ? `게시글 수정 · ${shortPostCode(post.id)}` : "새 게시글 작성";
   submitBtn.textContent = state.postsMode === "edit" ? "저장" : "등록";
   syncDraftTabUi();
+  syncWriteAccessUi();
 }
 
 function highlightSelectedRow() {
   for (const row of postsTbody.querySelectorAll("tr[data-post-id]")) {
     row.dataset.selected = String(
-      state.postsMode !== "create" && Number(row.dataset.postId) === state.selectedPostId
+      state.postsMode !== "create" && String(row.dataset.postId) === String(state.selectedPostId)
     );
   }
 }
 
 function enterPreviewMode(postId = state.selectedPostId) {
-  state.selectedPostId = postId;
+  state.selectedPostId = postId ? String(postId) : null;
   state.postsMode = "preview";
   state.postsDirty = false;
   state.editingPostVersion = null;
@@ -206,13 +295,17 @@ function closeDetailPane() {
 }
 
 function enterCreateMode() {
+  if (!isOperator()) {
+    showScopedBanner(listBanner, listBannerDot, listBannerText, listBannerActions, "warn", OPERATOR_TOOLTIP);
+    return;
+  }
   state.postsMode = "create";
   state.postsDraftTab = "write";
   state.postsDirty = false;
   state.editingPostVersion = null;
   detailBanner.hidden = true;
   titleInput.value = "";
-  deptInput.value = DEFAULT_DEPARTMENT;
+  populateDepartmentOptions(getDefaultDeptCode());
   contentInput.value = "";
   const noticeRadio = document.getElementById("post-cat-notice");
   if (noticeRadio) {
@@ -229,14 +322,18 @@ function enterEditMode(post) {
   if (!post) {
     return;
   }
-  state.selectedPostId = post.id;
+  if (!isOperator()) {
+    showScopedBanner(detailBanner, detailBannerDot, detailBannerText, detailBannerActions, "warn", OPERATOR_TOOLTIP);
+    return;
+  }
+  state.selectedPostId = String(post.id);
   state.editingPostVersion = post.version;
   state.postsMode = "edit";
   state.postsDraftTab = "write";
   state.postsDirty = false;
   detailBanner.hidden = true;
   titleInput.value = post.title || "";
-  deptInput.value = post.department || DEFAULT_DEPARTMENT;
+  populateDepartmentOptions(post.dept_code || "");
   contentInput.value = post.content || "";
   const escapedCat = CSS.escape(String(post.category || "NOTICE"));
   const catRadio = postForm.querySelector(`input[name="post_category"][value="${escapedCat}"]`);
@@ -257,9 +354,10 @@ function getFilteredPosts() {
   }
   return state.posts.filter((p) => {
     const title = String(p.title || "").toLowerCase();
-    const dept = String(p.department || "").toLowerCase();
-    const idStr = String(p.id);
-    return title.includes(query) || dept.includes(query) || idStr.includes(query);
+    const deptName = String(p.department_name || "").toLowerCase();
+    const deptCode = String(p.dept_code || "").toLowerCase();
+    const idStr = String(p.id || "").toLowerCase();
+    return title.includes(query) || deptName.includes(query) || deptCode.includes(query) || idStr.includes(query);
   });
 }
 
@@ -271,7 +369,7 @@ function renderPostsTable() {
   if (rows.length === 0) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 5;
+    td.colSpan = 4;
     td.className = "empty-cell";
     if (state.postsSearch.trim()) {
       const wrap = document.createElement("div");
@@ -301,13 +399,14 @@ function renderPostsTable() {
   }
 
   for (const post of rows) {
+    const postIdStr = String(post.id);
     const tr = document.createElement("tr");
-    tr.dataset.postId = String(post.id);
-    tr.dataset.selected = String(state.postsMode !== "create" && post.id === state.selectedPostId);
+    tr.dataset.postId = postIdStr;
+    tr.dataset.selected = String(state.postsMode !== "create" && postIdStr === String(state.selectedPostId));
     tr.dataset.clickable = "true";
 
     tr.addEventListener("click", async () => {
-      if (state.postsMode === "preview" && state.selectedPostId === post.id) {
+      if (state.postsMode === "preview" && String(state.selectedPostId) === postIdStr) {
         setMobilePane("detail");
         return;
       }
@@ -315,13 +414,9 @@ function renderPostsTable() {
       if (!ok) {
         return;
       }
-      enterPreviewMode(post.id);
+      enterPreviewMode(postIdStr);
       setMobilePane("detail");
     });
-
-    const tdId = document.createElement("td");
-    tdId.className = "cell-id";
-    tdId.textContent = String(post.id);
 
     const tdTitle = document.createElement("td");
     tdTitle.className = "cell-title";
@@ -337,14 +432,13 @@ function renderPostsTable() {
     const tdDept = document.createElement("td");
     tdDept.dataset.label = "부서";
     tdDept.className = "cell-nowrap cell-muted";
-    tdDept.textContent = post.department || "-";
+    tdDept.textContent = post.department_name || post.dept_code || "-";
 
     const tdDate = document.createElement("td");
     tdDate.dataset.label = "수정일";
     tdDate.className = "num-tabular cell-nowrap cell-faint";
     tdDate.textContent = formatIsoDate(post.updated_at);
 
-    tr.appendChild(tdId);
     tr.appendChild(tdTitle);
     tr.appendChild(tdCat);
     tr.appendChild(tdDept);
@@ -371,7 +465,7 @@ export async function fetchPosts({ preserveSelection = true } = {}) {
     listBanner.hidden = true;
 
     if (preserveSelection && state.selectedPostId !== null) {
-      const stillExists = state.posts.some((p) => p.id === state.selectedPostId);
+      const stillExists = state.posts.some((p) => String(p.id) === String(state.selectedPostId));
       if (!stillExists && state.postsMode === "preview") {
         state.selectedPostId = null;
       }
@@ -383,7 +477,7 @@ export async function fetchPosts({ preserveSelection = true } = {}) {
     }
   } catch (err) {
     const errText = err instanceof Error ? err.message : String(err);
-    renderErrorTableRow(postsTbody, 5, "목록을 불러오지 못했습니다.", () => void fetchPosts());
+    renderErrorTableRow(postsTbody, 4, "목록을 불러오지 못했습니다.", () => void fetchPosts());
     showScopedBanner(
       listBanner,
       listBannerDot,
@@ -397,10 +491,11 @@ export async function fetchPosts({ preserveSelection = true } = {}) {
 }
 
 export async function selectPostById(postId, fallbackTitle = "") {
+  const targetId = String(postId || "").trim();
   if (!state.postsLoadedOnce) {
     await fetchPosts({ preserveSelection: false });
   }
-  let target = state.posts.find((p) => p.id === Number(postId));
+  let target = state.posts.find((p) => String(p.id) === targetId);
   if (!target && fallbackTitle) {
     target = state.posts.find((p) => p.title === fallbackTitle);
   }
@@ -410,57 +505,66 @@ export async function selectPostById(postId, fallbackTitle = "") {
       btn.setAttribute("aria-pressed", String((btn.dataset.postCat || "") === ""));
     }
     await fetchPosts({ preserveSelection: false });
-    target = state.posts.find((p) => p.id === Number(postId));
+    target = state.posts.find((p) => String(p.id) === targetId);
   }
   if (target) {
     enterPreviewMode(target.id);
     setMobilePane("detail");
   } else {
+    const label = fallbackTitle || shortPostCode(targetId);
     showScopedBanner(
       listBanner,
       listBannerDot,
       listBannerText,
       listBannerActions,
       "warn",
-      `현재 목록에서 ${postId}번 게시글을 찾을 수 없습니다. 삭제되었거나 조회 건수 제한 밖의 글일 수 있습니다.`
+      `현재 목록에서 "${label}" 게시글을 찾을 수 없습니다. 삭제되었거나 조회 건수 제한 밖의 글일 수 있습니다.`
     );
   }
+}
+
+function formatWriteErrorMessage(err) {
+  if (err?.status === 422 && err?.code === "invalid_department") {
+    return "유효하지 않거나 비활성화된 부서입니다. 활성 부서를 다시 선택해 주세요.";
+  }
+  if (err?.status === 403 && err?.code === "operator_required") {
+    return "운영자(OPERATOR) 권한이 필요합니다. 우측 상단에서 운영자 계정으로 전환해 주세요.";
+  }
+  if (err?.status === 403 && err?.code === "user_inactive") {
+    return "비활성화된 계정으로는 작업할 수 없습니다.";
+  }
+  if (err?.status === 401) {
+    return "인증된 사용자 계정이 필요합니다. 우측 상단에서 계정을 확인해 주세요.";
+  }
+  return err instanceof Error ? err.message : "요청 오류";
 }
 
 async function handleDeletePost(post) {
   if (!post) {
     return;
   }
-  const hasExistingKey = Boolean(getAdminKey());
+  if (!isOperator()) {
+    showScopedBanner(detailBanner, detailBannerDot, detailBannerText, detailBannerActions, "warn", OPERATOR_TOOLTIP);
+    return;
+  }
+
+  const actor = state.currentUser;
+  const actorLabel = actor ? `${actor.display_name} (${actor.user_key})` : getUserIdFn() || "현재 계정";
 
   const { confirmed, result } = await openConfirmDialog({
     title: "게시글 삭제",
-    message: `${post.id}번 "${post.title}" 게시글을 삭제할까요?`,
-    sub: "삭제하면 AI 검색에서도 제외됩니다.",
+    message: `"${post.title}" 게시글을 삭제할까요?`,
+    sub: `실행 계정: ${actorLabel} · 삭제하면 AI 검색에서도 제외됩니다.`,
     confirmLabel: "삭제",
     tone: "danger",
-    requireInlineAdminKey: !hasExistingKey,
-    onConfirm: async ({ adminKey, persistSession }) => {
-      const keyToUse = adminKey || getAdminKey();
-      const response = await fetch(`/api/v1/posts/${post.id}`, {
+    onConfirm: async () => {
+      const response = await fetch(`/api/v1/posts/${encodeURIComponent(String(post.id))}`, {
         method: "DELETE",
-        headers: { "X-Admin-Key": keyToUse },
+        headers: buildUserHeaders(getUserIdFn()),
       });
       if (!response.ok) {
         const err = await extractApiError(response);
-        if (err.status === 401) {
-          if (hasExistingKey && !adminKey) {
-            return { status: 401, retryOutside: true };
-          }
-          return {
-            retryInDialog: true,
-            errorMessage: "관리자 키가 올바르지 않습니다.",
-          };
-        }
-        return { status: err.status, error: err };
-      }
-      if (adminKey) {
-        setAdminKey(adminKey, persistSession);
+        return { ok: false, status: err.status, error: err };
       }
       return { ok: true, status: response.status };
     },
@@ -470,43 +574,14 @@ async function handleDeletePost(post) {
     return;
   }
 
-  if (result.retryOutside) {
-    const authRes = await executeWithAdminAuth({
-      actionLabel: `${post.id}번 게시글 삭제`,
-      run: async (freshKey) => {
-        const resp = await fetch(`/api/v1/posts/${post.id}`, {
-          method: "DELETE",
-          headers: { "X-Admin-Key": freshKey },
-        });
-        if (!resp.ok) {
-          const err = await extractApiError(resp);
-          return { ok: false, status: err.status, error: err };
-        }
-        return { ok: true, status: resp.status };
-      },
-    });
-    if (!authRes || authRes.cancelled) {
-      return;
-    }
-    if (!authRes.ok) {
-      showScopedBanner(
-        detailBanner,
-        detailBannerDot,
-        detailBannerText,
-        detailBannerActions,
-        "error",
-        `게시글 삭제 실패: ${authRes.error instanceof Error ? authRes.error.message : "요청 오류"}`
-      );
-      return;
-    }
-  } else if (!result.ok) {
+  if (!result.ok) {
     showScopedBanner(
       detailBanner,
       detailBannerDot,
       detailBannerText,
       detailBannerActions,
       "error",
-      `게시글 삭제 실패: ${result.error instanceof Error ? result.error.message : "요청 오류"}`
+      `게시글 삭제 실패: ${formatWriteErrorMessage(result.error)}`
     );
     return;
   }
@@ -524,25 +599,33 @@ async function handleDeletePost(post) {
     listBannerText,
     listBannerActions,
     "ok",
-    `${post.id}번 게시글을 삭제했습니다. AI 검색에서도 제외됩니다.`,
+    `"${post.title}" 게시글을 삭제했습니다. AI 검색에서도 제외됩니다.`,
     [{ label: "동기화 상태 보기", className: "btn btn-secondary btn-xs", onClick: () => switchViewFn("sync") }]
   );
 }
 
-export function initPostsView({ switchView, onSyncRefresh, onCountChange }) {
+export function initPostsView({ getUserId, switchView, onSyncRefresh, onCountChange }) {
+  getUserIdFn = getUserId;
   switchViewFn = switchView;
   onSyncRefreshFn = onSyncRefresh;
   onCountChangeFn = onCountChange;
 
-  deptInput.value = DEFAULT_DEPARTMENT;
+  populateDepartmentOptions();
   updatePostBytes();
+  syncWriteAccessUi();
 
-  [titleInput, deptInput, contentInput].forEach((el) => {
+  [titleInput, contentInput].forEach((el) => {
     el.addEventListener("input", () => {
       el.removeAttribute("aria-invalid");
       state.postsDirty = true;
       updatePostBytes();
     });
+  });
+
+  deptSelect.addEventListener("change", () => {
+    deptSelect.removeAttribute("aria-invalid");
+    state.postsDirty = true;
+    updatePostBytes();
   });
 
   postForm.querySelectorAll('input[name="post_category"]').forEach((radio) => {
@@ -655,10 +738,23 @@ export function initPostsView({ switchView, onSyncRefresh, onCountChange }) {
 
   postForm.addEventListener("submit", async (event) => {
     event.preventDefault();
+    delete detailBanner.dataset.operatorWarn;
     detailBanner.hidden = true;
 
+    if (!isOperator()) {
+      showScopedBanner(
+        detailBanner,
+        detailBannerDot,
+        detailBannerText,
+        detailBannerActions,
+        "error",
+        "현재 계정은 운영자(OPERATOR) 권한이 없어 저장할 수 없습니다. 우측 상단에서 운영자 계정으로 전환해 주세요."
+      );
+      return;
+    }
+
     const title = titleInput.value.trim();
-    const department = deptInput.value.trim();
+    const deptCode = deptSelect.value.trim().toUpperCase();
     const content = contentInput.value.trim();
     const category = getSelectedCategory();
 
@@ -670,12 +766,12 @@ export function initPostsView({ switchView, onSyncRefresh, onCountChange }) {
       showScopedBanner(detailBanner, detailBannerDot, detailBannerText, detailBannerActions, "error", "게시글 제목을 입력해 주세요.");
       return;
     }
-    if (!department) {
+    if (!deptCode) {
       state.postsDraftTab = "write";
       syncDraftTabUi();
-      deptInput.setAttribute("aria-invalid", "true");
-      deptInput.focus();
-      showScopedBanner(detailBanner, detailBannerDot, detailBannerText, detailBannerActions, "error", "작성 부서를 입력해 주세요.");
+      deptSelect.setAttribute("aria-invalid", "true");
+      deptSelect.focus();
+      showScopedBanner(detailBanner, detailBannerDot, detailBannerText, detailBannerActions, "error", "작성 부서를 선택해 주세요.");
       return;
     }
     if (!content) {
@@ -701,40 +797,23 @@ export function initPostsView({ switchView, onSyncRefresh, onCountChange }) {
     }
 
     const isEdit = state.postsMode === "edit" && state.selectedPostId !== null;
-    const url = isEdit ? `/api/v1/posts/${state.selectedPostId}` : "/api/v1/posts";
+    const url = isEdit ? `/api/v1/posts/${encodeURIComponent(String(state.selectedPostId))}` : "/api/v1/posts";
     const method = isEdit ? "PUT" : "POST";
     const payload = isEdit
-      ? { title, content, category, department, version: Number(state.editingPostVersion) }
-      : { title, content, category, department };
+      ? { title, content, category, dept_code: deptCode, version: Number(state.editingPostVersion) }
+      : { title, content, category, dept_code: deptCode };
 
     submitBtn.disabled = true;
     try {
-      const outcome = await executeWithAdminAuth({
-        actionLabel: isEdit ? `${state.selectedPostId}번 게시글 저장` : "새 게시글 등록",
-        run: async (adminKey) => {
-          const response = await fetch(url, {
-            method,
-            headers: {
-              "Content-Type": "application/json",
-              "X-Admin-Key": adminKey,
-            },
-            body: JSON.stringify(payload),
-          });
-          if (!response.ok) {
-            const err = await extractApiError(response);
-            return { ok: false, status: err.status, error: err };
-          }
-          const saved = await response.json();
-          return { ok: true, status: response.status, data: saved };
-        },
+      const response = await fetch(url, {
+        method,
+        headers: buildUserHeaders(getUserIdFn(), { "Content-Type": "application/json" }),
+        body: JSON.stringify(payload),
       });
 
-      if (!outcome || outcome.cancelled) {
-        return;
-      }
-
-      if (!outcome.ok) {
-        if (outcome.status === 409) {
+      if (!response.ok) {
+        const err = await extractApiError(response);
+        if (err.status === 409) {
           showScopedBanner(
             detailBanner,
             detailBannerDot,
@@ -760,7 +839,7 @@ export function initPostsView({ switchView, onSyncRefresh, onCountChange }) {
           );
           return;
         }
-        if (outcome.status === 404) {
+        if (err.status === 404) {
           await fetchPosts({ preserveSelection: false });
           showScopedBanner(
             detailBanner,
@@ -784,19 +863,25 @@ export function initPostsView({ switchView, onSyncRefresh, onCountChange }) {
           );
           return;
         }
+        if (err.status === 422 && err.code === "invalid_department") {
+          state.postsDraftTab = "write";
+          syncDraftTabUi();
+          deptSelect.setAttribute("aria-invalid", "true");
+          deptSelect.focus();
+        }
         showScopedBanner(
           detailBanner,
           detailBannerDot,
           detailBannerText,
           detailBannerActions,
           "error",
-          `게시글 저장 실패: ${outcome.error instanceof Error ? outcome.error.message : "요청 오류"}`
+          `게시글 저장 실패: ${formatWriteErrorMessage(err)}`
         );
         return;
       }
 
-      const saved = outcome.data;
-      state.selectedPostId = saved.id;
+      const saved = await response.json();
+      state.selectedPostId = String(saved.id);
       state.postsMode = "preview";
       state.postsDirty = false;
       state.editingPostVersion = null;
@@ -811,9 +896,18 @@ export function initPostsView({ switchView, onSyncRefresh, onCountChange }) {
         detailBannerActions,
         "ok",
         isEdit
-          ? `${saved.id}번 게시글을 저장했습니다. 잠시 후 AI 검색에 반영됩니다.`
-          : `${saved.id}번 게시글을 등록했습니다. 잠시 후 AI 검색에 반영됩니다.`,
+          ? `"${saved.title}" 게시글을 저장했습니다. 잠시 후 AI 검색에 반영됩니다.`
+          : `"${saved.title}" 게시글을 등록했습니다. 잠시 후 AI 검색에 반영됩니다.`,
         [{ label: "동기화 상태 보기", className: "btn btn-secondary btn-xs", onClick: () => switchViewFn("sync") }]
+      );
+    } catch (err) {
+      showScopedBanner(
+        detailBanner,
+        detailBannerDot,
+        detailBannerText,
+        detailBannerActions,
+        "error",
+        `게시글 저장 실패: ${formatWriteErrorMessage(err)}`
       );
     } finally {
       submitBtn.disabled = false;

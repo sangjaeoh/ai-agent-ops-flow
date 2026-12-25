@@ -15,7 +15,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _INITIAL_MIGRATION_REL = "migrations/versions/0001_v0_1_0_initial.py"
-_INITIAL_MIGRATION_SHA256 = "f43dadcc3a06beab78c21d385d7d2e02a08e72ddf5ef92bbc1fbee98f373e75e"
+_INITIAL_MIGRATION_SHA256 = "7463ee7b68bd9993ab253beb23d80974f4c3eae566e276ad87b55ffa5047cc1c"
 _FORBIDDEN_UNIT_SKIP_MARKERS: frozenset[str] = frozenset({"skip", "skipif", "xfail"})
 _FORBIDDEN_UNIT_SKIP_CALLS: frozenset[str] = frozenset({"skip", "xfail"})
 

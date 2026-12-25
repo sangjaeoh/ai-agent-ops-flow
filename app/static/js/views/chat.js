@@ -8,6 +8,7 @@ import {
   PENDING_HITL_SESSION_PREFIX,
   formatHitlArgEntry,
   groupCitationsByDocument,
+  isValidUuid,
   normalizeThreadTitle,
   sortHitlArgEntries,
 } from "../config.js";
@@ -64,6 +65,28 @@ function formatNodeStatusLabel(node) {
 
 function showChatBanner(tone, message, buttons = []) {
   showScopedBanner(chatBanner, chatBannerDot, chatBannerText, chatBannerActions, tone, message, buttons);
+}
+
+export function formatChatHttpError(err, attemptedUserKey = "") {
+  const userLabel = attemptedUserKey || getUserIdFn() || "현재 계정";
+  if (err?.status === 400) {
+    return "사용자 키 형식이 올바르지 않습니다. 제어문자 없이 64자 이하로 입력해 주세요. (400)";
+  }
+  if (err?.status === 401) {
+    return "사용자 인증이 필요합니다. 우측 상단에서 등록된 사용자 키를 입력해 주세요. (401)";
+  }
+  if (err?.status === 403 && err?.code === "user_inactive") {
+    return `비활성화된 계정(${userLabel})입니다. 활성 사용자 계정으로 전환해 주세요. (403)`;
+  }
+  if (err?.status === 422) {
+    return "요청 형식이 올바르지 않습니다. 스레드 ID(UUID)와 입력 내용을 확인해 주세요. (422)";
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
+export function notifyChatAuthError(err, attemptedUserKey = "") {
+  showChatBanner("error", formatChatHttpError(err, attemptedUserKey));
+  streamStatusEl.textContent = "인증 확인 필요";
 }
 
 function clearChatError() {
@@ -957,9 +980,15 @@ function renderHitlApprovalPanel(card, approvalData, { followScroll = true } = {
           noteEl.textContent = "취소되었습니다. 다시 선택해 주세요.";
         }
       } else {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = formatChatHttpError(err);
         showChatBanner("error", `승인 처리 실패: ${msg}`);
-        streamStatusEl.textContent = "오류 발생";
+        if (err?.status === 401 || (err?.status === 403 && err?.code === "user_inactive")) {
+          streamStatusEl.textContent = "인증 오류";
+        } else if (err?.status === 422) {
+          streamStatusEl.textContent = "요청 형식 오류";
+        } else {
+          streamStatusEl.textContent = "오류 발생";
+        }
         if (enteredSseStream) {
           showHistoryReloadOption("요청 전달 중 오류가 발생했습니다. 대화를 다시 불러와 실행 여부를 확인해 주세요.");
         } else {
@@ -1004,10 +1033,15 @@ async function loadThreadHistoryById(targetId) {
     });
     if (!response.ok) {
       const err = await extractApiError(response);
+      if (err.status === 401 || (err.status === 403 && err.code === "user_inactive")) {
+        showChatBanner("error", formatChatHttpError(err));
+        streamStatusEl.textContent = "인증 오류";
+        return;
+      }
       if (err.status === 403) {
         showChatBanner(
           "error",
-          `현재 프로필(${getUserIdFn() || "기본 사용자"})에서는 이 대화를 볼 수 없습니다. (403)`,
+          `현재 계정(${getUserIdFn() || "현재 사용자"})에서는 이 대화를 볼 수 없습니다. (403)`,
           [{ label: "새 대화 시작", className: "btn btn-secondary btn-xs", onClick: () => resetChatStage({ focusComposer: true }) }]
         );
         streamStatusEl.textContent = "접근 권한 없음";
@@ -1016,6 +1050,11 @@ async function loadThreadHistoryById(targetId) {
       if (err.status === 404) {
         showChatBanner("error", `해당 대화를 찾을 수 없습니다. (${targetId})`);
         streamStatusEl.textContent = "대화 없음";
+        return;
+      }
+      if (err.status === 422) {
+        showChatBanner("error", formatChatHttpError(err));
+        streamStatusEl.textContent = "잘못된 스레드 ID";
         return;
       }
       throw err;
@@ -1159,6 +1198,17 @@ async function sendChatMessage(message, reuseUserTurn = null) {
         }
         showChatBanner("warn", "이전 요청을 정리하고 있습니다. 잠시 후 다시 시도해 주세요.");
         streamStatusEl.textContent = "잠시 후 재시도";
+        return;
+      }
+      if (httpErr.status === 401 || (httpErr.status === 403 && httpErr.code === "user_inactive") || httpErr.status === 422) {
+        assistantCard.turn.remove();
+        if (!reuseUserTurn) {
+          userTurn.remove();
+          messageInput.value = message;
+          updateCharCounter();
+        }
+        showChatBanner("error", formatChatHttpError(httpErr));
+        streamStatusEl.textContent = httpErr.status === 422 ? "요청 형식 오류" : "인증 오류";
         return;
       }
       throw httpErr;
@@ -1310,6 +1360,13 @@ export function initChatView({
     const targetId = threadLoadInput.value.trim();
     if (!targetId) {
       threadLoadInput.setAttribute("aria-invalid", "true");
+      threadLoadInput.focus();
+      return;
+    }
+    if (!isValidUuid(targetId)) {
+      threadLoadInput.setAttribute("aria-invalid", "true");
+      showChatBanner("error", "올바른 UUID 형식의 스레드 ID를 입력해 주세요.");
+      streamStatusEl.textContent = "잘못된 스레드 ID";
       threadLoadInput.focus();
       return;
     }

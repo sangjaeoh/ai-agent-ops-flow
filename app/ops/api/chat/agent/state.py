@@ -9,6 +9,7 @@ from langchain_core.messages import AIMessage, AnyMessage
 from langgraph.graph.message import add_messages
 from langgraph.runtime import Runtime
 
+from app.ops.api.domain.identity import EmploymentStatus
 from app.shared.contracts.enums import SearchMode
 
 StopReason = Literal["completed", "max_iterations_exceeded", "hitl_rejected"]
@@ -36,6 +37,9 @@ class AgentState(TypedDict, total=False):
 class AgentContext:
     user_id: str
     thread_id: str
+    user_key: str = ""
+    emp_code: str | None = None
+    employment_status: EmploymentStatus | None = None
     turn_id: str = ""
     trace_id: str = ""
     search_mode: SearchMode = SearchMode.HYBRID_RERANK

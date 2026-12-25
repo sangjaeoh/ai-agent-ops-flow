@@ -18,6 +18,7 @@ def _build_unavailable_sync_status(outbox_summary: dict[str, int]) -> RagSyncSta
         outbox_dead_letter=outbox_summary["outbox_dead_letter"],
         knowledge_status="unavailable",
         worker_counts=None,
+        serving_counts=None,
         recent_states=[],
     )
 
@@ -51,5 +52,6 @@ async def get_rag_sync_status(
         outbox_dead_letter=outbox_summary["outbox_dead_letter"],
         knowledge_status="ok",
         worker_counts=knowledge.worker_counts,
+        serving_counts=knowledge.serving_counts,
         recent_states=knowledge.recent_states,
     )

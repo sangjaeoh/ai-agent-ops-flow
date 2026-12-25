@@ -12,6 +12,7 @@ from app.ops.api.chat.agent.nodes.streaming import extract_streamable_text
 from app.ops.api.chat.agent.state import AgentNode
 from app.ops.api.chat.schemas import ApprovalRequiredEventPayload
 from app.ops.api.infra.observability import ObservabilityManager
+from app.shared.contracts.ids import new_uuidv7
 from app.shared.http.errors import ApiError
 from app.shared.runtime.logging import trace_id_var
 
@@ -77,7 +78,7 @@ def normalize_turn_uuid(raw: str | None) -> str:
     if raw:
         with suppress(ValueError):
             return str(uuid.UUID(str(raw).strip()))
-    return str(uuid.uuid4())
+    return str(new_uuidv7())
 
 
 def extract_final_ai_text(node_name: str, state_delta: dict[str, Any]) -> str | None:

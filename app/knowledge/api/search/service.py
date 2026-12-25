@@ -5,8 +5,9 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol, runtime_checkable
+from uuid import UUID
 
-from pgvector import Vector
+from pgvector import HalfVector
 from psycopg_pool import AsyncConnectionPool
 
 from app.knowledge.api.core.errors import EvalSearchModeDisabledError
@@ -27,18 +28,18 @@ DEFAULT_RERANK_MIN_REMAINING_SEC = 1.0
 
 @dataclass(frozen=True)
 class RetrievedChunk:
-    chunk_id: int
+    chunk_id: UUID
     source_id: str
     doc_key: str
     source_type: SourceType
-    source_record_id: int
+    source_key: str
     source_version: int
     chunk_index: int
     title: str
     section_title: str
     content: str
+    content_hash: str
     score: float
-    source_key: str = ""
     rrf_score: float = 0.0
     channel_ranks: dict[str, int] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
@@ -100,24 +101,23 @@ def apply_rerank_cutoff(
 def format_source_id_and_doc_key(
     *,
     source_type: str,
-    source_record_id: int,
+    source_key: str,
     source_version: int,
     chunk_index: int,
     metadata: dict[str, Any],
     section_title: str,
-    source_key: str | None = None,
+    doc_title: str | None = None,
 ) -> tuple[str, str, str]:
     if source_type == SourceType.POLICY_DOC:
-        doc_code = str(metadata.get("doc_code") or source_key or source_record_id)
+        doc_code = str(metadata.get("doc_code") or source_key)
         source_id = f"policy:{doc_code}:v{source_version}#c{chunk_index}"
         doc_key = f"policy:{doc_code}"
-        title = str(metadata.get("title") or section_title or doc_code)
+        title = str(doc_title or section_title or doc_code)
         return source_id, doc_key, title
 
-    seed_key = metadata.get("seed_key")
-    source_id = f"post:{source_record_id}:v{source_version}#c{chunk_index}"
-    doc_key = f"post:{seed_key}" if seed_key else f"post:{source_record_id}"
-    title = str(metadata.get("title") or section_title or f"post:{source_record_id}")
+    source_id = f"post:{source_key}:v{source_version}#c{chunk_index}"
+    doc_key = f"post:{source_key}"
+    title = str(doc_title or section_title or f"post:{source_key}")
     return source_id, doc_key, title
 
 
@@ -168,20 +168,23 @@ class PostgresHybridRetriever:
         metadata = row.get("metadata") or {}
         if not isinstance(metadata, dict):
             metadata = {}
+        raw_id = row["id"]
+        chunk_id = raw_id if isinstance(raw_id, UUID) else UUID(str(raw_id))
         source_type = str(row["source_type"])
         source_key = str(row["source_key"])
-        source_record_id = int(row["source_record_id"])
         source_version = int(row["source_version"])
         chunk_index = int(row["chunk_index"])
+        raw_doc_title = row.get("doc_title")
+        doc_title = str(raw_doc_title) if raw_doc_title is not None else None
         section_title = str(row.get("section_title") or "")
         source_id, doc_key, title = format_source_id_and_doc_key(
             source_type=source_type,
-            source_record_id=source_record_id,
+            source_key=source_key,
             source_version=source_version,
             chunk_index=chunk_index,
             metadata=metadata,
             section_title=section_title,
-            source_key=source_key,
+            doc_title=doc_title,
         )
 
         channel_ranks: dict[str, int] = {}
@@ -191,17 +194,17 @@ class PostgresHybridRetriever:
                 channel_ranks[key] = int(val)
 
         return RetrievedChunk(
-            chunk_id=int(row["id"]),
+            chunk_id=chunk_id,
             source_id=source_id,
             doc_key=doc_key,
             source_type=SourceType(source_type),
             source_key=source_key,
-            source_record_id=source_record_id,
             source_version=source_version,
             chunk_index=chunk_index,
             title=title,
             section_title=section_title,
             content=str(row["content"]),
+            content_hash=str(row["content_hash"]),
             score=float(score),
             rrf_score=float(rrf_score),
             channel_ranks=channel_ranks,
@@ -236,7 +239,7 @@ class PostgresHybridRetriever:
             ) from exc
 
     async def _search_vector(self, query: str, *, top_k: int) -> RetrievalResult:
-        query_vec = Vector(await self._embeddings.aembed_query(query))
+        query_vec = HalfVector(await self._embeddings.aembed_query(query))
         fetch_limit = max(top_k, self._channel_limit)
         rows = await fetch_vector_candidates(
             self._pool,
@@ -289,7 +292,7 @@ class PostgresHybridRetriever:
             self._embeddings.aembed_query(query),
             asyncio.to_thread(_tokenize_query, query),
         )
-        query_vec = Vector(raw_vec)
+        query_vec = HalfVector(raw_vec)
 
         candidate_limit = max(self._rerank_top_k, top_k)
         rows = await fetch_hybrid_rrf_candidates(

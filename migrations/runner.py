@@ -27,7 +27,6 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ops TO ops_api_rw;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ops TO ops_api_rw;
 GRANT USAGE ON SCHEMA knowledge, extensions TO knowledge_rw;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA knowledge TO knowledge_rw;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA knowledge TO knowledge_rw;
 REVOKE ALL ON ALL TABLES IN SCHEMA ops FROM mcp_readonly;
 GRANT SELECT ON ops.v_active_board_posts, ops.v_active_policies, ops.v_employee_ops_profile TO mcp_readonly;
 REVOKE ALL ON TABLE ops.alembic_version FROM ops_api_rw, mcp_readonly, knowledge_rw, PUBLIC;

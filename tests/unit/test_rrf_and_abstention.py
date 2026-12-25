@@ -4,6 +4,7 @@ import json
 import math
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
@@ -29,18 +30,25 @@ from app.shared.contracts.enums import SearchMode
 from app.shared.runtime.logging import trace_id_var
 
 
-def _make_chunk(chunk_id: int, doc_key: str, *, rrf_score: float = 0.01) -> RetrievedChunk:
+def _chunk_uuid(seq: int) -> UUID:
+    return UUID(f"019b76da-a800-7000-8000-{seq:012d}")
+
+
+def _make_chunk(seq: int, doc_key: str, *, rrf_score: float = 0.01) -> RetrievedChunk:
+    is_pol = doc_key.startswith("policy:")
+    source_key = doc_key.split(":", 1)[1] if ":" in doc_key else doc_key
     return RetrievedChunk(
-        chunk_id=chunk_id,
+        chunk_id=_chunk_uuid(seq),
         source_id=f"{doc_key}:v1#c0",
         doc_key=doc_key,
-        source_type="POLICY_DOC" if doc_key.startswith("policy:") else "BOARD_POST",
-        source_record_id=chunk_id,
+        source_type="POLICY_DOC" if is_pol else "BOARD_POST",
+        source_key=source_key,
         source_version=1,
         chunk_index=0,
-        title=f"Title {chunk_id}",
-        section_title=f"Section {chunk_id}",
-        content=f"Content {chunk_id}",
+        title=f"Title {seq}",
+        section_title=f"Section {seq}",
+        content=f"Content {seq}",
+        content_hash=f"{seq:064x}",
         score=0.0,
         rrf_score=rrf_score,
     )
@@ -57,7 +65,10 @@ class TestHybridRrfSqlAndProtocolDI:
         assert "dense_raw AS" in hybrid_all
         assert "fts_raw AS" in hybrid_all
         assert "bigm_raw AS" in hybrid_all
-        assert "is_active = TRUE" in hybrid_all
+        assert "is_active" not in hybrid_all
+        assert "::extensions.halfvec" in hybrid_all
+        assert "cosine_sim <> 'NaN'::float8" in hybrid_all
+        assert "JOIN knowledge.source_documents" in hybrid_all
         assert "LIKE ANY (%(bigm_patterns)s::text[])" in hybrid_all
         assert "%(rrf_k)s" in hybrid_all
 
@@ -128,7 +139,7 @@ class TestRerankCutoffAndAbstention:
         kept, abstained = apply_rerank_cutoff(candidates, scores, threshold=0.35, top_k=5)
         assert abstained is False
         # Scores >= 0.35 are: 0.92 (id=2), 0.81 (id=5), 0.64 (id=7), 0.35 (id=3) -> 4 items
-        assert [c.chunk_id for c in kept] == [2, 5, 7, 3]
+        assert [c.chunk_id for c in kept] == [_chunk_uuid(2), _chunk_uuid(5), _chunk_uuid(7), _chunk_uuid(3)]
         assert [c.score for c in kept] == [0.92, 0.81, 0.64, 0.35]
 
     def test_cutoff_caps_at_top_k_when_more_than_5_pass(self) -> None:
@@ -138,7 +149,13 @@ class TestRerankCutoffAndAbstention:
         kept, abstained = apply_rerank_cutoff(candidates, scores, threshold=0.35, top_k=5)
         assert abstained is False
         assert len(kept) == 5
-        assert [c.chunk_id for c in kept] == [2, 7, 3, 4, 5]
+        assert [c.chunk_id for c in kept] == [
+            _chunk_uuid(2),
+            _chunk_uuid(7),
+            _chunk_uuid(3),
+            _chunk_uuid(4),
+            _chunk_uuid(5),
+        ]
 
     def test_all_below_threshold_abstains_with_empty_list(self) -> None:
         candidates = [_make_chunk(i, f"post:p{i}") for i in range(1, 5)]
@@ -162,7 +179,11 @@ class TestRerankCutoffAndAbstention:
 
         kept, abstained = apply_rerank_cutoff(candidates, scores, threshold=0.35, top_k=5)
         assert abstained is False
-        assert [(c.chunk_id, c.score) for c in kept] == [(4, 0.95), (1, 0.60), (3, 0.40)]
+        assert [(c.chunk_id, c.score) for c in kept] == [
+            (_chunk_uuid(4), 0.95),
+            (_chunk_uuid(1), 0.60),
+            (_chunk_uuid(3), 0.40),
+        ]
 
         all_nan_kept, all_nan_abstained = apply_rerank_cutoff(
             candidates[:2], [float("nan"), float("inf")], threshold=0.35, top_k=5

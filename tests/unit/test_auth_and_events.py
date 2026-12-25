@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import uuid
+from contextlib import asynccontextmanager
 from typing import Any, get_args
 
 import httpx
@@ -10,9 +12,11 @@ from fastapi.routing import APIRoute
 from app.knowledge.api.main import create_retrieval_app
 from app.knowledge.common.config import RetrievalSettings
 from app.ops.api.chat.sse_protocol import SseEventName
-from app.ops.api.core.auth import get_current_user, require_admin_key, validate_auth_settings
+from app.ops.api.core.auth import get_current_user, require_operator, validate_auth_settings
+from app.ops.api.domain.identity import ActorRole, CurrentUser, EmploymentStatus, UserStatus
 from app.ops.api.main import create_app
 from app.ops.common.config import OpsSettings
+from app.shared.contracts import ids as ids_module
 from app.shared.contracts.content import (
     compute_content_hash,
     format_board_post_content,
@@ -22,11 +26,13 @@ from app.shared.contracts.events import (
     MAX_EVENT_PAYLOAD_BYTES,
     ROUTING_KEY_DELETE,
     ROUTING_KEY_UPSERT,
+    EventMetadata,
     EventPayload,
     EventPayloadTooLargeError,
     KnowledgeSyncEvent,
     serialize_event_checked,
 )
+from app.shared.contracts.ids import new_uuidv7
 from app.shared.http.errors import ApiError, register_common_error_handlers
 from app.shared.http.middleware import SecurityHeadersMiddleware
 
@@ -68,6 +74,69 @@ def _collect_api_route_deps(app: FastAPI) -> dict[tuple[str, str], set[str]]:
     return found
 
 
+def _make_fake_session_factory(rows_by_key: dict[str, Any]) -> Any:
+    class _FakeResult:
+        def __init__(self, row: Any) -> None:
+            self._row = row
+
+        def one_or_none(self) -> Any:
+            return self._row
+
+    class _FakeSession:
+        async def execute(self, stmt: Any) -> _FakeResult:
+            compiled = stmt.compile()
+            key = next(iter(compiled.params.values()), "")
+            return _FakeResult(rows_by_key.get(str(key)))
+
+    @asynccontextmanager
+    async def _factory() -> Any:
+        yield _FakeSession()
+
+    return _factory
+
+
+def _sample_current_user(*, role: ActorRole = ActorRole.MEMBER) -> CurrentUser:
+    return CurrentUser(
+        id=new_uuidv7(),
+        user_key="EMP-001" if role == ActorRole.MEMBER else "EMP-002",
+        display_name="김민수" if role == ActorRole.MEMBER else "이서연",
+        actor_role=role,
+        employee_id=new_uuidv7(),
+        emp_code="EMP-001" if role == ActorRole.MEMBER else "EMP-002",
+        employment_status=EmploymentStatus.ACTIVE,
+    )
+
+
+class TestUuidV7Generator:
+    def test_uuidv7_rfc9562_monotonic_overflow_and_clock_regression(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        u = new_uuidv7()
+        assert u.version == 7
+        assert u.variant == uuid.RFC_4122
+
+        # Same-millisecond strict monotonicity + 4096 counter overflow advances timestamp by +1ms
+        monkeypatch.setattr(ids_module, "_last_ms", 0)
+        monkeypatch.setattr(ids_module, "_counter", 0)
+        fixed_ms = 1_767_225_600_000
+        monkeypatch.setattr(ids_module.time, "time_ns", lambda: fixed_ms * 1_000_000)
+
+        generated = [new_uuidv7() for _ in range(4098)]
+        assert generated == sorted(generated)
+        assert len(set(generated)) == 4098
+        assert all(item.version == 7 and item.variant == uuid.RFC_4122 for item in generated)
+        # First 4096 share fixed_ms; 4097th overflows to fixed_ms + 1 with counter 0
+        assert (generated[0].int >> 80) == fixed_ms
+        assert (generated[4095].int >> 80) == fixed_ms
+        assert (generated[4096].int >> 80) == fixed_ms + 1
+        assert ((generated[4096].int >> 64) & 0x0FFF) == 0
+
+        # Clock regression (now_ms < _last_ms) keeps _last_ms and stays strictly monotonic
+        monkeypatch.setattr(ids_module.time, "time_ns", lambda: (fixed_ms - 5000) * 1_000_000)
+        regressed_1 = new_uuidv7()
+        regressed_2 = new_uuidv7()
+        assert generated[-1] < regressed_1 < regressed_2
+        assert (regressed_1.int >> 80) >= fixed_ms + 1
+
+
 class TestSharedEventsAndContent:
     def test_content_helpers_and_event_200kib_boundary(self) -> None:
         assert normalize_content(" line1  \r\nline2\t\r") == "line1\nline2"
@@ -83,7 +152,6 @@ class TestSharedEventsAndContent:
         delete_evt = KnowledgeSyncEvent(
             source_type="POLICY_DOC",
             source_key="POL-EXPENSE",
-            source_record_id=1,
             source_version=2,
             op_type="DELETE",
             op_rank=1,
@@ -91,30 +159,47 @@ class TestSharedEventsAndContent:
             trace_id="0" * 32,
             payload=None,
         )
+        assert delete_evt.event_id.version == 7
         assert delete_evt.routing_key == ROUTING_KEY_DELETE
         assert len(serialize_event_checked(delete_evt)) <= MAX_EVENT_PAYLOAD_BYTES
 
+        post_uuid = str(new_uuidv7())
         base_upsert = KnowledgeSyncEvent(
             source_type="BOARD_POST",
-            source_key="10",
-            source_record_id=10,
+            source_key=post_uuid,
             source_version=1,
             op_type="UPSERT",
             op_rank=0,
             content_hash=compute_content_hash("x"),
             trace_id="a" * 32,
-            payload=EventPayload(title="제목", body=""),
+            payload=EventPayload(
+                title="제목",
+                body="",
+                metadata=EventMetadata(dept_code="GA", department_name="총무팀", category="NOTICE"),
+            ),
         )
         assert base_upsert.routing_key == ROUTING_KEY_UPSERT
         overhead = len(serialize_event_checked(base_upsert))
 
         exact_fit = base_upsert.model_copy(
-            update={"payload": EventPayload(title="제목", body="a" * (MAX_EVENT_PAYLOAD_BYTES - overhead))}
+            update={
+                "payload": EventPayload(
+                    title="제목",
+                    body="a" * (MAX_EVENT_PAYLOAD_BYTES - overhead),
+                    metadata=EventMetadata(dept_code="GA", department_name="총무팀", category="NOTICE"),
+                )
+            }
         )
         assert len(serialize_event_checked(exact_fit)) == MAX_EVENT_PAYLOAD_BYTES
 
         one_byte_over = base_upsert.model_copy(
-            update={"payload": EventPayload(title="제목", body="a" * (MAX_EVENT_PAYLOAD_BYTES - overhead + 1))}
+            update={
+                "payload": EventPayload(
+                    title="제목",
+                    body="a" * (MAX_EVENT_PAYLOAD_BYTES - overhead + 1),
+                    metadata=EventMetadata(dept_code="GA", department_name="총무팀", category="NOTICE"),
+                )
+            }
         )
         with pytest.raises(EventPayloadTooLargeError) as exc_info:
             serialize_event_checked(one_byte_over)
@@ -126,7 +211,6 @@ class TestAuthAndFailClosed:
         valid_prod = OpsSettings(
             app_env="production",
             default_user_id="",
-            admin_api_key="prod-admin-secret",
             internal_api_token="prod-internal-secret",
             mcp_enabled=True,
             mcp_api_token="prod-mcp-secret",
@@ -143,7 +227,6 @@ class TestAuthAndFailClosed:
             validate_auth_settings(valid_prod.model_copy(update={"default_user_id": "EMP-001"}))
 
         for field_name, env_name in (
-            ("admin_api_key", "ADMIN_API_KEY"),
             ("internal_api_token", "INTERNAL_API_TOKEN"),
             ("mcp_api_token", "MCP_API_TOKEN"),
             ("litellm_master_key", "LITELLM_MASTER_KEY"),
@@ -160,66 +243,132 @@ class TestAuthAndFailClosed:
             async with app.router.lifespan_context(app):
                 pass
 
-    def test_production_get_current_user_and_admin_key_raise_structured_api_error(self) -> None:
+    async def test_get_current_user_validation_fallback_inactive_and_require_operator(
+        self,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        from types import SimpleNamespace
+
+        active_uid = new_uuidv7()
+        active_emp_id = new_uuidv7()
+        inactive_uid = new_uuidv7()
+        op_uid = new_uuidv7()
+        session_factory = _make_fake_session_factory(
+            {
+                "EMP-001": SimpleNamespace(
+                    id=active_uid,
+                    user_key="EMP-001",
+                    display_name="김민수",
+                    actor_role=ActorRole.MEMBER.value,
+                    status=UserStatus.ACTIVE.value,
+                    employee_id=active_emp_id,
+                    emp_code="EMP-001",
+                    employment_status=EmploymentStatus.ACTIVE.value,
+                ),
+                "EMP-002": SimpleNamespace(
+                    id=op_uid,
+                    user_key="EMP-002",
+                    display_name="이서연",
+                    actor_role=ActorRole.OPERATOR.value,
+                    status=UserStatus.ACTIVE.value,
+                    employee_id=None,
+                    emp_code=None,
+                    employment_status=None,
+                ),
+                "INACTIVE-1": SimpleNamespace(
+                    id=inactive_uid,
+                    user_key="INACTIVE-1",
+                    display_name="비활성 사용자",
+                    actor_role=ActorRole.MEMBER.value,
+                    status=UserStatus.INACTIVE.value,
+                    employee_id=None,
+                    emp_code=None,
+                    employment_status=None,
+                ),
+            }
+        )
         prod_settings = OpsSettings(
             app_env="production",
             default_user_id="",
-            admin_api_key="super-secret",
             internal_api_token="prod-internal",
             mcp_api_token="prod-mcp",
             litellm_master_key="prod-litellm",
             ops_db_dsn="postgresql://ops_api_rw:StrongOpsPass99@db.prod.internal:5432/ops_flow",
             redis_lock_url="redis://:StrongRedisPass99@redis.prod.internal:6379/0",
         )
-        validate_auth_settings(prod_settings)
+        local_settings = OpsSettings(app_env="local", default_user_id="EMP-001")
 
-        for missing in (None, "   "):
+        # 400 bad_request for overlong (including space-only/padded) or control chars
+        for bad_user in (
+            "U" * 65,
+            " " * 65,
+            "  " + "U" * 64 + "  ",
+            "EMP\n001",
+            "EMP\x001",
+            "EMP\x7f1",
+            "EMP\t001",
+            "EMP-001\t",
+            "\x0bEMP-001",
+            "EMP-001\x1f",
+            "\t",
+            "\x1f",
+        ):
+            for settings_case in (local_settings, prod_settings):
+                with pytest.raises(ApiError) as exc_info:
+                    await get_current_user(
+                        x_user_id=bad_user,
+                        settings=settings_case,
+                        session_factory=session_factory,
+                    )
+                assert exc_info.value.status_code == 400
+                assert exc_info.value.code == "bad_request"
+
+        # 401 unauthorized in production when missing/blank or unknown user_key
+        for missing in (None, "   ", "UNKNOWN-USER"):
             with pytest.raises(ApiError) as exc_info:
-                get_current_user(x_user_id=missing, settings=prod_settings)
+                await get_current_user(
+                    x_user_id=missing,
+                    settings=prod_settings,
+                    session_factory=session_factory,
+                )
             assert exc_info.value.status_code == 401
             assert exc_info.value.code == "unauthorized"
 
-        assert get_current_user(x_user_id="EMP-007", settings=prod_settings) == "EMP-007"
-
-        require_admin_key(x_admin_key="super-secret", settings=prod_settings)
-        for bad_key in (None, "", "wrong-key"):
-            with pytest.raises(ApiError) as exc_info:
-                require_admin_key(x_admin_key=bad_key, settings=prod_settings)
-            assert exc_info.value.status_code == 401
-            assert exc_info.value.code == "unauthorized"
-
-    def test_local_get_current_user_falls_back_to_default(self) -> None:
-        local_settings = OpsSettings(app_env="local", default_user_id="EMP-001")
-        assert get_current_user(x_user_id=None, settings=local_settings) == "EMP-001"
-        assert get_current_user(x_user_id="  EMP-003 ", settings=local_settings) == "EMP-003"
-
-    def test_get_current_user_rejects_overlong_and_control_characters_with_400(self) -> None:
-        local_settings = OpsSettings(app_env="local", default_user_id="EMP-001")
-        assert get_current_user(x_user_id="U" * 64, settings=local_settings) == "U" * 64
-
-        for bad_user in ("U" * 65, "EMP\n001", "EMP\x001", "EMP\x7f1", "EMP\t001"):
-            with pytest.raises(ApiError) as exc_info:
-                get_current_user(x_user_id=bad_user, settings=local_settings)
-            assert exc_info.value.status_code == 400
-            assert exc_info.value.code == "bad_request"
-
-    def test_require_admin_key_strips_whitespace_and_rejects_blank(self) -> None:
-        prod_settings = OpsSettings(
-            app_env="production",
-            default_user_id="",
-            admin_api_key="super-secret",
-            internal_api_token="prod-internal",
-            mcp_api_token="prod-mcp",
-            litellm_master_key="prod-litellm",
-            ops_db_dsn="postgresql://ops_api_rw:StrongOpsPass99@db.prod.internal:5432/ops_flow",
-            redis_lock_url="redis://:StrongRedisPass99@redis.prod.internal:6379/0",
+        # Local fallback resolves DEFAULT_USER_ID
+        resolved_local = await get_current_user(
+            x_user_id=None,
+            settings=local_settings,
+            session_factory=session_factory,
         )
-        require_admin_key(x_admin_key="  super-secret  ", settings=prod_settings)
-        for bad_key in (None, "", "   ", "wrong-key"):
-            with pytest.raises(ApiError) as exc_info:
-                require_admin_key(x_admin_key=bad_key, settings=prod_settings)
-            assert exc_info.value.status_code == 401
-            assert exc_info.value.code == "unauthorized"
+        assert resolved_local.id == active_uid
+        assert resolved_local.user_key == "EMP-001"
+        assert resolved_local.actor_role == ActorRole.MEMBER
+        assert resolved_local.emp_code == "EMP-001"
+        assert resolved_local.employment_status == EmploymentStatus.ACTIVE
+
+        # 403 user_inactive on INACTIVE user + structured auth_user_rejected log
+        with caplog.at_level("WARNING"), pytest.raises(ApiError) as inactive_exc:
+            await get_current_user(
+                x_user_id="INACTIVE-1",
+                settings=local_settings,
+                session_factory=session_factory,
+            )
+        assert inactive_exc.value.status_code == 403
+        assert inactive_exc.value.code == "user_inactive"
+        assert any(getattr(rec, "event", None) == "auth_user_rejected" for rec in caplog.records)
+
+        # require_operator rejects MEMBER with 403 operator_required, allows OPERATOR
+        with pytest.raises(ApiError) as op_exc:
+            require_operator(resolved_local)
+        assert op_exc.value.status_code == 403
+        assert op_exc.value.code == "operator_required"
+
+        resolved_op = await get_current_user(
+            x_user_id="  EMP-002 ",
+            settings=prod_settings,
+            session_factory=session_factory,
+        )
+        assert require_operator(resolved_op) == resolved_op
 
     async def test_unhandled_exception_returns_json_500_without_leaking_details(
         self,
@@ -248,18 +397,21 @@ class TestAuthAndFailClosed:
             for rec in caplog.records
         )
 
-    async def test_chat_history_rejects_overlong_thread_id_with_422(self) -> None:
+    async def test_chat_history_rejects_non_uuid_and_overlong_thread_id_with_422(self) -> None:
         settings = OpsSettings(app_env="local", mcp_enabled=False, langfuse_public_key="", langfuse_secret_key="")
         app = create_app(settings=settings, open_db_pool=False, open_redis=False)
+        app.dependency_overrides[get_current_user] = lambda: _sample_current_user()
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-                resp = await client.get(f"/api/v1/chat/history/{'t' * 65}")
-        assert resp.status_code == 422
-        assert resp.json()["code"] == "validation_error"
+                for bad_tid in ("not-a-uuid", "t" * 65):
+                    resp = await client.get(f"/api/v1/chat/history/{bad_tid}")
+                    assert resp.status_code == 422
+                    assert resp.json()["code"] == "validation_error"
 
     async def test_chat_threads_rejects_out_of_range_limit_with_422(self) -> None:
         settings = OpsSettings(app_env="local", mcp_enabled=False, langfuse_public_key="", langfuse_secret_key="")
         app = create_app(settings=settings, open_db_pool=False, open_redis=False)
+        app.dependency_overrides[get_current_user] = lambda: _sample_current_user()
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                 for bad_limit in (0, -1, 101):
@@ -279,6 +431,8 @@ class TestAuthAndFailClosed:
             ("GET", "/health"): set(),
             ("GET", "/ready"): set(),
             ("GET", "/metrics"): set(),
+            ("GET", "/api/v1/departments"): {"get_current_user"},
+            ("GET", "/api/v1/users"): {"get_current_user"},
             ("GET", "/api/v1/posts"): set(),
             ("GET", "/api/v1/policies"): set(),
             ("GET", "/api/v1/rag/sync-status"): set(),
@@ -286,11 +440,11 @@ class TestAuthAndFailClosed:
             ("POST", "/api/v1/chat/resume"): {"get_current_user", "require_not_draining"},
             ("GET", "/api/v1/chat/threads"): {"get_current_user"},
             ("GET", "/api/v1/chat/history/{thread_id}"): {"get_current_user"},
-            ("POST", "/api/v1/posts"): {"require_admin_key"},
-            ("PUT", "/api/v1/posts/{post_id}"): {"require_admin_key"},
-            ("DELETE", "/api/v1/posts/{post_id}"): {"require_admin_key"},
-            ("POST", "/api/v1/policies"): {"require_admin_key"},
-            ("DELETE", "/api/v1/policies/{doc_code}"): {"require_admin_key"},
+            ("POST", "/api/v1/posts"): {"get_current_user", "require_operator"},
+            ("PUT", "/api/v1/posts/{post_id}"): {"get_current_user", "require_operator"},
+            ("DELETE", "/api/v1/posts/{post_id}"): {"get_current_user", "require_operator"},
+            ("POST", "/api/v1/policies"): {"get_current_user", "require_operator"},
+            ("DELETE", "/api/v1/policies/{doc_code}"): {"get_current_user", "require_operator"},
         }
         assert set(ops_routes.keys()) == set(expected_ops_guards.keys())
         for route_key, required_deps in expected_ops_guards.items():

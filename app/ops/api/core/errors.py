@@ -18,10 +18,15 @@ class OptimisticLockConflictError(Exception):
     """낙관적 버전 잠금 또는 개정판 고유 제약이 충돌할 때 발생한다."""
 
 
+class InvalidDepartmentError(Exception):
+    """존재하지 않거나 비활성화된 부서 코드가 전달되었을 때 발생한다."""
+
+
 DB_POOL_TIMEOUT_ERRORS: tuple[type[Exception], ...] = (PoolTimeout, SQLAlchemyTimeoutError)
 
 __all__ = [
     "DB_POOL_TIMEOUT_ERRORS",
+    "InvalidDepartmentError",
     "OptimisticLockConflictError",
     "RepositoryNotFoundError",
     "register_error_handlers",
@@ -50,6 +55,13 @@ def register_error_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=status.HTTP_409_CONFLICT,
             content={"code": "version_conflict", "detail": str(exc)},
+        )
+
+    @app.exception_handler(InvalidDepartmentError)
+    async def handle_invalid_department(_request: Request, exc: InvalidDepartmentError) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            content={"code": "invalid_department", "detail": str(exc)},
         )
 
     @app.exception_handler(ThreadLockUnavailableError)

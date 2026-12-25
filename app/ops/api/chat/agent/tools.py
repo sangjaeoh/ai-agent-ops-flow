@@ -15,6 +15,7 @@ from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from app.ops.api.core.metrics import MetricsRegistry
+from app.ops.api.domain.identity import EmploymentStatus
 from app.ops.api.infra.retrieval_client import (
     RAG_SERVICE_UNAVAILABLE_SIGNAL as RAG_SERVICE_UNAVAILABLE_SIGNAL,
 )
@@ -22,7 +23,8 @@ from app.ops.api.infra.retrieval_client import (
     RetrievalClient,
     RetrievalServiceUnavailableError,
 )
-from app.shared.contracts.enums import RetrievalSignal, SearchMode
+from app.shared.contracts.enums import RetrievalSignal, SearchMode, SourceType
+from app.shared.contracts.retrieval import SearchItem
 from app.shared.runtime.logging import trace_id_var
 
 logger = logging.getLogger(__name__)
@@ -46,6 +48,9 @@ _UNSET = _Unset.VALUE
 @dataclass(frozen=True, slots=True)
 class ToolExecutionContext:
     user_id: str = ""
+    user_key: str = ""
+    emp_code: str | None = None
+    employment_status: EmploymentStatus | None = None
     search_mode: SearchMode = SearchMode.HYBRID_RERANK
     idempotency_key: str = ""
 
@@ -65,12 +70,18 @@ def get_tool_context() -> ToolExecutionContext:
 def bind_tool_context(
     *,
     user_id: str | _Unset = _UNSET,
+    user_key: str | _Unset = _UNSET,
+    emp_code: str | _Unset | None = _UNSET,
+    employment_status: EmploymentStatus | _Unset | None = _UNSET,
     search_mode: SearchMode | _Unset = _UNSET,
     idempotency_key: str | _Unset = _UNSET,
 ) -> Iterator[ToolExecutionContext]:
     current = get_tool_context()
     next_ctx = ToolExecutionContext(
         user_id=current.user_id if isinstance(user_id, _Unset) else user_id,
+        user_key=current.user_key if isinstance(user_key, _Unset) else user_key,
+        emp_code=current.emp_code if isinstance(emp_code, _Unset) else emp_code,
+        employment_status=(current.employment_status if isinstance(employment_status, _Unset) else employment_status),
         search_mode=current.search_mode if isinstance(search_mode, _Unset) else search_mode,
         idempotency_key=current.idempotency_key if isinstance(idempotency_key, _Unset) else idempotency_key,
     )
@@ -110,7 +121,7 @@ class _SearchKnowledgeArgs(BaseModel):
     top_k: int = Field(default=5, ge=1, le=10, description="반환할 최대 근거 청크 수 (1~10)")
 
 
-# LLM이 emp_code를 임의로 넘기지 못하도록 비워 둔 스키마. 서버가 인증된 user_id를 주입한다.
+# LLM이 emp_code를 임의로 넘기지 못하도록 비워 둔 스키마. 서버가 인증된 활성 직원의 emp_code를 주입한다.
 class _EmployeeProfileArgs(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -211,6 +222,18 @@ def wrap_untrusted_retrieved_data(text: str) -> str:
     return f"<untrusted_retrieved_data>\n{safe_text}\n</untrusted_retrieved_data>"
 
 
+def _format_display_ref(item: SearchItem) -> str:
+    if str(item.source_type) == SourceType.POLICY_DOC:
+        return f"{item.source_key} v{item.source_version}"
+    meta = item.metadata if isinstance(item.metadata, dict) else {}
+    category = str(meta.get("category") or "").strip()
+    dept_name = str(meta.get("department_name") or "").strip()
+    parts = [part for part in (category, dept_name) if part]
+    if parts:
+        return f"[{' · '.join(parts)}] {item.title}"
+    return item.title
+
+
 async def _invoke_raw_mcp_tool(raw_tool: BaseTool, args: dict[str, Any]) -> str:
     # status="error"가 ToolException으로 전파되도록 ToolCall 형식으로 호출한다.
     result = await raw_tool.ainvoke(
@@ -271,17 +294,22 @@ def create_search_workspace_knowledge_tool(
         formatted_chunks: list[str] = []
         source_items: list[dict[str, Any]] = []
         for idx, item in enumerate(response.items, start=1):
+            display_ref = _format_display_ref(item)
             section_suffix = f" / {item.section_title}" if item.section_title else ""
             formatted_chunks.append(
-                f"[{idx}] source_id={item.source_id} | type={item.source_type} | "
+                f"[{idx}] {display_ref} | type={item.source_type} | "
                 f"title={item.title}{section_suffix} | score={item.score:.4f}\n{item.content}"
             )
             source_items.append(
                 {
                     "source_id": item.source_id,
                     "source_type": str(item.source_type),
+                    "source_key": item.source_key,
+                    "source_version": int(item.source_version),
+                    "chunk_index": int(item.chunk_index),
                     "title": item.title,
                     "score": round(float(item.score), 4),
+                    "content_hash": item.content_hash,
                 }
             )
 
@@ -301,9 +329,10 @@ def create_search_workspace_knowledge_tool(
 
 
 def wrap_employee_profile_tool(raw_tool: BaseTool) -> StructuredTool:
-    # LLM 스키마에서 emp_code를 제거하고 서버 측 인증 user_id를 강제 주입한다.
+    # LLM 스키마에서 emp_code를 제거하고 서버 측 활성 직원 emp_code를 강제 주입한다.
     async def _call_employee_profile(**_ignored_llm_args: Any) -> str:
-        user_id = get_tool_context().user_id.strip()
+        ctx = get_tool_context()
+        user_id = ctx.user_id.strip()
         if not user_id:
             raise ToolException(
                 json.dumps(
@@ -314,7 +343,27 @@ def wrap_employee_profile_tool(raw_tool: BaseTool) -> StructuredTool:
                     ensure_ascii=False,
                 )
             )
-        text = await _invoke_raw_mcp_tool(raw_tool, {"emp_code": user_id})
+        emp_code = (ctx.emp_code or "").strip()
+        if not emp_code or ctx.employment_status != EmploymentStatus.ACTIVE:
+            logger.info(
+                "연결된 활성 직원 프로필이 없어 MCP 직원 프로필 조회를 생략함 (user_id=%s, user_key=%s)",
+                user_id,
+                ctx.user_key,
+                extra={
+                    "event": "mcp_employee_profile_unavailable",
+                    "user_id": user_id,
+                    "user_key": ctx.user_key,
+                },
+            )
+            return json.dumps(
+                {
+                    "found": False,
+                    "error": "employee_profile_unavailable",
+                    "message": "연결된 활성 직원 프로필이 없습니다.",
+                },
+                ensure_ascii=False,
+            )
+        text = await _invoke_raw_mcp_tool(raw_tool, {"emp_code": emp_code})
         return wrap_untrusted_retrieved_data(text)
 
     return StructuredTool(

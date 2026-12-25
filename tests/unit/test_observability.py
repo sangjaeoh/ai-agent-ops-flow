@@ -135,12 +135,14 @@ class TestObservabilityAdapter:
                 llm_output=None,
             )
 
+            user_uuid = str(uuid.uuid4())
+            session_uuid = str(uuid.uuid4())
             with obs.trace_span(
                 trace_id=trace_id,
-                user_id="EMP-001",
-                session_id="thread-obs-1",
+                user_id=user_uuid,
+                session_id=session_uuid,
                 name="chat_stream",
-                metadata={"version": "v0.1"},
+                metadata={"version": "v0.1", "user_key": "EMP-001"},
             ) as cb:
                 assert isinstance(cb, LiteLLMAwareCallbackHandler)
                 run_id = uuid.uuid4()
@@ -162,8 +164,9 @@ class TestObservabilityAdapter:
             assert any(s.name == "chat_stream" for s in spans)
             assert all(format(s.context.trace_id, "032x") == trace_id for s in spans)
             root_span = next(s for s in spans if s.name == "chat_stream")
-            assert root_span.attributes.get("user.id") == "EMP-001"
-            assert root_span.attributes.get("session.id") == "thread-obs-1"
+            assert root_span.attributes.get("user.id") == user_uuid
+            assert root_span.attributes.get("session.id") == session_uuid
+            assert any("EMP-001" in str(v) for k, v in (root_span.attributes or {}).items() if "metadata" in k.lower())
             assert any(
                 (s.attributes or {}).get("langfuse.observation.model.name") == "gemini-3.5-flash-lite" for s in spans
             )

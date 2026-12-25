@@ -6,6 +6,41 @@ from app.shared.runtime.version import APP_VERSION_SHORT
 from scripts.eval.config import REQUIRED_BUCKETS, SEARCH_MODES
 
 
+def _format_doc_list(keys: list[str], doc_titles: dict[str, str]) -> str:
+    if not keys:
+        return "(none)"
+    parts: list[str] = []
+    for key in keys:
+        title = doc_titles.get(key, "").strip()
+        parts.append(f"{key} ({title})" if title else key)
+    return ", ".join(parts)
+
+
+def _format_failed_queries_section(ret: dict[str, Any]) -> list[str]:
+    hybrid_queries = ret["modes"]["hybrid_rerank"].get("queries") or []
+    failed: list[dict[str, Any]] = []
+    for row in hybrid_queries:
+        if row.get("bucket") == "negative_unanswerable":
+            if not row.get("abstention_pass", False):
+                failed.append(row)
+        elif float(row.get("hit_at_5", 0.0)) < 1.0:
+            failed.append(row)
+
+    if not failed:
+        return ["\n  Failed Queries (hybrid_rerank): none"]
+
+    lines = ["\n  Failed Queries (hybrid_rerank — Hit@5 miss or negative false positive):"]
+    for row in failed:
+        raw_titles = row.get("doc_titles")
+        doc_titles: dict[str, str] = (
+            {str(k): str(v) for k, v in raw_titles.items()} if isinstance(raw_titles, dict) else {}
+        )
+        expected_str = _format_doc_list(list(row.get("expected_doc_keys") or []), doc_titles)
+        retrieved_str = _format_doc_list(list(row.get("retrieved_doc_keys") or []), doc_titles)
+        lines.append(f"    - {row['id']} [{row['bucket']}] expected=[{expected_str}] | retrieved=[{retrieved_str}]")
+    return lines
+
+
 def _format_retrieval_section(ret: dict[str, Any]) -> list[str]:
     lines = [
         "\n[1] Hybrid RAG 3-Mode Retrieval Comparison (20-Query 5-Bucket Golden Set)",
@@ -37,9 +72,10 @@ def _format_retrieval_section(ret: dict[str, Any]) -> list[str]:
                 f"| vector Hit@5={v_b['hit_at_5']:.2f} MRR={v_b['mrr']:.3f} "
                 f"| lexical Hit@5={l_b['hit_at_5']:.2f} MRR={l_b['mrr']:.3f}"
             )
+    lines.extend(_format_failed_queries_section(ret))
     g = ret["gates"]
     lines.append(
-        f"  Gate => {'PASS' if g['pass'] else 'FAIL'} "
+        f"\n  Gate => {'PASS' if g['pass'] else 'FAIL'} "
         f"(Hit@5>=vec:{g['hybrid_hit_ge_vector']}, MRR>=vec:{g['hybrid_mrr_ge_vector']}, "
         f"Hit@5>=floor:{g['hybrid_hit_ge_floor']}, MRR>=floor:{g['hybrid_mrr_ge_floor']}, "
         f"NegAbst>=80%:{g['negative_abstention_ge_80pct']})"

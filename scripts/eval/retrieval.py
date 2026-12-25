@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from app.ops.api.infra.retrieval_client import RetrievalClient
@@ -13,6 +13,8 @@ from scripts.eval.config import (
     REQUIRED_BUCKETS,
     SEARCH_MODES,
     GoldenQuery,
+    load_post_alias_maps,
+    validate_golden_set_aliases,
 )
 from scripts.eval.metrics import (
     compute_all_expected_hit_at_k,
@@ -21,7 +23,33 @@ from scripts.eval.metrics import (
     compute_negative_abstention_rate,
     is_abstained_response,
     normalize_doc_key,
+    to_display_doc_key,
+    to_scoring_doc_key,
 )
+
+
+def _collect_doc_titles(
+    *,
+    expected_scoring_keys: Sequence[str],
+    retrieved_scoring_keys: Sequence[str],
+    response: SearchResponse,
+    top_k: int,
+    uuid_to_alias: Mapping[str, str],
+    uuid_to_title: Mapping[str, str],
+) -> dict[str, str]:
+    titles: dict[str, str] = {}
+    for scoring_key, item in zip(retrieved_scoring_keys, response.items[:top_k], strict=False):
+        display_key = to_display_doc_key(scoring_key, uuid_to_alias)
+        if item.title.strip():
+            titles[display_key] = item.title.strip()
+    for scoring_key in expected_scoring_keys:
+        if not scoring_key.startswith("post:"):
+            continue
+        post_uuid = scoring_key.split(":", 1)[1].strip()
+        title = uuid_to_title.get(post_uuid, "").strip()
+        if title:
+            titles.setdefault(to_display_doc_key(scoring_key, uuid_to_alias), title)
+    return titles
 
 
 def summarize_retrieval_mode(
@@ -31,7 +59,14 @@ def summarize_retrieval_mode(
     latencies_ms_by_id: dict[str, float],
     *,
     top_k: int = 5,
+    alias_to_uuid: Mapping[str, str] | None = None,
+    uuid_to_alias: Mapping[str, str] | None = None,
+    uuid_to_title: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
+    alias_map = alias_to_uuid or {}
+    reverse_map = uuid_to_alias or {}
+    title_map = uuid_to_title or {}
+
     positive_hits: list[float] = []
     positive_mrrs: list[float] = []
     negative_responses: list[SearchResponse] = []
@@ -41,15 +76,26 @@ def summarize_retrieval_mode(
 
     for q in golden_queries:
         resp = responses_by_id[q.id]
-        retrieved_keys = [normalize_doc_key(item) for item in resp.items[:top_k]]
+        expected_scoring_keys = [to_scoring_doc_key(k, alias_map) for k in q.expected_doc_keys]
+        retrieved_scoring_keys = [normalize_doc_key(item) for item in resp.items[:top_k]]
+        expected_display_keys = [to_display_doc_key(k, reverse_map) for k in expected_scoring_keys]
+        retrieved_display_keys = [to_display_doc_key(k, reverse_map) for k in retrieved_scoring_keys]
         abstained = is_abstained_response(resp)
         latency_ms = round(float(latencies_ms_by_id.get(q.id, 0.0)), 2)
 
         detail: dict[str, Any] = {
             "id": q.id,
             "bucket": q.bucket,
-            "expected_doc_keys": list(q.expected_doc_keys),
-            "retrieved_doc_keys": retrieved_keys,
+            "expected_doc_keys": expected_display_keys,
+            "retrieved_doc_keys": retrieved_display_keys,
+            "doc_titles": _collect_doc_titles(
+                expected_scoring_keys=expected_scoring_keys,
+                retrieved_scoring_keys=retrieved_scoring_keys,
+                response=resp,
+                top_k=top_k,
+                uuid_to_alias=reverse_map,
+                uuid_to_title=title_map,
+            ),
             "abstained": abstained,
             "signal": resp.signal,
             "latency_ms": latency_ms,
@@ -58,14 +104,14 @@ def summarize_retrieval_mode(
             negative_responses.append(resp)
             detail["abstention_pass"] = abstained
         else:
-            hit = compute_hit_at_k(retrieved_keys, q.expected_doc_keys, k=top_k)
-            mrr = compute_mrr(retrieved_keys, q.expected_doc_keys)
+            hit = compute_hit_at_k(retrieved_scoring_keys, expected_scoring_keys, k=top_k)
+            mrr = compute_mrr(retrieved_scoring_keys, expected_scoring_keys)
             positive_hits.append(hit)
             positive_mrrs.append(mrr)
             detail["hit_at_5"] = hit
             detail["mrr"] = round(mrr, 4)
             if q.bucket == "multi_doc_cross":
-                all_hit = compute_all_expected_hit_at_k(retrieved_keys, q.expected_doc_keys, k=top_k)
+                all_hit = compute_all_expected_hit_at_k(retrieved_scoring_keys, expected_scoring_keys, k=top_k)
                 multi_doc_all_hits.append(all_hit)
                 detail["all_expected_hit_at_5"] = all_hit
 
@@ -144,7 +190,18 @@ async def run_retrieval_benchmark(
     internal_api_token: str,
     golden_queries: Sequence[GoldenQuery],
     top_k: int = 5,
+    alias_to_uuid: Mapping[str, str] | None = None,
+    uuid_to_alias: Mapping[str, str] | None = None,
+    uuid_to_title: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
+    if alias_to_uuid is None or uuid_to_alias is None or uuid_to_title is None:
+        loaded_a2u, loaded_u2a, loaded_u2t = load_post_alias_maps()
+        alias_to_uuid = loaded_a2u if alias_to_uuid is None else alias_to_uuid
+        uuid_to_alias = loaded_u2a if uuid_to_alias is None else uuid_to_alias
+        uuid_to_title = loaded_u2t if uuid_to_title is None else uuid_to_title
+
+    validate_golden_set_aliases(golden_queries, alias_to_uuid)
+
     client = RetrievalClient(
         base_url=retrieval_url,
         internal_api_token=internal_api_token,
@@ -169,6 +226,9 @@ async def run_retrieval_benchmark(
                 responses_by_id,
                 latencies_ms_by_id,
                 top_k=top_k,
+                alias_to_uuid=alias_to_uuid,
+                uuid_to_alias=uuid_to_alias,
+                uuid_to_title=uuid_to_title,
             )
 
         gates = evaluate_retrieval_gates(mode_summaries)

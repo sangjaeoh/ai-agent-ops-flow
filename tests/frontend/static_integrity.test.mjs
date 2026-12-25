@@ -172,3 +172,18 @@ test("app/static/js/views/*.js modules do not cross-import each other (static or
 
   assert.deepEqual(violations, []);
 });
+
+test("app/static does not hardcode EMP-001 or legacy X-Admin-Key / admin-auth-dialog references", () => {
+  const staticFiles = collectFiles(STATIC_DIR, [".html", ".js", ".css"]);
+  const violations = [];
+  for (const filePath of staticFiles) {
+    const relPath = path.relative(REPO_ROOT, filePath);
+    const content = fs.readFileSync(filePath, "utf8");
+    for (const forbidden of ["EMP-001", "X-Admin-Key", "admin-auth-dialog", "ADMIN_KEY_SESSION"]) {
+      if (content.includes(forbidden)) {
+        violations.push(`${relPath}: forbidden literal '${forbidden}'`);
+      }
+    }
+  }
+  assert.deepEqual(violations, []);
+});

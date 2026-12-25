@@ -10,7 +10,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_NON_SLICE_DIRS: frozenset[str] = frozenset({"core", "infra", "__pycache__"})
+_NON_SLICE_DIRS: frozenset[str] = frozenset({"core", "domain", "infra", "__pycache__"})
 
 
 def _discover_slice_names(api_root_rel: str) -> tuple[str, ...]:
@@ -127,7 +127,7 @@ _GRANT_SELECT_RE = re.compile(
     flags=re.IGNORECASE | re.DOTALL,
 )
 
-EXPECTED_OPS_SLICE_NAMES: tuple[str, ...] = ("chat", "employees", "policies", "posts", "rag", "system")
+EXPECTED_OPS_SLICE_NAMES: tuple[str, ...] = ("chat", "directory", "policies", "posts", "rag", "system")
 EXPECTED_KNOWLEDGE_SLICE_NAMES: tuple[str, ...] = ("search", "sync", "system")
 
 OPS_SLICE_NAMES: tuple[str, ...] = _discover_slice_names("app/ops/api")
@@ -137,6 +137,7 @@ _API_SHARED_ALLOWLIST: tuple[str, ...] = (
     "app.shared.contracts.content",
     "app.shared.contracts.enums",
     "app.shared.contracts.events",
+    "app.shared.contracts.ids",
     "app.shared.contracts.retrieval",
     "app.shared.runtime.config",
     "app.shared.runtime.heartbeat",
@@ -153,6 +154,7 @@ _API_SHARED_ALLOWLIST: tuple[str, ...] = (
 _RELAY_SHARED_ALLOWLIST: tuple[str, ...] = (
     "app.shared.contracts.enums",
     "app.shared.contracts.events",
+    "app.shared.contracts.ids",
     "app.shared.runtime.config",
     "app.shared.runtime.heartbeat",
     "app.shared.runtime.logging",
@@ -164,6 +166,7 @@ _RELAY_SHARED_ALLOWLIST: tuple[str, ...] = (
 
 _RETRIEVAL_SHARED_ALLOWLIST: tuple[str, ...] = (
     "app.shared.contracts.enums",
+    "app.shared.contracts.ids",
     "app.shared.contracts.retrieval",
     "app.shared.runtime.config",
     "app.shared.runtime.heartbeat",
@@ -178,6 +181,7 @@ _RAG_WORKER_SHARED_ALLOWLIST: tuple[str, ...] = (
     "app.shared.contracts.content",
     "app.shared.contracts.enums",
     "app.shared.contracts.events",
+    "app.shared.contracts.ids",
     "app.shared.runtime.config",
     "app.shared.runtime.heartbeat",
     "app.shared.runtime.logging",
@@ -192,6 +196,7 @@ EXPECTED_REPOSITORY_FILES: tuple[str, ...] = (
     "app/knowledge/api/sync/repository.py",
     "app/knowledge/worker/repository.py",
     "app/ops/api/chat/repository.py",
+    "app/ops/api/directory/repository.py",
     "app/ops/api/policies/repository.py",
     "app/ops/api/posts/repository.py",
     "app/ops/api/rag/repository.py",
@@ -203,6 +208,7 @@ EXPECTED_ROUTER_FILES: tuple[str, ...] = (
     "app/knowledge/api/sync/router.py",
     "app/knowledge/api/system/router.py",
     "app/ops/api/chat/router.py",
+    "app/ops/api/directory/router.py",
     "app/ops/api/policies/router.py",
     "app/ops/api/posts/router.py",
     "app/ops/api/rag/router.py",
@@ -595,9 +601,12 @@ class TestApiImportIsolation:
             "ops.board_posts",
             "ops.chat_audit_logs",
             "ops.chat_threads",
+            "ops.departments",
             "ops.domain_outbox",
             "ops.employees",
-            "ops.policy_docs",
+            "ops.policies",
+            "ops.policy_revisions",
+            "ops.users",
         ]
         assert payload["registered_by_env"] == expected
         assert payload["all_ops_tables"] == expected
@@ -678,6 +687,21 @@ class TestApiImportIsolation:
                 ),
                 label="knowledge_common",
             ),
+            *_scan_layer_violations(
+                _discover_non_init_files("app/ops/api/domain"),
+                forbidden_prefixes=(
+                    "app.ops.api.core",
+                    "app.ops.api.infra",
+                    *(f"app.ops.api.{name}" for name in OPS_SLICE_NAMES),
+                    "app.ops.worker",
+                    "app.knowledge",
+                    "fastapi",
+                    "starlette",
+                    "pydantic",
+                    "aio_pika",
+                ),
+                label="ops_domain_leaf",
+            ),
             *_scan_core_boundary_violations(),
             *_scan_api_error_boundary_violations(),
             *_scan_migrations_and_scripts_violations(),
@@ -699,6 +723,8 @@ class TestApiImportIsolation:
         """구 경로 완전 제거 및 app/·mcp_server/·migrations/·scripts/ 모든 __init__.py 0바이트 규칙을 검증한다."""
         legacy_paths = (
             "app/relay",
+            "app/ops/api/employees",
+            "migrations/versions/0002_add_chat_threads.py",
             "app/shared/db/outbox.py",
             "app/knowledge/api/retriever.py",
             "app/knowledge/api/router.py",

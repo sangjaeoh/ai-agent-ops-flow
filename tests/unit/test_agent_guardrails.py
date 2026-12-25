@@ -33,11 +33,13 @@ from app.ops.api.chat.agent.tools import (
 )
 from app.ops.api.chat.sse_protocol import is_stream_interruption_error
 from app.ops.api.core.metrics import MetricsRegistry
+from app.ops.api.domain.identity import EmploymentStatus
 from app.ops.api.infra.llm import ModelRouter
 from app.ops.api.infra.mcp_client import McpClient, mcp_transport_error_interceptor
 from app.ops.api.infra.retrieval_client import RetrievalServiceUnavailableError
 from app.ops.common.config import OpsSettings
 from app.shared.contracts.enums import RetrievalSignal, SearchMode, SourceType
+from app.shared.contracts.ids import new_uuidv7
 from app.shared.contracts.retrieval import SearchItem, SearchResponse
 from tests.helpers import FakeRetrievalClient, ScriptedChatModel
 
@@ -271,16 +273,17 @@ class TestAgentTopologyAndBoundedReAct:
                 signal=RetrievalSignal.OK,
                 items=[
                     SearchItem(
+                        chunk_id=new_uuidv7(),
                         source_id="policy:POL-EXPENSE:v1#c3",
                         doc_key="policy:POL-EXPENSE",
                         source_type=SourceType.POLICY_DOC,
                         source_key="POL-EXPENSE",
-                        source_record_id=1,
                         source_version=1,
                         chunk_index=3,
                         title="사내 경비 규정",
                         section_title="제4조",
                         content="월 50,000원 한도",
+                        content_hash="a" * 64,
                         score=0.91,
                         rrf_score=0.04,
                     )
@@ -331,6 +334,8 @@ class TestAgentTopologyAndBoundedReAct:
         assert "<untrusted_retrieved_data>" in ops_prompt
         assert RAG_SERVICE_UNAVAILABLE_SIGNAL in ops_prompt
         assert NO_RELEVANT_DOCUMENTS_SIGNAL in ops_prompt
+        assert "employee_profile_unavailable" in ops_prompt
+        assert "remaining_expense_budget" in ops_prompt
 
         # Thinking blocks and thought-flagged string AIMessage never leak
         chat = ScriptedChatModel(
@@ -373,10 +378,35 @@ class TestAgentTopologyAndBoundedReAct:
             StructuredTool(name="get_employee_profile", description="raw", args_schema=_RawEmpArgs, coroutine=_raw_emp)
         )
         assert "emp_code" not in wrapped_emp.args_schema.model_json_schema().get("properties", {})
-        with bind_tool_context(user_id="EMP-001", idempotency_key="stale"):
+        uid_str = str(new_uuidv7())
+        with bind_tool_context(
+            user_id=uid_str,
+            user_key="EMP-001",
+            emp_code="EMP-001",
+            employment_status=EmploymentStatus.ACTIVE,
+            idempotency_key="stale",
+        ):
             out = await wrapped_emp.ainvoke({"emp_code": "EMP-999"})
             assert get_tool_context().idempotency_key == "stale"
         assert seen == ["EMP-001"] and "EMP-001" in out
+
+        # Non-employee and terminated employee return employee_profile_unavailable without MCP call or untrusted wrapper
+        for emp_code, emp_status in (
+            (None, None),
+            ("EMP-009", EmploymentStatus.TERMINATED),
+        ):
+            with bind_tool_context(
+                user_id=str(new_uuidv7()),
+                user_key="ops-console" if emp_code is None else "EMP-009",
+                emp_code=emp_code,
+                employment_status=emp_status,
+            ):
+                unavail_out = await wrapped_emp.ainvoke({})
+            assert "<untrusted_retrieved_data>" not in unavail_out
+            parsed = json.loads(unavail_out)
+            assert parsed["found"] is False
+            assert parsed["error"] == "employee_profile_unavailable"
+        assert seen == ["EMP-001"]  # MCP was never called for non-employee or terminated employee
 
     async def test_mcp_interceptor_cooldown_and_stream_interruption_classification(self) -> None:
         async def _failing_handler(_req: MCPToolCallRequest) -> Any:

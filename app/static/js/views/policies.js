@@ -1,5 +1,4 @@
-import { extractApiError } from "../api.js";
-import { executeWithAdminAuth, getAdminKey, setAdminKey } from "../components/admin-auth-dialog.js";
+import { buildUserHeaders, extractApiError } from "../api.js";
 import { openConfirmDialog } from "../components/confirm-dialog.js";
 import { MAX_PAYLOAD_BYTES, estimateEventEnvelopeBytes, formatPayloadBytesLabel } from "../config.js";
 import { formatIsoDate, renderErrorTableRow, showScopedBanner } from "../dom.js";
@@ -59,9 +58,40 @@ const bytesCountEl = document.getElementById("policy-bytes-count");
 const cancelBtn = document.getElementById("policy-cancel-btn");
 const submitBtn = document.getElementById("policy-submit-btn");
 
+const OPERATOR_TOOLTIP = "운영자(OPERATOR) 계정으로 전환해야 사내 규정을 등록·개정·비활성화할 수 있습니다.";
+
+let getUserIdFn = () => "";
 let switchViewFn = () => {};
 let onSyncRefreshFn = () => {};
 let onCountChangeFn = () => {};
+
+function isOperator() {
+  return state.currentUser?.actor_role === "OPERATOR";
+}
+
+export function syncPoliciesWriteAccess() {
+  const allowed = isOperator();
+  for (const btn of [newBtn, emptyNewBtn, editBtn, deleteBtn]) {
+    btn.disabled = !allowed;
+    btn.title = allowed ? "" : OPERATOR_TOOLTIP;
+  }
+
+  const isEditing = state.policiesMode === "edit" || state.policiesMode === "create";
+  if (isEditing && !allowed) {
+    detailBanner.dataset.operatorWarn = "true";
+    showScopedBanner(
+      detailBanner,
+      detailBannerDot,
+      detailBannerText,
+      detailBannerActions,
+      "warn",
+      "현재 계정은 운영자(OPERATOR) 권한이 없어 저장할 수 없습니다. 우측 상단에서 운영자 계정으로 전환해 주세요."
+    );
+  } else if (detailBanner.dataset.operatorWarn === "true") {
+    delete detailBanner.dataset.operatorWarn;
+    detailBanner.hidden = true;
+  }
+}
 
 function findActivePolicy(docCode) {
   const key = String(docCode || "").trim();
@@ -84,7 +114,6 @@ function computeCurrentPolicyBytes() {
     docCode: codeInput.value.trim() || "POL-NEW-01",
     effectiveDate: dateInput.value.trim() || "2026-01-01",
     sourceKey: codeInput.value.trim() || "POL-NEW-01",
-    sourceRecordId: existing ? Number(existing.id) : 999999,
     sourceVersion: existing ? Number(existing.version) + 1 : 1,
   });
 }
@@ -169,12 +198,14 @@ function syncDetailPaneUi() {
     if (policy) {
       detailPill.hidden = false;
       detailPill.textContent = `${policy.doc_code} · v${policy.version}`;
+      detailPill.title = policy.revision_id ? `revision: ${policy.revision_id}` : "";
       editBtn.hidden = false;
       deleteBtn.hidden = false;
       previewEmpty.hidden = true;
       previewContent.hidden = false;
       previewTitle.textContent = policy.title || "(규정명 없음)";
-      previewMeta.textContent = `시행일 ${formatIsoDate(policy.effective_date)} · 버전 v${policy.version}`;
+      const revSuffix = policy.revision_id ? ` · 리비전 ${String(policy.revision_id).slice(0, 8)}` : "";
+      previewMeta.textContent = `시행일 ${formatIsoDate(policy.effective_date)} · 버전 v${policy.version}${revSuffix}`;
       renderMarkdownInto(previewBody, policy.content_md || "");
     } else {
       detailPill.hidden = true;
@@ -183,6 +214,7 @@ function syncDetailPaneUi() {
       previewEmpty.hidden = false;
       previewContent.hidden = true;
     }
+    syncPoliciesWriteAccess();
     return;
   }
 
@@ -198,6 +230,7 @@ function syncDetailPaneUi() {
   submitBtn.textContent = isRevision ? "개정 저장" : "등록";
   syncCreateCodeCollisionUi();
   syncDraftTabUi();
+  syncPoliciesWriteAccess();
 }
 
 function highlightSelectedRow() {
@@ -223,6 +256,10 @@ function closeDetailPane() {
 }
 
 function enterCreateMode() {
+  if (!isOperator()) {
+    showScopedBanner(listBanner, listBannerDot, listBannerText, listBannerActions, "warn", OPERATOR_TOOLTIP);
+    return;
+  }
   state.policiesMode = "create";
   state.policiesDraftTab = "write";
   state.policiesDirty = false;
@@ -240,6 +277,10 @@ function enterCreateMode() {
 
 function enterEditMode(policy) {
   if (!policy) {
+    return;
+  }
+  if (!isOperator()) {
+    showScopedBanner(detailBanner, detailBannerDot, detailBannerText, detailBannerActions, "warn", OPERATOR_TOOLTIP);
     return;
   }
   state.selectedPolicyCode = policy.doc_code;
@@ -414,40 +455,45 @@ export async function selectPolicyByCode(docCode, fallbackTitle = "") {
   }
 }
 
+function formatWriteErrorMessage(err) {
+  if (err?.status === 403 && err?.code === "operator_required") {
+    return "운영자(OPERATOR) 권한이 필요합니다. 우측 상단에서 운영자 계정으로 전환해 주세요.";
+  }
+  if (err?.status === 403 && err?.code === "user_inactive") {
+    return "비활성화된 계정으로는 작업할 수 없습니다.";
+  }
+  if (err?.status === 401) {
+    return "인증된 사용자 계정이 필요합니다. 우측 상단에서 계정을 확인해 주세요.";
+  }
+  return err instanceof Error ? err.message : "요청 오류";
+}
+
 async function handleDeactivatePolicy(policy) {
   if (!policy) {
     return;
   }
-  const hasExistingKey = Boolean(getAdminKey());
+  if (!isOperator()) {
+    showScopedBanner(detailBanner, detailBannerDot, detailBannerText, detailBannerActions, "warn", OPERATOR_TOOLTIP);
+    return;
+  }
+
+  const actor = state.currentUser;
+  const actorLabel = actor ? `${actor.display_name} (${actor.user_key})` : getUserIdFn() || "현재 계정";
 
   const { confirmed, result } = await openConfirmDialog({
     title: "사내 규정 비활성화",
     message: `${policy.doc_code} "${policy.title}" (v${policy.version}) 규정을 비활성화할까요?`,
-    sub: "비활성화하면 AI 검색에서도 제외됩니다.",
+    sub: `실행 계정: ${actorLabel} · 비활성화하면 AI 검색에서도 제외됩니다.`,
     confirmLabel: "비활성화",
     tone: "danger",
-    requireInlineAdminKey: !hasExistingKey,
-    onConfirm: async ({ adminKey, persistSession }) => {
-      const keyToUse = adminKey || getAdminKey();
+    onConfirm: async () => {
       const response = await fetch(`/api/v1/policies/${encodeURIComponent(policy.doc_code)}`, {
         method: "DELETE",
-        headers: { "X-Admin-Key": keyToUse },
+        headers: buildUserHeaders(getUserIdFn()),
       });
       if (!response.ok) {
         const err = await extractApiError(response);
-        if (err.status === 401) {
-          if (hasExistingKey && !adminKey) {
-            return { status: 401, retryOutside: true };
-          }
-          return {
-            retryInDialog: true,
-            errorMessage: "관리자 키가 올바르지 않습니다.",
-          };
-        }
-        return { status: err.status, error: err };
-      }
-      if (adminKey) {
-        setAdminKey(adminKey, persistSession);
+        return { ok: false, status: err.status, error: err };
       }
       return { ok: true, status: response.status };
     },
@@ -457,43 +503,14 @@ async function handleDeactivatePolicy(policy) {
     return;
   }
 
-  if (result.retryOutside) {
-    const authRes = await executeWithAdminAuth({
-      actionLabel: `사내 규정 ${policy.doc_code} 비활성화`,
-      run: async (freshKey) => {
-        const resp = await fetch(`/api/v1/policies/${encodeURIComponent(policy.doc_code)}`, {
-          method: "DELETE",
-          headers: { "X-Admin-Key": freshKey },
-        });
-        if (!resp.ok) {
-          const err = await extractApiError(resp);
-          return { ok: false, status: err.status, error: err };
-        }
-        return { ok: true, status: resp.status };
-      },
-    });
-    if (!authRes || authRes.cancelled) {
-      return;
-    }
-    if (!authRes.ok) {
-      showScopedBanner(
-        detailBanner,
-        detailBannerDot,
-        detailBannerText,
-        detailBannerActions,
-        "error",
-        `사내 규정 비활성화 실패: ${authRes.error instanceof Error ? authRes.error.message : "요청 오류"}`
-      );
-      return;
-    }
-  } else if (!result.ok) {
+  if (!result.ok) {
     showScopedBanner(
       detailBanner,
       detailBannerDot,
       detailBannerText,
       detailBannerActions,
       "error",
-      `사내 규정 비활성화 실패: ${result.error instanceof Error ? result.error.message : "요청 오류"}`
+      `사내 규정 비활성화 실패: ${formatWriteErrorMessage(result.error)}`
     );
     return;
   }
@@ -516,12 +533,14 @@ async function handleDeactivatePolicy(policy) {
   );
 }
 
-export function initPoliciesView({ switchView, onSyncRefresh, onCountChange }) {
+export function initPoliciesView({ getUserId, switchView, onSyncRefresh, onCountChange }) {
+  getUserIdFn = getUserId;
   switchViewFn = switchView;
   onSyncRefreshFn = onSyncRefresh;
   onCountChangeFn = onCountChange;
 
   updatePolicyBytes();
+  syncPoliciesWriteAccess();
 
   codeInput.addEventListener("input", () => {
     codeInput.removeAttribute("aria-invalid");
@@ -634,7 +653,20 @@ export function initPoliciesView({ switchView, onSyncRefresh, onCountChange }) {
 
   policyForm.addEventListener("submit", async (event) => {
     event.preventDefault();
+    delete detailBanner.dataset.operatorWarn;
     detailBanner.hidden = true;
+
+    if (!isOperator()) {
+      showScopedBanner(
+        detailBanner,
+        detailBannerDot,
+        detailBannerText,
+        detailBannerActions,
+        "error",
+        "현재 계정은 운영자(OPERATOR) 권한이 없어 저장할 수 없습니다. 우측 상단에서 운영자 계정으로 전환해 주세요."
+      );
+      return;
+    }
 
     const docCode = codeInput.value.trim();
     const title = titleInput.value.trim();
@@ -679,47 +711,29 @@ export function initPoliciesView({ switchView, onSyncRefresh, onCountChange }) {
       return;
     }
 
-    const isRevision = state.policiesMode === "edit";
     submitBtn.disabled = true;
     try {
-      const outcome = await executeWithAdminAuth({
-        actionLabel: isRevision ? `사내 규정 ${docCode} 개정 저장` : `사내 규정 ${docCode} 등록`,
-        run: async (adminKey) => {
-          const response = await fetch("/api/v1/policies", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "X-Admin-Key": adminKey,
-            },
-            body: JSON.stringify({
-              doc_code: docCode,
-              title,
-              content_md: contentMd,
-              effective_date: effectiveDate,
-            }),
-          });
-          if (!response.ok) {
-            const err = await extractApiError(response);
-            return { ok: false, status: err.status, error: err };
-          }
-          const saved = await response.json();
-          return { ok: true, status: response.status, data: saved };
-        },
+      const response = await fetch("/api/v1/policies", {
+        method: "POST",
+        headers: buildUserHeaders(getUserIdFn(), { "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          doc_code: docCode,
+          title,
+          content_md: contentMd,
+          effective_date: effectiveDate,
+        }),
       });
 
-      if (!outcome || outcome.cancelled) {
-        return;
-      }
-
-      if (!outcome.ok) {
-        if (outcome.status === 409) {
+      if (!response.ok) {
+        const err = await extractApiError(response);
+        if (err.status === 409) {
           showScopedBanner(
             detailBanner,
             detailBannerDot,
             detailBannerText,
             detailBannerActions,
             "warn",
-            "다른 사용자가 먼저 개정해 저장하지 못했습니다. 작성 중인 내용은 그대로 남아 있습니다.",
+            "다른 사용자가 동시에 등록하거나 개정해 충돌이 발생했습니다(version_conflict). 최신 목록을 확인한 뒤 다시 저장해 주세요.",
             [
               {
                 label: "최신 목록 새로고침",
@@ -736,12 +750,12 @@ export function initPoliciesView({ switchView, onSyncRefresh, onCountChange }) {
           detailBannerText,
           detailBannerActions,
           "error",
-          `사내 규정 저장 실패: ${outcome.error instanceof Error ? outcome.error.message : "요청 오류"}`
+          `사내 규정 저장 실패: ${formatWriteErrorMessage(err)}`
         );
         return;
       }
 
-      const saved = outcome.data;
+      const saved = await response.json();
       state.selectedPolicyCode = saved.doc_code;
       state.policiesMode = "preview";
       state.policiesDirty = false;
@@ -749,14 +763,24 @@ export function initPoliciesView({ switchView, onSyncRefresh, onCountChange }) {
       syncDetailPaneUi();
       onSyncRefreshFn();
 
+      const revShort = saved.revision_id ? ` · 리비전 ${String(saved.revision_id).slice(0, 8)}` : "";
       showScopedBanner(
         detailBanner,
         detailBannerDot,
         detailBannerText,
         detailBannerActions,
         "ok",
-        `${saved.doc_code} 규정(v${saved.version})을 저장했습니다. 잠시 후 AI 검색에 반영됩니다.`,
+        `${saved.doc_code} 규정(v${saved.version}${revShort})을 저장했습니다. 잠시 후 AI 검색에 반영됩니다.`,
         [{ label: "동기화 상태 보기", className: "btn btn-secondary btn-xs", onClick: () => switchViewFn("sync") }]
+      );
+    } catch (err) {
+      showScopedBanner(
+        detailBanner,
+        detailBannerDot,
+        detailBannerText,
+        detailBannerActions,
+        "error",
+        `사내 규정 저장 실패: ${formatWriteErrorMessage(err)}`
       );
     } finally {
       submitBtn.disabled = false;

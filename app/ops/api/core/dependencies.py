@@ -1,20 +1,24 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.ops.api.core.runtime import OpsRuntime
 from app.shared.http.errors import ApiError
+
+if TYPE_CHECKING:
+    from app.ops.api.core.runtime import OpsRuntime
 
 OpsSessionFactory = async_sessionmaker[AsyncSession]
 
 
 def get_ops_runtime(request: Request) -> OpsRuntime:
+    # WHY: runtime -> auth -> dependencies 순환 import를 막기 위해 런타임 타입 검사 시점에 지연 import한다.
+    from app.ops.api.core.runtime import OpsRuntime as RuntimeCls
+
     runtime = getattr(request.app.state, "runtime", None)
-    if not isinstance(runtime, OpsRuntime):
+    if not isinstance(runtime, RuntimeCls):
         raise ApiError(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             code="service_unavailable",
@@ -24,7 +28,10 @@ def get_ops_runtime(request: Request) -> OpsRuntime:
     return runtime
 
 
-OpsRuntimeDep = Annotated[OpsRuntime, Depends(get_ops_runtime)]
+if TYPE_CHECKING:
+    OpsRuntimeDep = Annotated[OpsRuntime, Depends(get_ops_runtime)]
+else:
+    OpsRuntimeDep = Annotated[Any, Depends(get_ops_runtime)]
 
 
 def get_ops_session_factory(runtime: OpsRuntimeDep) -> OpsSessionFactory:
@@ -33,14 +40,6 @@ def get_ops_session_factory(runtime: OpsRuntimeDep) -> OpsSessionFactory:
 
 def get_optional_ops_session_factory(runtime: OpsRuntimeDep) -> OpsSessionFactory | None:
     return runtime.ops_session_factory
-
-
-async def get_ops_session(
-    factory: Annotated[OpsSessionFactory, Depends(get_ops_session_factory)],
-) -> AsyncIterator[AsyncSession]:
-    # 트랜잭션을 자동 시작하지 않는 단명 세션 (CRUD 라우트 전용)
-    async with factory() as session:
-        yield session
 
 
 def require_not_draining(runtime: OpsRuntimeDep) -> None:
@@ -53,7 +52,6 @@ def require_not_draining(runtime: OpsRuntimeDep) -> None:
         )
 
 
-OpsSessionDep = Annotated[AsyncSession, Depends(get_ops_session)]
 OpsSessionFactoryDep = Annotated[OpsSessionFactory, Depends(get_ops_session_factory)]
 OptionalOpsSessionFactoryDep = Annotated[
     OpsSessionFactory | None,

@@ -6,6 +6,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import suppress
 from typing import Any
+from uuid import UUID
 
 import anyio
 from fastapi.responses import StreamingResponse
@@ -21,6 +22,7 @@ from app.ops.api.chat.guards import (
 )
 from app.ops.api.chat.repository import insert_chat_audit_log, touch_chat_thread
 from app.ops.api.chat.schemas import (
+    AuditSourceSnapshot,
     DoneEventPayload,
     ErrorEventPayload,
     SourceItemPayload,
@@ -38,6 +40,7 @@ from app.ops.api.chat.sse_protocol import (
 from app.ops.api.core.errors import DB_POOL_TIMEOUT_ERRORS
 from app.ops.api.core.metrics import MetricsRegistry
 from app.ops.api.core.runtime import OpsRuntime
+from app.ops.api.domain.identity import EmploymentStatus
 from app.ops.api.infra.locks import LockLease
 from app.shared.runtime.logging import thread_id_var, trace_id_var
 from app.shared.runtime.version import APP_VERSION_SHORT
@@ -55,28 +58,33 @@ __all__ = [
 ]
 
 
-def _validate_source_items(raw_sources: list[Any], *, thread_id: str) -> list[SourceItemPayload]:
-    validated: list[SourceItemPayload] = []
+def _validate_audit_sources(raw_sources: list[Any], *, thread_id: str) -> list[AuditSourceSnapshot]:
+    validated: list[AuditSourceSnapshot] = []
     for src in raw_sources:
         if not isinstance(src, dict) or not src.get("source_id"):
             continue
         try:
-            validated.append(
-                SourceItemPayload(
-                    source_id=str(src["source_id"]),
-                    source_type=str(src["source_type"]),
-                    title=str(src["title"]),
-                    score=float(src["score"]),
-                )
-            )
+            validated.append(AuditSourceSnapshot.model_validate(src))
         except (KeyError, TypeError, ValueError, ValidationError) as item_exc:
             logger.warning(
-                "유효하지 않은 SourceItemPayload 건너뜀 (thread_id=%s): %s",
+                "유효하지 않은 AuditSourceSnapshot 건너뜀 (thread_id=%s): %s",
                 thread_id,
                 item_exc,
                 extra={"event": "sse_invalid_source_item"},
             )
     return validated
+
+
+def _project_sse_sources(snapshots: list[AuditSourceSnapshot]) -> list[SourceItemPayload]:
+    return [
+        SourceItemPayload(
+            source_id=item.source_id,
+            source_type=item.source_type,
+            title=item.title,
+            score=item.score,
+        )
+        for item in snapshots
+    ]
 
 
 async def _cancel_task(task: asyncio.Task[Any] | None) -> None:
@@ -99,15 +107,17 @@ async def _persist_assistant_audit_log(
     latency_ms: int,
     has_emitted_tokens: bool,
     metrics: MetricsRegistry | None,
-    route: str | None = None,
 ) -> str | None:
     try:
+        thread_uuid = UUID(thread_id)
+        turn_uuid = UUID(turn_id)
+        user_uuid = UUID(user_id)
         async with session_factory() as session, session.begin():
             # INVARIANT: chat_threads -> chat_audit_logs 락 순서를 고정하고 미존재·소유자 불일치 시 롤백한다.
             touched = await touch_chat_thread(
                 session,
-                thread_id=thread_id,
-                user_id=user_id,
+                thread_id=thread_uuid,
+                user_id=user_uuid,
             )
             if not touched:
                 raise RuntimeError(
@@ -115,12 +125,11 @@ async def _persist_assistant_audit_log(
                 )
             await insert_chat_audit_log(
                 session,
-                thread_id=thread_id,
-                turn_id=turn_id,
-                user_id=user_id,
+                thread_id=thread_uuid,
+                turn_id=turn_uuid,
+                user_id=user_uuid,
                 role="assistant",
                 content=content,
-                route=route,
                 trace_id=trace_id,
                 sources_json=sources_json,
                 latency_ms=latency_ms,
@@ -162,7 +171,8 @@ class GraphStreamTranslator:
         self._metrics = metrics
 
         self.iterations: int = initial_iterations
-        self.latest_sources: list[dict[str, Any]] = [dict(item) for item in initial_sources if isinstance(item, dict)]
+        validated_initial = _validate_audit_sources(initial_sources, thread_id=thread_id)
+        self.latest_sources: list[dict[str, Any]] = [item.model_dump() for item in validated_initial]
         self.stop_reason: str = "completed"
         self.interrupted: bool = False
         self.last_status_node: str | None = None
@@ -241,13 +251,14 @@ class GraphStreamTranslator:
 
             raw_sources = state_delta.get("sources")
             if isinstance(raw_sources, list) and raw_sources:
-                validated_items = _validate_source_items(raw_sources, thread_id=self._thread_id)
-                if validated_items:
-                    source_ids = tuple(item.source_id for item in validated_items)
-                    self.latest_sources = [item.model_dump() for item in validated_items]
+                validated_snapshots = _validate_audit_sources(raw_sources, thread_id=self._thread_id)
+                if validated_snapshots:
+                    source_ids = tuple(item.source_id for item in validated_snapshots)
+                    self.latest_sources = [item.model_dump() for item in validated_snapshots]
                     if source_ids != self.last_emitted_source_ids:
                         self.last_emitted_source_ids = source_ids
-                        frames.append(format_sse("sources", SourcesEventPayload(items=validated_items).model_dump()))
+                        sse_items = _project_sse_sources(validated_snapshots)
+                        frames.append(format_sse("sources", SourcesEventPayload(items=sse_items).model_dump()))
         return frames
 
     def translate_part(self, item: dict[str, Any], *, start_ts: float) -> list[str]:
@@ -270,6 +281,9 @@ class GuardedSseStreamRunner:
         runtime: OpsRuntime,
         thread_id: str,
         user_id: str,
+        user_key: str = "",
+        emp_code: str | None = None,
+        employment_status: EmploymentStatus | None = None,
         lease: LockLease,
         graph_input: Any,
         span_name: str,
@@ -289,6 +303,9 @@ class GuardedSseStreamRunner:
 
         self._thread_id = thread_id
         self._user_id = user_id
+        self._user_key = user_key
+        self._emp_code = emp_code
+        self._employment_status = employment_status
         self._lease = lease
         self._graph_input = graph_input
         self._span_name = span_name
@@ -306,13 +323,18 @@ class GuardedSseStreamRunner:
                 name=self._span_name,
                 user_id=self._user_id,
                 session_id=self._thread_id,
-                metadata={"version": APP_VERSION_SHORT, "prompt_versions": PROMPT_VERSIONS},
+                metadata={
+                    "version": APP_VERSION_SHORT,
+                    "prompt_versions": PROMPT_VERSIONS,
+                    "user_key": self._user_key,
+                },
             ) as cb:
                 run_config: dict[str, Any] = {
                     "configurable": {"thread_id": self._thread_id},
                     "recursion_limit": compute_recursion_limit(self._config.max_iterations),
                     "metadata": {
                         "user_id": self._user_id,
+                        "user_key": self._user_key,
                         "thread_id": self._thread_id,
                         "trace_id": self._trace_id,
                         "prompt_versions": PROMPT_VERSIONS,
@@ -323,6 +345,9 @@ class GuardedSseStreamRunner:
 
                 context = AgentContext(
                     user_id=self._user_id,
+                    user_key=self._user_key,
+                    emp_code=self._emp_code,
+                    employment_status=self._employment_status,
                     thread_id=self._thread_id,
                     turn_id=self._turn_id,
                     trace_id=self._trace_id,
@@ -376,7 +401,6 @@ class GuardedSseStreamRunner:
                 turn_id=self._turn_id,
                 user_id=self._user_id,
                 content=translator.assistant_content,
-                route=None,
                 trace_id=self._trace_id,
                 sources_json=translator.latest_sources,
                 latency_ms=latency_ms,
@@ -607,6 +631,9 @@ async def create_sse_stream_response(
     runtime: OpsRuntime,
     thread_id: str,
     user_id: str,
+    user_key: str = "",
+    emp_code: str | None = None,
+    employment_status: EmploymentStatus | None = None,
     lease: LockLease,
     graph_input: Any,
     span_name: str,
@@ -620,6 +647,9 @@ async def create_sse_stream_response(
         runtime=runtime,
         thread_id=thread_id,
         user_id=user_id,
+        user_key=user_key,
+        emp_code=emp_code,
+        employment_status=employment_status,
         lease=lease,
         graph_input=graph_input,
         span_name=span_name,

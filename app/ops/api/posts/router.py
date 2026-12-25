@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Query, Response, status
 
-from app.ops.api.core.auth import require_admin_key
-from app.ops.api.core.dependencies import OpsSessionDep
+from app.ops.api.core.auth import OperatorUserDep
+from app.ops.api.core.dependencies import OpsSessionFactoryDep
 from app.ops.api.posts.schemas import (
     PostCategory,
     PostCreateRequest,
@@ -24,47 +25,47 @@ router = APIRouter(prefix="/api/v1/posts", tags=["posts"])
 
 @router.get("", response_model=list[PostResponse])
 async def get_posts(
-    session: OpsSessionDep,
+    session_factory: OpsSessionFactoryDep,
     category: Annotated[PostCategory | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> list[PostResponse]:
-    return await list_posts(session, category=category, limit=limit)
+    return await list_posts(session_factory, category=category, limit=limit)
 
 
 @router.post(
     "",
     response_model=PostResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_admin_key)],
 )
 async def create_board_post(
     payload: PostCreateRequest,
-    session: OpsSessionDep,
+    actor: OperatorUserDep,
+    session_factory: OpsSessionFactoryDep,
 ) -> PostResponse:
-    return await create_post(session, payload)
+    return await create_post(session_factory, payload, actor=actor)
 
 
 @router.put(
     "/{post_id}",
     response_model=PostResponse,
-    dependencies=[Depends(require_admin_key)],
 )
 async def update_board_post(
-    post_id: int,
+    post_id: UUID,
     payload: PostUpdateRequest,
-    session: OpsSessionDep,
+    actor: OperatorUserDep,
+    session_factory: OpsSessionFactoryDep,
 ) -> PostResponse:
-    return await update_post(session, post_id, payload)
+    return await update_post(session_factory, post_id, payload, actor=actor)
 
 
 @router.delete(
     "/{post_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_admin_key)],
 )
 async def delete_board_post(
-    post_id: int,
-    session: OpsSessionDep,
+    post_id: UUID,
+    actor: OperatorUserDep,
+    session_factory: OpsSessionFactoryDep,
 ) -> Response:
-    await delete_post(session, post_id)
+    await delete_post(session_factory, post_id, actor=actor)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

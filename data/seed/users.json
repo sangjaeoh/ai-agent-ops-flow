@@ -1,0 +1,79 @@
+[
+  {
+    "user_key": "EMP-001",
+    "display_name": "김민수",
+    "emp_code": "EMP-001",
+    "actor_role": "MEMBER",
+    "status": "ACTIVE"
+  },
+  {
+    "user_key": "EMP-002",
+    "display_name": "이서연",
+    "emp_code": "EMP-002",
+    "actor_role": "OPERATOR",
+    "status": "ACTIVE"
+  },
+  {
+    "user_key": "EMP-003",
+    "display_name": "박지훈",
+    "emp_code": "EMP-003",
+    "actor_role": "MEMBER",
+    "status": "ACTIVE"
+  },
+  {
+    "user_key": "EMP-004",
+    "display_name": "최유진",
+    "emp_code": "EMP-004",
+    "actor_role": "MEMBER",
+    "status": "ACTIVE"
+  },
+  {
+    "user_key": "EMP-005",
+    "display_name": "정현우",
+    "emp_code": "EMP-005",
+    "actor_role": "MEMBER",
+    "status": "ACTIVE"
+  },
+  {
+    "user_key": "EMP-006",
+    "display_name": "강하은",
+    "emp_code": "EMP-006",
+    "actor_role": "MEMBER",
+    "status": "ACTIVE"
+  },
+  {
+    "user_key": "EMP-007",
+    "display_name": "윤도윤",
+    "emp_code": "EMP-007",
+    "actor_role": "MEMBER",
+    "status": "ACTIVE"
+  },
+  {
+    "user_key": "EMP-008",
+    "display_name": "임수빈",
+    "emp_code": "EMP-008",
+    "actor_role": "MEMBER",
+    "status": "ACTIVE"
+  },
+  {
+    "user_key": "EMP-009",
+    "display_name": "한재원",
+    "emp_code": "EMP-009",
+    "actor_role": "MEMBER",
+    "status": "ACTIVE"
+  },
+  {
+    "user_key": "EMP-010",
+    "display_name": "송지아",
+    "emp_code": "EMP-010",
+    "actor_role": "MEMBER",
+    "status": "ACTIVE"
+  },
+  {
+    "user_key": "ops-console",
+    "display_name": "운영 콘솔 (직원 미연결)",
+    "emp_code": null,
+    "actor_role": "OPERATOR",
+    "status": "ACTIVE"
+  }
+]

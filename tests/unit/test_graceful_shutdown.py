@@ -14,11 +14,14 @@ from langchain_core.messages import AIMessageChunk
 from app.knowledge.api.core.runtime import RetrievalRuntime
 from app.knowledge.common.config import RetrievalSettings
 from app.ops.api.core import runtime as ops_runtime_module
+from app.ops.api.core.auth import get_current_user
 from app.ops.api.core.runtime import OpsRuntime, run_bounded_obs_shutdown
+from app.ops.api.domain.identity import ActorRole, CurrentUser, EmploymentStatus
 from app.ops.api.infra.llm import ModelRouter
 from app.ops.api.main import create_app
 from app.ops.api.server import DrainingUvicornServer, create_server
 from app.ops.common.config import OpsSettings
+from app.shared.contracts.ids import new_uuidv7
 from app.shared.db.pool import check_db_health
 from app.shared.http.errors import ApiError
 from tests.helpers import FakeStreamingChatModel, parse_sse_events
@@ -40,6 +43,17 @@ class TestGracefulShutdownAndLifespan:
             open_db_pool=False,
             open_redis=False,
         )
+        test_user = CurrentUser(
+            id=new_uuidv7(),
+            user_key="EMP-001",
+            display_name="김민수",
+            actor_role=ActorRole.MEMBER,
+            employee_id=new_uuidv7(),
+            emp_code="EMP-001",
+            employment_status=EmploymentStatus.ACTIVE,
+        )
+        app.dependency_overrides[get_current_user] = lambda: test_user
+        shutdown_tid = str(new_uuidv7())
 
         async with app.router.lifespan_context(app):
             transport = httpx.ASGITransport(app=app)
@@ -52,7 +66,7 @@ class TestGracefulShutdownAndLifespan:
                 canceler = asyncio.create_task(trigger_cancel())
                 resp = await client.post(
                     "/api/v1/chat/stream",
-                    json={"thread_id": "shutdown-thread", "message": "안녕"},
+                    json={"thread_id": shutdown_tid, "message": "안녕"},
                 )
                 await canceler
 
@@ -61,12 +75,12 @@ class TestGracefulShutdownAndLifespan:
                 assert err_events[0]["code"] == "server_shutdown"
                 assert err_events[0]["retryable"] is True
                 assert err_events[0]["partial"] is True
-                assert await app.state.runtime.thread_lock.is_locked("shutdown-thread") is False
+                assert await app.state.runtime.thread_lock.is_locked(shutdown_tid) is False
 
                 app.state.runtime.is_draining = True
                 draining_resp = await client.post(
                     "/api/v1/chat/stream",
-                    json={"thread_id": "new-thread", "message": "안녕"},
+                    json={"thread_id": str(new_uuidv7()), "message": "안녕"},
                 )
                 assert draining_resp.status_code == 503
                 assert draining_resp.headers["retry-after"] == "5"

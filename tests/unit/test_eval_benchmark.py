@@ -5,13 +5,16 @@ import json
 from collections import Counter
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from app.shared.contracts.enums import RetrievalSignal, SearchMode, SourceType
+from app.shared.contracts.ids import new_uuidv7
 from app.shared.contracts.retrieval import SearchItem, SearchResponse
 from scripts.eval_benchmark import (
     DEFAULT_GOLDEN_SET_PATH,
+    DEFAULT_SEED_POSTS_PATH,
     HYBRID_HIT_AT_5_MIN_RATE,
     HYBRID_MRR_MIN_RATE,
     NEGATIVE_ABSTENTION_MIN_RATE,
@@ -27,40 +30,53 @@ from scripts.eval_benchmark import (
     format_report_text,
     is_abstained_response,
     load_golden_set,
+    load_post_alias_maps,
     main,
     normalize_doc_key,
     resolve_retrieval_url,
     run_retrieval_benchmark,
     run_retrieval_benchmarks,
     summarize_retrieval_mode,
+    to_display_doc_key,
+    to_scoring_doc_key,
+    validate_golden_set_aliases,
 )
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 SEED_DIR = ROOT_DIR / "data" / "seed"
 
 
-def _make_item(doc_key: str) -> SearchItem:
+def _make_item(doc_key: str, *, alias_to_uuid: dict[str, str] | None = None) -> SearchItem:
     is_pol = doc_key.startswith("policy:")
-    key = doc_key.split(":", 1)[1]
+    raw_key = doc_key.split(":", 1)[1]
+    resolved_key = raw_key
+    if not is_pol and alias_to_uuid and raw_key in alias_to_uuid:
+        resolved_key = alias_to_uuid[raw_key]
+    canonical_doc_key = f"policy:{resolved_key}" if is_pol else f"post:{resolved_key}"
     return SearchItem(
-        source_id=f"{doc_key}:v1#c0",
-        doc_key=doc_key if is_pol else "post:999",
+        chunk_id=new_uuidv7(),
+        source_id=f"{canonical_doc_key}:v1#c0",
+        doc_key=canonical_doc_key,
         source_type=SourceType.POLICY_DOC if is_pol else SourceType.BOARD_POST,
-        source_key=key if is_pol else "999",
-        source_record_id=999,
+        source_key=resolved_key,
         source_version=1,
         chunk_index=0,
-        title=doc_key,
+        title=f"제목:{doc_key}",
         section_title="",
         content="text",
+        content_hash="a" * 64,
         score=0.9,
         rrf_score=0.03,
-        metadata={"doc_code": key} if is_pol else {"seed_key": key},
+        metadata=(
+            {"doc_code": resolved_key}
+            if is_pol
+            else {"dept_code": "GA", "department_name": "총무팀", "category": "NOTICE"}
+        ),
     )
 
 
 class TestRagEvalBenchmark:
-    def test_golden_set_and_url_resolution(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_golden_set_alias_maps_and_url_resolution(self, monkeypatch: pytest.MonkeyPatch) -> None:
         assert NEGATIVE_ABSTENTION_MIN_RATE == 0.80
         assert HYBRID_HIT_AT_5_MIN_RATE == 0.80
         assert HYBRID_MRR_MIN_RATE == 0.70
@@ -72,9 +88,31 @@ class TestRagEvalBenchmark:
         counts = Counter(q.bucket for q in queries)
         assert all(counts[b] == 4 for b in REQUIRED_BUCKETS)
 
-        policies = json.loads((SEED_DIR / "policies.json").read_text(encoding="utf-8"))
+        alias_to_uuid, uuid_to_alias, uuid_to_title = load_post_alias_maps(DEFAULT_SEED_POSTS_PATH)
+        assert len(alias_to_uuid) == 15
+        assert len(uuid_to_alias) == 15
+        assert len(uuid_to_title) == 15
+        validate_golden_set_aliases(queries, alias_to_uuid)
+
+        # Verify posts.json uses monotonic RFC 9562 UUIDv7 IDs and eval_alias (no seed_key)
         posts = json.loads((SEED_DIR / "posts.json").read_text(encoding="utf-8"))
-        valid_keys = {f"policy:{p['doc_code']}" for p in policies} | {f"post:{p['seed_key']}" for p in posts}
+        post_uuids = [UUID(p["id"]) for p in posts]
+        assert post_uuids == sorted(post_uuids)
+        assert all(u.version == 7 for u in post_uuids)
+        assert all("seed_key" not in p and "eval_alias" in p for p in posts)
+
+        # Fail-fast validation rejects unknown post:<eval_alias>
+        bad_query = GoldenQuery(
+            id="Q_BAD",
+            bucket="pure_semantic",
+            query="없는 별칭",
+            expected_doc_keys=["post:seed_does_not_exist"],
+        )
+        with pytest.raises(ValueError, match="seed_does_not_exist"):
+            validate_golden_set_aliases([bad_query], alias_to_uuid)
+
+        policies = json.loads((SEED_DIR / "policies.json").read_text(encoding="utf-8"))
+        valid_keys = {f"policy:{p['doc_code']}" for p in policies} | {f"post:{alias}" for alias in alias_to_uuid}
         for q in queries:
             if q.bucket == "negative_unanswerable":
                 assert q.expected_doc_keys == []
@@ -89,17 +127,27 @@ class TestRagEvalBenchmark:
             resolve_retrieval_url(s, retrieval_url_override="http://retrieval-service:9002") == "http://localhost:9002"
         )
 
-    def test_doc_key_normalization_metrics_and_gates(self) -> None:
-        assert normalize_doc_key(_make_item("post:seed_dec_dinner")) == "post:seed_dec_dinner"
+    def test_doc_key_normalization_bidirectional_alias_metrics_and_gates(self) -> None:
+        alias_to_uuid, uuid_to_alias, _ = load_post_alias_maps(DEFAULT_SEED_POSTS_PATH)
+        dinner_uuid = alias_to_uuid["seed_dec_dinner"]
+
+        assert normalize_doc_key(_make_item("post:seed_dec_dinner", alias_to_uuid=alias_to_uuid)) == (
+            f"post:{dinner_uuid}"
+        )
         assert normalize_doc_key(_make_item("policy:POL-EXPENSE")) == "policy:POL-EXPENSE"
         assert (
-            normalize_doc_key({"source_type": "BOARD_POST", "doc_key": "", "source_key": "42", "source_record_id": 42})
-            == "post:42"
+            normalize_doc_key({"source_type": "BOARD_POST", "doc_key": "", "source_key": dinner_uuid})
+            == f"post:{dinner_uuid}"
         )
 
-        retrieved = ["post:a", "policy:POL-EXPENSE", "post:b", "post:seed_dec_dinner"]
+        assert to_scoring_doc_key("post:seed_dec_dinner", alias_to_uuid) == f"post:{dinner_uuid}"
+        assert to_display_doc_key(f"post:{dinner_uuid}", uuid_to_alias) == "post:seed_dec_dinner"
+        assert to_scoring_doc_key("policy:POL-EXPENSE", alias_to_uuid) == "policy:POL-EXPENSE"
+        assert to_display_doc_key("policy:POL-EXPENSE", uuid_to_alias) == "policy:POL-EXPENSE"
+
+        retrieved = ["post:a", "policy:POL-EXPENSE", "post:b", f"post:{dinner_uuid}"]
         assert compute_hit_at_k(retrieved, ["policy:POL-EXPENSE", "post:d"], k=5) == 1.0
-        assert compute_all_expected_hit_at_k(retrieved, ["policy:POL-EXPENSE", "post:seed_dec_dinner"], k=5) == 1.0
+        assert compute_all_expected_hit_at_k(retrieved, ["policy:POL-EXPENSE", f"post:{dinner_uuid}"], k=5) == 1.0
         assert compute_all_expected_hit_at_k(retrieved, ["policy:POL-EXPENSE", "post:d"], k=5) == 0.0
         assert compute_mrr(retrieved, ["policy:POL-EXPENSE"]) == pytest.approx(0.5)
         assert compute_mrr(retrieved, ["unknown"]) == 0.0
@@ -148,10 +196,15 @@ class TestRagEvalBenchmark:
         assert collapse_gates["hybrid_mrr_ge_floor"] is False
         assert collapse_gates["pass"] is False
 
-    async def test_run_retrieval_benchmark_and_runner(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def test_run_retrieval_benchmark_restores_aliases_and_formats_failed_report(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
         from scripts.eval import retrieval as retrieval_mod
 
         queries = load_golden_set(DEFAULT_GOLDEN_SET_PATH)
+        alias_to_uuid, uuid_to_alias, uuid_to_title = load_post_alias_maps(DEFAULT_SEED_POSTS_PATH)
+        distractor_uuid = str(new_uuidv7())
 
         class _FakeClient:
             def __init__(self, **_kwargs: Any) -> None:
@@ -166,9 +219,9 @@ class TestRagEvalBenchmark:
                     return SearchResponse(
                         query=query, mode=mode, abstained=True, signal=RetrievalSignal.NO_RELEVANT_DOCUMENTS, items=[]
                     )
-                items = [_make_item(k) for k in q_obj.expected_doc_keys]
+                items = [_make_item(k, alias_to_uuid=alias_to_uuid) for k in q_obj.expected_doc_keys]
                 if mode == SearchMode.VECTOR:
-                    items = [_make_item("post:seed_new_year_kickoff"), *items]
+                    items = [_make_item(f"post:{distractor_uuid}"), *items]
                 return SearchResponse(query=query, mode=mode, abstained=False, signal=RetrievalSignal.OK, items=items)
 
             async def aclose(self) -> None:
@@ -181,27 +234,57 @@ class TestRagEvalBenchmark:
         assert bench["gates"]["pass"] is True
         assert bench["modes"]["hybrid_rerank"]["hit_at_5"] == pytest.approx(1.0)
         assert bench["modes"]["hybrid_rerank"]["mrr"] == pytest.approx(1.0)
-        assert (
-            summarize_retrieval_mode(
-                SearchMode.HYBRID_RERANK,
-                queries,
-                {
-                    q.id: SearchResponse(
-                        query=q.query,
-                        mode=SearchMode.HYBRID_RERANK,
-                        abstained=True,
-                        signal=RetrievalSignal.NO_RELEVANT_DOCUMENTS,
-                        items=[],
-                    )
-                    for q in queries
-                },
-                {},
-            )["negative_abstention"]
-            == 1.0
+        # Detail records restore post:<eval_alias> even though SearchItem carried post:<uuid>
+        q13 = next(r for r in bench["modes"]["hybrid_rerank"]["queries"] if r["id"] == "Q13")
+        assert q13["expected_doc_keys"] == ["policy:POL-EXPENSE", "post:seed_dec_dinner"]
+        assert q13["retrieved_doc_keys"] == ["policy:POL-EXPENSE", "post:seed_dec_dinner"]
+
+        # Verify failed-query summary section prints post:<eval_alias> and post title
+        failed_summary = summarize_retrieval_mode(
+            SearchMode.HYBRID_RERANK,
+            queries,
+            {
+                q.id: SearchResponse(
+                    query=q.query,
+                    mode=SearchMode.HYBRID_RERANK,
+                    abstained=True,
+                    signal=RetrievalSignal.NO_RELEVANT_DOCUMENTS,
+                    items=[],
+                )
+                for q in queries
+            },
+            {},
+            alias_to_uuid=alias_to_uuid,
+            uuid_to_alias=uuid_to_alias,
+            uuid_to_title=uuid_to_title,
         )
+        assert failed_summary["negative_abstention"] == 1.0
+        fail_report_text = format_report_text(
+            {
+                "retrieval": {
+                    "modes": {
+                        SearchMode.VECTOR: failed_summary,
+                        SearchMode.LEXICAL: failed_summary,
+                        SearchMode.HYBRID_RERANK: failed_summary,
+                    },
+                    "gates": {
+                        "hybrid_hit_ge_vector": True,
+                        "hybrid_mrr_ge_vector": True,
+                        "hybrid_hit_ge_floor": False,
+                        "hybrid_mrr_ge_floor": False,
+                        "negative_abstention_ge_80pct": True,
+                        "pass": False,
+                    },
+                },
+                "overall_pass": False,
+            }
+        )
+        assert "post:seed_dec_dinner" in fail_report_text
+        assert "12월 연말 팀 회식비 한시 상향 안내" in fail_report_text
 
         text = format_report_text({"retrieval": bench, "overall_pass": True})
         assert "OVERALL BENCHMARK GATE: PASS" in text
+        assert "Failed Queries (hybrid_rerank): none" in text
 
         code, report = await run_retrieval_benchmarks(
             argparse.Namespace(golden_set=str(DEFAULT_GOLDEN_SET_PATH), top_k=5, retrieval_url="http://localhost:8002")
@@ -217,6 +300,7 @@ class TestRagEvalBenchmark:
         from scripts.eval import retrieval as retrieval_mod
 
         queries = load_golden_set(DEFAULT_GOLDEN_SET_PATH)
+        alias_to_uuid, _, _ = load_post_alias_maps(DEFAULT_SEED_POSTS_PATH)
 
         class _FakeClient:
             def __init__(self, **_kwargs: Any) -> None:
@@ -236,7 +320,7 @@ class TestRagEvalBenchmark:
                     mode=mode,
                     abstained=False,
                     signal=RetrievalSignal.OK,
-                    items=[_make_item(k) for k in q_obj.expected_doc_keys],
+                    items=[_make_item(k, alias_to_uuid=alias_to_uuid) for k in q_obj.expected_doc_keys],
                 )
 
             async def aclose(self) -> None:

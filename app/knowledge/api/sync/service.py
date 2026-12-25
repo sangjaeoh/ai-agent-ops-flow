@@ -8,9 +8,10 @@ from app.knowledge.api.sync.repository import (
     DEFAULT_DB_STATEMENT_TIMEOUT_MS,
     fetch_sync_status_snapshot,
 )
-from app.shared.contracts.enums import SyncErrorCode, SyncStatus
+from app.shared.contracts.enums import ServingStatus, SyncErrorCode, SyncStatus
 from app.shared.contracts.retrieval import (
     KnowledgeSyncStatusResponse,
+    ServingSyncCounts,
     SourceSyncStateSummary,
     WorkerSyncCounts,
 )
@@ -36,26 +37,37 @@ async def get_knowledge_sync_status(
     statement_timeout_ms: int = DEFAULT_DB_STATEMENT_TIMEOUT_MS,
 ) -> KnowledgeSyncStatusResponse:
     capped_limit = max(1, min(100, limit))
-    count_rows, recent_rows = await fetch_sync_status_snapshot(
+    worker_count_rows, serving_count_rows, recent_rows = await fetch_sync_status_snapshot(
         pool,
         limit=capped_limit,
         statement_timeout_ms=statement_timeout_ms,
     )
 
-    counts_map = {str(row["last_status"]): int(row["cnt"]) for row in count_rows}
+    worker_map = {str(row["last_attempt_status"]): int(row["cnt"]) for row in worker_count_rows}
     worker_counts = WorkerSyncCounts(
-        synced=counts_map.get(SyncStatus.SYNCED, 0),
-        failed=counts_map.get(SyncStatus.FAILED, 0),
-        dead_letter=counts_map.get(SyncStatus.DEAD_LETTER, 0),
+        synced=worker_map.get(SyncStatus.SYNCED, 0),
+        failed=worker_map.get(SyncStatus.FAILED, 0),
+        dead_letter=worker_map.get(SyncStatus.DEAD_LETTER, 0),
+    )
+
+    serving_map = {str(row["serving_status"]): int(row["cnt"]) for row in serving_count_rows}
+    serving_counts = ServingSyncCounts(
+        active=serving_map.get(ServingStatus.ACTIVE, 0),
+        deleted=serving_map.get(ServingStatus.DELETED, 0),
+        none=serving_map.get(ServingStatus.NONE, 0),
     )
 
     recent_states = [
         SourceSyncStateSummary(
             source_type=str(row["source_type"]),
             source_key=str(row["source_key"]),
-            last_source_version=int(row["last_source_version"]),
-            last_op_rank=int(row["last_op_rank"]),
-            last_status=SyncStatus(str(row["last_status"])),
+            title=str(row["title"]) if row["title"] is not None else None,
+            serving_status=ServingStatus(str(row["serving_status"])),
+            serving_version=int(row["serving_version"]),
+            serving_op_rank=int(row["serving_op_rank"]),
+            last_attempt_version=int(row["last_attempt_version"]),
+            last_attempt_op_rank=int(row["last_attempt_op_rank"]),
+            last_attempt_status=SyncStatus(str(row["last_attempt_status"])),
             last_error_code=_sanitize_error_code(row["last_error_code"]),
             retry_count=int(row["retry_count"]),
             updated_at=row["updated_at"],
@@ -64,5 +76,6 @@ async def get_knowledge_sync_status(
     ]
     return KnowledgeSyncStatusResponse(
         worker_counts=worker_counts,
+        serving_counts=serving_counts,
         recent_states=recent_states,
     )

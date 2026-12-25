@@ -9,9 +9,13 @@ from sqlalchemy.pool import NullPool
 
 from app.ops.api.chat.models import ChatAuditLog as _ChatAuditLog  # noqa: F401 - OpsBase.metadata 테이블 등록용
 from app.ops.api.chat.models import ChatThread as _ChatThread  # noqa: F401 - OpsBase.metadata 테이블 등록용
-from app.ops.api.employees.models import Employee as _Employee  # noqa: F401 - OpsBase.metadata 테이블 등록용
-from app.ops.api.policies.models import PolicyDoc as _PolicyDoc  # noqa: F401 - OpsBase.metadata 테이블 등록용
+from app.ops.api.domain.models import Department as _Department  # noqa: F401 - OpsBase.metadata 테이블 등록용
+from app.ops.api.domain.models import Employee as _Employee  # noqa: F401 - OpsBase.metadata 테이블 등록용
+from app.ops.api.domain.models import User as _User  # noqa: F401 - OpsBase.metadata 테이블 등록용
+from app.ops.api.policies.models import Policy as _Policy  # noqa: F401 - OpsBase.metadata 테이블 등록용
+from app.ops.api.policies.models import PolicyRevision as _PolicyRevision  # noqa: F401 - OpsBase.metadata 테이블 등록용
 from app.ops.api.posts.models import BoardPost as _BoardPost  # noqa: F401 - OpsBase.metadata 테이블 등록용
+from app.ops.common.models import DomainOutbox as _DomainOutbox  # noqa: F401 - OpsBase.metadata 테이블 등록용
 from app.ops.common.models import OpsBase
 from app.shared.db.sqlalchemy import to_sqlalchemy_psycopg_dsn
 

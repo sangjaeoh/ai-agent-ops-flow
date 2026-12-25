@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -38,7 +39,8 @@ class PolicyCreateRequest(BaseModel):
 class PolicyResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: int
+    id: UUID
+    revision_id: UUID
     doc_code: str
     title: str
     version: int

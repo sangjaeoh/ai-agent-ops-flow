@@ -1,0 +1,42 @@
+[
+  {
+    "dept_code": "BACKEND",
+    "name": "백엔드팀"
+  },
+  {
+    "dept_code": "GA",
+    "name": "총무팀"
+  },
+  {
+    "dept_code": "FRONTEND",
+    "name": "프론트엔드팀"
+  },
+  {
+    "dept_code": "DATA",
+    "name": "데이터팀"
+  },
+  {
+    "dept_code": "INFRA",
+    "name": "인프라팀"
+  },
+  {
+    "dept_code": "SECURITY",
+    "name": "보안팀"
+  },
+  {
+    "dept_code": "HR",
+    "name": "HR팀"
+  },
+  {
+    "dept_code": "PRODUCT",
+    "name": "제품기획팀"
+  },
+  {
+    "dept_code": "DESIGN",
+    "name": "디자인팀"
+  },
+  {
+    "dept_code": "QA",
+    "name": "QA팀"
+  }
+]

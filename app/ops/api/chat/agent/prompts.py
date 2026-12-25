@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from app.ops.api.chat.agent.tools import (
+    EMPLOYEE_PROFILE_TOOL_NAME,
     NO_RELEVANT_DOCUMENTS_SIGNAL,
     RAG_SERVICE_UNAVAILABLE_SIGNAL,
     SEARCH_TOOL_NAME,
@@ -65,6 +66,14 @@ def build_ops_system_prompt(*, current_kst: datetime | None = None) -> str:
             f"2. `{SEARCH_TOOL_NAME}`가 `{NO_RELEVANT_DOCUMENTS_SIGNAL}`를 반환하면, "
             "사내 규정·게시판에서 관련 문서를 찾지 못했음을 정직하게 안내하고 내용을 지어내지 마세요.\n"
             f"3. `{RAG_SERVICE_UNAVAILABLE_SIGNAL}`(일시 장애)과 `{NO_RELEVANT_DOCUMENTS_SIGNAL}`(관련 문서 없음)를 절대 혼동하지 마세요."
+        ),
+        (
+            "[직원 프로필 조회 규칙]\n"
+            f"1. `{EMPLOYEE_PROFILE_TOOL_NAME}`가 `employee_profile_unavailable`을 반환하면, "
+            f"절대 `{EMPLOYEE_PROFILE_TOOL_NAME}`를 재시도하지 말고 "
+            "현재 계정에 연결된 활성 직원 프로필이 없어 개인 연차·경비 정보를 조회할 수 없음을 안내하세요.\n"
+            "2. 조회된 `remaining_expense_budget`이 음수이면 이번 달 경비 한도를 해당 절댓값만큼 초과 사용했음을 의미하므로 "
+            "초과 금액으로 정확하게 설명하세요."
         ),
         (
             "[외부 알림(Write) 및 HITL 승인 규칙]\n"

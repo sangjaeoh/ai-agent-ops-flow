@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -19,6 +21,7 @@ ensure_root_on_sys_path()
 from app.shared.contracts.enums import SearchMode
 
 DEFAULT_GOLDEN_SET_PATH = ROOT_DIR / "data" / "eval_golden_set.json"
+DEFAULT_SEED_POSTS_PATH = ROOT_DIR / "data" / "seed" / "posts.json"
 
 REQUIRED_BUCKETS: tuple[str, ...] = (
     "exact_clause_code",
@@ -68,6 +71,55 @@ def load_golden_set(path: Path = DEFAULT_GOLDEN_SET_PATH) -> list[GoldenQuery]:
     if len(ids) != len(set(ids)):
         raise ValueError("Duplicate query IDs found in eval_golden_set.json")
     return queries
+
+
+def load_post_alias_maps(
+    path: Path = DEFAULT_SEED_POSTS_PATH,
+) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+    """Load bidirectional eval_alias <-> UUID and UUID -> title mappings from seed posts."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        raise ValueError(f"Seed posts must be a JSON array: {path}")
+
+    alias_to_uuid: dict[str, str] = {}
+    uuid_to_alias: dict[str, str] = {}
+    uuid_to_title: dict[str, str] = {}
+
+    for index, entry in enumerate(raw):
+        if not isinstance(entry, dict):
+            raise ValueError(f"Seed post entry at index {index} must be an object: {path}")
+        raw_id = str(entry.get("id") or "").strip()
+        raw_alias = str(entry.get("eval_alias") or "").strip()
+        raw_title = str(entry.get("title") or "").strip()
+        if not raw_id or not raw_alias:
+            raise ValueError(f"Seed post entry at index {index} is missing 'id' or 'eval_alias': {path}")
+        normalized_uuid = str(UUID(raw_id))
+        if raw_alias in alias_to_uuid:
+            raise ValueError(f"Duplicate eval_alias '{raw_alias}' in {path}")
+        if normalized_uuid in uuid_to_alias:
+            raise ValueError(f"Duplicate post id '{normalized_uuid}' in {path}")
+        alias_to_uuid[raw_alias] = normalized_uuid
+        uuid_to_alias[normalized_uuid] = raw_alias
+        uuid_to_title[normalized_uuid] = raw_title
+
+    return alias_to_uuid, uuid_to_alias, uuid_to_title
+
+
+def validate_golden_set_aliases(
+    golden_queries: Sequence[GoldenQuery],
+    alias_to_uuid: Mapping[str, str],
+) -> None:
+    """Fail-fast check that every post:<eval_alias> in the golden set resolves to a seed post UUID."""
+    missing: list[str] = []
+    for query in golden_queries:
+        for doc_key in query.expected_doc_keys:
+            if not doc_key.startswith("post:"):
+                continue
+            alias = doc_key.split(":", 1)[1].strip()
+            if alias not in alias_to_uuid:
+                missing.append(f"{query.id}:{doc_key}")
+    if missing:
+        raise ValueError(f"Unresolved post eval_alias entries in golden set: {', '.join(missing)}")
 
 
 def resolve_retrieval_url(

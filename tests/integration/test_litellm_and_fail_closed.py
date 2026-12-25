@@ -16,13 +16,16 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from app.ops.api.chat.agent.graph import build_ops_graph
 from app.ops.api.chat.agent.state import AgentContext
 from app.ops.api.chat.agent.tools import NO_RELEVANT_DOCUMENTS_SIGNAL, RAG_SERVICE_UNAVAILABLE_SIGNAL
+from app.ops.api.core.auth import get_current_user
 from app.ops.api.core.metrics import MetricsRegistry
+from app.ops.api.domain.identity import ActorRole, CurrentUser, EmploymentStatus
 from app.ops.api.infra.llm import ModelRouter
 from app.ops.api.infra.mcp_client import McpClient
 from app.ops.api.infra.observability import LiteLLMAwareCallbackHandler, ObservabilityManager
 from app.ops.api.infra.retrieval_client import RetrievalClient
 from app.ops.api.main import create_app
 from app.ops.common.config import OpsSettings
+from app.shared.contracts.ids import new_uuidv7
 from tests.helpers import FakeStreamingChatModel, ScriptedChatModel, parse_sse_events
 
 
@@ -189,6 +192,16 @@ async def test_infinity_outage_fail_closed_preserves_api_ready_simple_chat_and_m
             open_db_pool=False,
             open_redis=False,
         )
+        chaos_user = CurrentUser(
+            id=new_uuidv7(),
+            user_key="EMP-001",
+            display_name="김민수",
+            actor_role=ActorRole.MEMBER,
+            employee_id=new_uuidv7(),
+            emp_code="EMP-001",
+            employment_status=EmploymentStatus.ACTIVE,
+        )
+        simple_app.dependency_overrides[get_current_user] = lambda: chaos_user
         async with simple_app.router.lifespan_context(simple_app):
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=simple_app),
@@ -247,11 +260,18 @@ async def test_infinity_outage_fail_closed_preserves_api_ready_simple_chat_and_m
                 metrics=metrics,
             )
 
+            chaos_tid = str(new_uuidv7())
             observed_tool_texts: list[str] = []
             async for part in graph.astream(
                 {"messages": [HumanMessage(content="경비 규정 알려줘")]},
-                config={"configurable": {"thread_id": "chaos-rag-thread"}, "recursion_limit": 25},
-                context=AgentContext(user_id="EMP-001", thread_id="chaos-rag-thread"),
+                config={"configurable": {"thread_id": chaos_tid}, "recursion_limit": 25},
+                context=AgentContext(
+                    user_id=str(chaos_user.id),
+                    user_key=chaos_user.user_key,
+                    emp_code=chaos_user.emp_code,
+                    employment_status=chaos_user.employment_status,
+                    thread_id=chaos_tid,
+                ),
                 stream_mode=["updates"],
                 version="v2",
             ):

@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Literal
+from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 DEFAULT_THREAD_LIST_LIMIT = 20
 MAX_THREAD_LIST_LIMIT = 100
@@ -17,7 +18,7 @@ def _strip_non_blank(value: str, field_name: str) -> str:
 
 
 class ChatStreamRequest(BaseModel):
-    thread_id: str | None = Field(default=None, max_length=64)
+    thread_id: UUID | None = None
     message: str = Field(min_length=1, max_length=4000)
 
     @field_validator("message")
@@ -27,25 +28,29 @@ class ChatStreamRequest(BaseModel):
             raise ValueError("message must not be blank")
         return value
 
-    @field_validator("thread_id")
+    @field_validator("thread_id", mode="before")
     @classmethod
-    def normalize_thread_id(cls, value: str | None) -> str | None:
+    def normalize_thread_id(cls, value: Any) -> Any:
         if value is None:
             return None
-        stripped = value.strip()
-        return stripped or None
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
 
 
 class ChatResumeRequest(BaseModel):
-    thread_id: str = Field(min_length=1, max_length=64)
+    thread_id: UUID
     approval_id: str = Field(min_length=1, max_length=128)
     decision: Literal["approve", "reject"]
     comment: str | None = Field(default=None, max_length=500)
 
-    @field_validator("thread_id")
+    @field_validator("thread_id", mode="before")
     @classmethod
-    def validate_thread_id(cls, value: str) -> str:
-        return _strip_non_blank(value, "thread_id")
+    def normalize_thread_id(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip()
+        return value
 
     @field_validator("approval_id")
     @classmethod
@@ -75,6 +80,19 @@ class SourceItemPayload(BaseModel):
     source_type: str
     title: str
     score: float = Field(allow_inf_nan=False)
+
+
+class AuditSourceSnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_id: str
+    source_type: str
+    source_key: str
+    source_version: int
+    chunk_index: int
+    title: str
+    score: float = Field(allow_inf_nan=False)
+    content_hash: str
 
 
 class SourcesEventPayload(BaseModel):
@@ -107,9 +125,8 @@ class ChatHistoryItem(BaseModel):
     turn_id: str
     role: Literal["user", "assistant"]
     content: str
-    route: str | None = None
     trace_id: str | None = None
-    sources_json: list[dict[str, Any]] = Field(default_factory=list)
+    sources_json: list[AuditSourceSnapshot] = Field(default_factory=list)
     latency_ms: int | None = None
     created_at: datetime
 

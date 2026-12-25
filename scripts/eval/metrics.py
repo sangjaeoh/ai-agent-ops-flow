@@ -1,25 +1,21 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from app.shared.contracts.retrieval import SearchItem, SearchResponse
 
 
 def normalize_doc_key(item: SearchItem | dict[str, Any]) -> str:
-    # post 항목은 metadata["seed_key"]를 우선 사용해 골든셋 매칭을 결정적으로 유지한다.
-    source_record_id: Any
     if isinstance(item, SearchItem):
         source_type = str(item.source_type)
         doc_key = item.doc_key
         source_key = item.source_key
-        source_record_id = item.source_record_id
         metadata: dict[str, Any] = item.metadata or {}
     else:
         source_type = str(item.get("source_type") or "")
         doc_key = str(item.get("doc_key") or "")
         source_key = str(item.get("source_key") or "")
-        source_record_id = item.get("source_record_id")
         raw_meta = item.get("metadata")
         metadata = raw_meta if isinstance(raw_meta, dict) else {}
 
@@ -34,9 +30,6 @@ def normalize_doc_key(item: SearchItem | dict[str, Any]) -> str:
             return f"policy:{doc_code}"
         return doc_key_clean
 
-    seed_key = str(metadata.get("seed_key") or "").strip()
-    if seed_key:
-        return f"post:{seed_key}"
     if doc_key_clean.startswith("post:"):
         suffix = doc_key_clean.split(":", 2)[1].split("#", 1)[0].strip()
         if suffix:
@@ -44,9 +37,25 @@ def normalize_doc_key(item: SearchItem | dict[str, Any]) -> str:
         return doc_key_clean
     if source_key.strip():
         return f"post:{source_key.strip()}"
-    if source_record_id is not None:
-        return f"post:{source_record_id}"
     return doc_key_clean
+
+
+def to_scoring_doc_key(doc_key: str, alias_to_uuid: Mapping[str, str] | None = None) -> str:
+    """Resolve post:<eval_alias> to post:<uuid> for UUID-based retrieval scoring."""
+    if not alias_to_uuid or not doc_key.startswith("post:"):
+        return doc_key
+    suffix = doc_key.split(":", 1)[1].strip()
+    resolved_uuid = alias_to_uuid.get(suffix)
+    return f"post:{resolved_uuid}" if resolved_uuid else doc_key
+
+
+def to_display_doc_key(doc_key: str, uuid_to_alias: Mapping[str, str] | None = None) -> str:
+    """Restore post:<uuid> to post:<eval_alias> for human-readable benchmark details."""
+    if not uuid_to_alias or not doc_key.startswith("post:"):
+        return doc_key
+    suffix = doc_key.split(":", 1)[1].strip()
+    resolved_alias = uuid_to_alias.get(suffix)
+    return f"post:{resolved_alias}" if resolved_alias else doc_key
 
 
 def compute_hit_at_k(

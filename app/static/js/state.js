@@ -2,12 +2,11 @@ export const state = {
   activeView: "chat",
   historyCollapsedManually: null,
 
-  employees: [],
+  currentUser: null,
+  switchingEnabled: true,
+  users: [],
+  departments: [],
   selectedUserId: "",
-  selectedEmployee: null,
-
-  adminKeyMemory: "",
-  persistAdminKeySession: false,
 
   currentThreadId: null,
   currentThreadTitle: "",

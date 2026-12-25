@@ -221,19 +221,19 @@ table.hairline-table td:last-child {
   padding-inline-end: 1.25rem;
 }
 
-#posts-workspace table.hairline-table th:nth-child(1),
-#posts-workspace table.hairline-table td:nth-child(1):not(.empty-cell) {
-  min-inline-size: 3rem;
+#posts-workspace table.hairline-table th:nth-child(2),
+#posts-workspace table.hairline-table td:nth-child(2) {
+  min-inline-size: 4.75rem;
 }
 
 #posts-workspace table.hairline-table th:nth-child(3),
 #posts-workspace table.hairline-table td:nth-child(3) {
-  min-inline-size: 4.75rem;
+  min-inline-size: 5.5rem;
 }
 
 #posts-workspace table.hairline-table th:nth-child(4),
 #posts-workspace table.hairline-table td:nth-child(4) {
-  min-inline-size: 5.5rem;
+  min-inline-size: 6rem;
 }
 
 #policies-workspace table.hairline-table th:nth-child(1),
@@ -507,7 +507,8 @@ table.hairline-table tbody tr[data-selected="true"] .cell-tag {
 }
 
 .editor-form input[type="text"],
-.editor-form input[type="date"] {
+.editor-form input[type="date"],
+.editor-form select {
   block-size: 2.375rem;
 }
 
@@ -776,6 +777,7 @@ table.hairline-table tbody tr[data-selected="true"] .cell-tag {
 
   .editor-form input[type="text"],
   .editor-form input[type="date"],
+  .editor-form select,
   .cat-radio-grid {
     block-size: 2.5rem;
   }

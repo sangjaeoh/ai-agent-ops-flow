@@ -9,6 +9,8 @@ from langchain_core.messages import AIMessageChunk
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import NoScriptError
 
+from app.ops.api.core.auth import get_current_user
+from app.ops.api.domain.identity import ActorRole, CurrentUser, EmploymentStatus
 from app.ops.api.infra.llm import ModelRouter
 from app.ops.api.infra.locks import (
     DEFAULT_LOCK_TTL_MS,
@@ -21,7 +23,20 @@ from app.ops.api.infra.locks import (
 )
 from app.ops.api.main import create_app
 from app.ops.common.config import OpsSettings
+from app.shared.contracts.ids import new_uuidv7
 from tests.helpers import FakeStreamingChatModel, MockAsyncRedisForLua
+
+
+def _make_test_user() -> CurrentUser:
+    return CurrentUser(
+        id=new_uuidv7(),
+        user_key="EMP-001",
+        display_name="김민수",
+        actor_role=ActorRole.MEMBER,
+        employee_id=new_uuidv7(),
+        emp_code="EMP-001",
+        employment_status=EmploymentStatus.ACTIVE,
+    )
 
 
 class TestThreadLockLuaCas:
@@ -112,18 +127,21 @@ class TestDistributedLockHttpEndpoints:
             open_db_pool=False,
             open_redis=False,
         )
+        test_user = _make_test_user()
+        app.dependency_overrides[get_current_user] = lambda: test_user
+        shared_tid = str(new_uuidv7())
 
         async with app.router.lifespan_context(app):
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
                 first_task = asyncio.create_task(
-                    client.post("/api/v1/chat/stream", json={"thread_id": "shared-thread", "message": "안녕"})
+                    client.post("/api/v1/chat/stream", json={"thread_id": shared_tid, "message": "안녕"})
                 )
                 await asyncio.sleep(0.04)
 
                 conflict_resp = await client.post(
                     "/api/v1/chat/stream",
-                    json={"thread_id": "shared-thread", "message": "동시 요청"},
+                    json={"thread_id": shared_tid, "message": "동시 요청"},
                 )
                 assert conflict_resp.status_code == 409
                 assert conflict_resp.json()["code"] == "thread_locked"
@@ -131,7 +149,7 @@ class TestDistributedLockHttpEndpoints:
                 assert (await first_task).status_code == 200
                 after_resp = await client.post(
                     "/api/v1/chat/stream",
-                    json={"thread_id": "shared-thread", "message": "후속 요청"},
+                    json={"thread_id": shared_tid, "message": "후속 요청"},
                 )
                 assert after_resp.status_code == 200
 
@@ -144,13 +162,15 @@ class TestDistributedLockHttpEndpoints:
             open_db_pool=False,
             open_redis=False,
         )
+        test_user = _make_test_user()
+        app.dependency_overrides[get_current_user] = lambda: test_user
 
         async with app.router.lifespan_context(app):
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
                 resp = await client.post(
                     "/api/v1/chat/stream",
-                    json={"thread_id": "redis-down-thread", "message": "안녕"},
+                    json={"thread_id": str(new_uuidv7()), "message": "안녕"},
                 )
                 assert resp.status_code == 503
                 assert resp.headers["retry-after"] == "5"

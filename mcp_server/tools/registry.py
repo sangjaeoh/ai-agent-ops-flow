@@ -120,8 +120,9 @@ def _register_rdb_tools(
     @mcp.tool(
         name="get_employee_profile",
         description=(
-            "Look up an employee's operational profile (department, role, remaining leave days, "
-            "and monthly expense budget) from active read-only view ops.v_employee_ops_profile."
+            "Look up an active employee's operational profile (department, role, remaining leave days, "
+            "and monthly expense budget; a negative remaining_expense_budget indicates spending over the monthly limit) "
+            "from read-only view ops.v_employee_ops_profile."
         ),
     )
     @traced_tool("get_employee_profile")

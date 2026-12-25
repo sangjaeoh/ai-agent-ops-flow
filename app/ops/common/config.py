@@ -29,8 +29,8 @@ class BaseOpsSettings(BaseServiceSettings):
 class OpsSettings(BaseOpsSettings):
     service_name: str = "api"
 
-    ops_db_pool_size: int = 4
-    ops_db_max_overflow: int = 2
+    ops_db_pool_size: int = 6
+    ops_db_max_overflow: int = 4
     langgraph_pool_max_size: int = 8
 
     redis_lock_url: str = "redis://redis:6379/0"
@@ -65,7 +65,6 @@ class OpsSettings(BaseOpsSettings):
     mcp_retry_cooldown_sec: float = 5.0
     mcp_empty_tools_retry_sec: float = 60.0
 
-    admin_api_key: str = "dev-admin-key"
     default_user_id: str = "EMP-001"
 
     # 키 미설정 시 No-Op으로 동작한다.
@@ -136,7 +135,6 @@ class OpsSettings(BaseOpsSettings):
                 "Clear DEFAULT_USER_ID or replace app.ops.api.core.auth.get_current_user with OIDC/JWT auth."
             )
 
-        validate_production_secret("ADMIN_API_KEY", self.admin_api_key)
         validate_production_secret("INTERNAL_API_TOKEN", self.internal_api_token)
         if self.mcp_enabled:
             validate_production_secret("MCP_API_TOKEN", self.mcp_api_token)

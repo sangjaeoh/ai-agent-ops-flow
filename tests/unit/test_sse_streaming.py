@@ -6,6 +6,7 @@ import re
 import time
 from contextlib import contextmanager
 from typing import Any
+from uuid import UUID
 
 import anyio
 import httpx
@@ -29,17 +30,50 @@ from app.ops.api.chat.agent.nodes.streaming import (
     should_stream_chunk,
 )
 from app.ops.api.chat.agent.nodes.tool_execution import make_approval_id
-from app.ops.api.chat.schemas import ChatResumeRequest
+from app.ops.api.chat.schemas import ChatResumeRequest, ChatStreamRequest
 from app.ops.api.chat.service import ChatService
 from app.ops.api.chat.sse import GraphStreamTranslator, create_sse_stream_response
 from app.ops.api.chat.sse_protocol import LockReleasingStreamingResponse
+from app.ops.api.core.auth import get_current_user
 from app.ops.api.core.runtime import OpsRuntime
+from app.ops.api.domain.identity import ActorRole, CurrentUser, EmploymentStatus
 from app.ops.api.infra.llm import ModelRouter
 from app.ops.api.infra.locks import InMemoryThreadLock, LockLease
 from app.ops.api.main import create_app
 from app.ops.common.config import OpsSettings
 from app.shared.contracts.events import MAX_EVENT_PAYLOAD_BYTES, EventPayloadTooLargeError
+from app.shared.contracts.ids import new_uuidv7
 from tests.helpers import FakeStreamingChatModel, parse_sse_events
+
+
+def _make_user(
+    *,
+    user_key: str = "EMP-001",
+    display_name: str = "김민수",
+    role: ActorRole = ActorRole.MEMBER,
+) -> CurrentUser:
+    return CurrentUser(
+        id=new_uuidv7(),
+        user_key=user_key,
+        display_name=display_name,
+        actor_role=role,
+        employee_id=new_uuidv7(),
+        emp_code=user_key,
+        employment_status=EmploymentStatus.ACTIVE,
+    )
+
+
+def _sample_audit_snapshot(*, source_id: str = "policy:POL-OK:v1#c0", title: str = "정상") -> dict[str, Any]:
+    return {
+        "source_id": source_id,
+        "source_type": "POLICY_DOC",
+        "source_key": "POL-OK",
+        "source_version": 1,
+        "chunk_index": 0,
+        "title": title,
+        "score": 0.91,
+        "content_hash": "a" * 64,
+    }
 
 
 class TestStreamableNodesAndFiltering:
@@ -90,7 +124,7 @@ class TestStreamableNodesAndFiltering:
 
 
 class TestChatSseStreamingAndErrors:
-    async def test_stream_emits_schema_aligned_frames_calls_trace_span_and_audits_route_none(
+    async def test_stream_emits_schema_aligned_frames_calls_trace_span_and_audits_without_route(
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
@@ -109,6 +143,8 @@ class TestChatSseStreamingAndErrors:
             open_db_pool=False,
             open_redis=False,
         )
+        user = _make_user(user_key="EMP-001")
+        app.dependency_overrides[get_current_user] = lambda: user
 
         trace_calls: list[dict[str, Any]] = []
         audit_calls: list[dict[str, Any]] = []
@@ -126,7 +162,7 @@ class TestChatSseStreamingAndErrors:
         async def _fake_insert_audit(_session: Any, **kwargs: Any) -> None:
             audit_calls.append(kwargs)
 
-        async def _fake_get_owner(_session: Any, _thread_id: str) -> str | None:
+        async def _fake_get_owner(_session: Any, _thread_id: UUID) -> UUID | None:
             return None
 
         class _FakeTxCtx:
@@ -193,17 +229,20 @@ class TestChatSseStreamingAndErrors:
         assert len(done_events) == 1
         done = done_events[0]
         assert set(done.keys()) == {"thread_id", "trace_id", "stop_reason", "iterations", "latency_ms"}
+        done_thread_uuid = UUID(done["thread_id"])
+        assert done_thread_uuid.version == 7
         assert re.fullmatch(r"[0-9a-f]{32}", done["trace_id"])
         assert done["stop_reason"] == "completed"
 
         assert len(trace_calls) == 1
         assert trace_calls[0]["name"] == "chat_stream"
-        assert trace_calls[0]["user_id"] == "EMP-001"
+        assert trace_calls[0]["user_id"] == str(user.id)
+        assert trace_calls[0]["metadata"]["user_key"] == "EMP-001"
         assert trace_calls[0]["session_id"] == done["thread_id"]
-        assert upsert_calls == [{"thread_id": done["thread_id"], "user_id": "EMP-001", "title": "경비 규정 알려줘"}]
-        assert touch_calls == [{"thread_id": done["thread_id"], "user_id": "EMP-001"}]
+        assert upsert_calls == [{"thread_id": done_thread_uuid, "user_id": user.id, "title": "경비 규정 알려줘"}]
+        assert touch_calls == [{"thread_id": done_thread_uuid, "user_id": user.id}]
         assert len(audit_calls) == 2
-        assert all(call["route"] is None for call in audit_calls)
+        assert all("route" not in call for call in audit_calls)
 
     @pytest.mark.parametrize("fail_on", ["start", "mid_stream"])
     async def test_asgi_24_disconnect_oserror_releases_thread_lock_once(self, fail_on: str) -> None:
@@ -232,7 +271,10 @@ class TestChatSseStreamingAndErrors:
             open_db_pool=False,
             open_redis=False,
         )
-        thread_id = f"asgi24-disconnect-{fail_on}"
+        user = _make_user(user_key="EMP-001")
+        app.dependency_overrides[get_current_user] = lambda: user
+
+        thread_id = str(new_uuidv7())
         body_bytes = json.dumps({"thread_id": thread_id, "message": "안녕"}).encode("utf-8")
         request_sent = False
 
@@ -275,13 +317,18 @@ class TestChatSseStreamingAndErrors:
             assert app.state.runtime.metrics.active_sse_connections._value.get() == 0.0
 
     async def test_error_mapping_and_keepalive_strict_json_with_malformed_sources(self) -> None:
+        user = _make_user(user_key="EMP-001")
         empty_key = OpsSettings(
             _env_file=None, app_env="local", litellm_master_key="", langfuse_public_key="", langfuse_secret_key=""
         )
         cfg_app = create_app(settings=empty_key, open_db_pool=False, open_redis=False)
+        cfg_app.dependency_overrides[get_current_user] = lambda: user
         async with cfg_app.router.lifespan_context(cfg_app):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=cfg_app), base_url="http://test") as client:
-                cfg_resp = await client.post("/api/v1/chat/stream", json={"thread_id": "cfg-err", "message": "안녕"})
+                cfg_resp = await client.post(
+                    "/api/v1/chat/stream",
+                    json={"thread_id": str(new_uuidv7()), "message": "안녕"},
+                )
             assert [d for n, d in parse_sse_events(cfg_resp.text) if n == "error"] == [
                 {
                     "code": "configuration_error",
@@ -301,9 +348,13 @@ class TestChatSseStreamingAndErrors:
             open_db_pool=False,
             open_redis=False,
         )
+        eof_app.dependency_overrides[get_current_user] = lambda: user
         async with eof_app.router.lifespan_context(eof_app):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=eof_app), base_url="http://test") as client:
-                eof_resp = await client.post("/api/v1/chat/stream", json={"thread_id": "eof-t", "message": "안녕"})
+                eof_resp = await client.post(
+                    "/api/v1/chat/stream",
+                    json={"thread_id": str(new_uuidv7()), "message": "안녕"},
+                )
             eof_errs = [d for n, d in parse_sse_events(eof_resp.text) if n == "error"]
             assert (
                 eof_errs[0]["code"] == "stream_interrupted"
@@ -318,13 +369,17 @@ class TestChatSseStreamingAndErrors:
             open_db_pool=False,
             open_redis=False,
         )
+        rt_app.dependency_overrides[get_current_user] = lambda: user
         async with rt_app.router.lifespan_context(rt_app):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=rt_app), base_url="http://test") as client:
-                rt_resp = await client.post("/api/v1/chat/stream", json={"thread_id": "rt-t", "message": "안녕"})
+                rt_resp = await client.post(
+                    "/api/v1/chat/stream",
+                    json={"thread_id": str(new_uuidv7()), "message": "안녕"},
+                )
             rt_errs = [d for n, d in parse_sse_events(rt_resp.text) if n == "error"]
             assert rt_errs[0]["code"] == "stream_error" and "INTERNAL_SECRET_STACK" not in rt_resp.text
 
-        # Keepalive + malformed sources skipped + strict RFC 8259 JSON
+        # Keepalive + malformed sources skipped + strict RFC 8259 JSON + 8-field audit -> 4-field SSE projection
         class _SlowMalformedGraph:
             async def astream(self, *_args: Any, **_kwargs: Any):
                 yield {
@@ -342,15 +397,14 @@ class TestChatSseStreamingAndErrors:
                                 {
                                     "source_id": "bad:nan",
                                     "source_type": "POLICY_DOC",
+                                    "source_key": "BAD",
+                                    "source_version": 1,
+                                    "chunk_index": 0,
                                     "title": "bad",
                                     "score": float("nan"),
+                                    "content_hash": "b" * 64,
                                 },
-                                {
-                                    "source_id": "policy:POL-OK:v1#c0",
-                                    "source_type": "POLICY_DOC",
-                                    "title": "정상",
-                                    "score": 0.91,
-                                },
+                                _sample_audit_snapshot(),
                             ],
                         }
                     },
@@ -368,17 +422,30 @@ class TestChatSseStreamingAndErrors:
             langfuse_secret_key="",
         )
         ka_app = create_app(settings=ka_settings, open_db_pool=False, open_redis=False)
+        ka_app.dependency_overrides[get_current_user] = lambda: user
         async with ka_app.router.lifespan_context(ka_app):
             ka_app.state.runtime.graph = _SlowMalformedGraph()
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=ka_app), base_url="http://test") as client:
-                ka_resp = await client.post("/api/v1/chat/stream", json={"thread_id": "ka-t", "message": "테스트"})
+                ka_resp = await client.post(
+                    "/api/v1/chat/stream",
+                    json={"thread_id": str(new_uuidv7()), "message": "테스트"},
+                )
         assert ": keepalive\n\n" in ka_resp.text
         for line in ka_resp.text.splitlines():
             if line.startswith("data: "):
                 json.loads(line[6:], parse_constant=lambda tok: (_ for _ in ()).throw(AssertionError(tok)))
         parsed = parse_sse_events(ka_resp.text)
         assert "".join(d["content"] for n, d in parsed if n == "token") == "첫번째 두번째"
-        assert [d["items"][0]["source_id"] for n, d in parsed if n == "sources"] == ["policy:POL-OK:v1#c0"]
+        src_events = [d["items"] for n, d in parsed if n == "sources"]
+        assert len(src_events) == 1
+        assert src_events[0] == [
+            {
+                "source_id": "policy:POL-OK:v1#c0",
+                "source_type": "POLICY_DOC",
+                "title": "정상",
+                "score": 0.91,
+            }
+        ]
 
     async def test_pool_timeout_payload_too_large_and_cancellation_lock_release(
         self,
@@ -424,17 +491,22 @@ class TestChatSseStreamingAndErrors:
         runtime = OpsRuntime(settings=settings)
         await runtime.startup(thread_lock=lock, open_db_pool=False, open_redis=False)
         runtime.graph = _CleanupGraph()
+        user = _make_user(user_key="EMP-001")
+        disc_tid = str(new_uuidv7())
         try:
-            lease = await lock.try_acquire("disc-order")
+            lease = await lock.try_acquire(disc_tid)
             assert lease is not None
             resp = await create_sse_stream_response(
                 runtime=runtime,
-                thread_id="disc-order",
-                user_id="EMP-001",
+                thread_id=disc_tid,
+                user_id=str(user.id),
+                user_key=user.user_key,
+                emp_code=user.emp_code,
+                employment_status=user.employment_status,
                 lease=lease,
                 graph_input={"messages": [HumanMessage(content="중단")]},
                 span_name="chat_stream",
-                turn_id="1" * 32,
+                turn_id=str(new_uuidv7()),
                 trace_id="0" * 32,
             )
             first_sent = asyncio.Event()
@@ -453,6 +525,8 @@ class TestChatSseStreamingAndErrors:
             await runtime.aclose()
 
         # Resume cancellation under anyio.CancelScope releases lock cleanly
+        resume_tid = new_uuidv7()
+
         class _FakeInterrupt:
             def __init__(self) -> None:
                 self.value = {"approval_id": "aid-1"}
@@ -461,11 +535,11 @@ class TestChatSseStreamingAndErrors:
             created_at = "2026-12-22T00:00:00Z"
 
             def __init__(self) -> None:
-                self.metadata = {"user_id": "EMP-001"}
+                self.metadata = {"user_id": str(user.id)}
                 self.values = {
                     "iteration_count": 1,
                     "sources": [],
-                    "turn_id": "t1",
+                    "turn_id": str(new_uuidv7()),
                     "messages": [HumanMessage(content="알림")],
                 }
                 self.interrupts = (_FakeInterrupt(),)
@@ -497,20 +571,20 @@ class TestChatSseStreamingAndErrors:
                 t = asyncio.create_task(_cancel())
                 try:
                     await svc.resume_stream(
-                        ChatResumeRequest(thread_id="r-cancel", approval_id="aid-1", decision="approve"),
-                        user_id="EMP-001",
+                        ChatResumeRequest(thread_id=resume_tid, approval_id="aid-1", decision="approve"),
+                        user=user,
                     )
                 except asyncio.CancelledError:
                     pass
                 finally:
                     await t
-            assert await rt2.require_thread_lock().is_locked("r-cancel") is False
+            assert await rt2.require_thread_lock().is_locked(str(resume_tid)) is False
         finally:
             await rt2.aclose()
 
     def test_translator_assistant_content_parity_and_lock_close_timeout(self) -> None:
         translator = GraphStreamTranslator(
-            thread_id="t-parity",
+            thread_id=str(new_uuidv7()),
             initial_iterations=0,
             initial_sources=[],
             ttft_route_path="/api/v1/chat/stream",
@@ -576,6 +650,7 @@ class TestChatSseStreamingAndErrors:
         assert resp_none.outbox_pending == 2
         assert resp_none.outbox_publishing == 1
         assert resp_none.worker_counts is None
+        assert resp_none.serving_counts is None
 
         events.clear()
         resp_fail = await get_rag_sync_status(
@@ -585,6 +660,7 @@ class TestChatSseStreamingAndErrors:
         )
         assert resp_fail.knowledge_status == "unavailable"
         assert resp_fail.outbox_pending == 2
+        assert resp_fail.serving_counts is None
         assert events == ["db:enter", "db:query", "db:exit", "http:call:15"]
 
     async def test_chat_service_get_history_maps_orm_rows_to_dto(
@@ -597,6 +673,9 @@ class TestChatSseStreamingAndErrors:
         settings = OpsSettings(_env_file=None, app_env="local", langfuse_public_key="", langfuse_secret_key="")
         runtime = OpsRuntime(settings=settings)
         await runtime.startup(open_db_pool=False, open_redis=False)
+        user = _make_user(user_key="EMP-001")
+        tid = new_uuidv7()
+        turn_uuid = new_uuidv7()
         try:
 
             class _SessionCtx:
@@ -607,47 +686,49 @@ class TestChatSseStreamingAndErrors:
                     return None
 
             created = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+            snap_dict = _sample_audit_snapshot(source_id="policy:POL-EXPENSE:v1#c0", title="경비 규정")
             fake_rows = [
                 SimpleNamespace(
-                    turn_id="11111111-1111-1111-1111-111111111111",
+                    id=new_uuidv7(),
+                    turn_id=turn_uuid,
                     role="user",
                     content="경비 규정 알려줘",
-                    route=None,
                     trace_id="a" * 32,
                     sources_json=[],
                     latency_ms=None,
                     created_at=created,
                 ),
                 SimpleNamespace(
-                    turn_id="11111111-1111-1111-1111-111111111111",
+                    id=new_uuidv7(),
+                    turn_id=turn_uuid,
                     role="assistant",
                     content="1인당 5만원입니다.",
-                    route=None,
                     trace_id="a" * 32,
-                    sources_json=[{"source_id": "policy:POL-EXPENSE:v1#c0"}],
+                    sources_json=[snap_dict],
                     latency_ms=420,
                     created_at=created,
                 ),
             ]
 
-            async def _fake_owner(_session: Any, _thread_id: str) -> str | None:
-                return "EMP-001"
+            async def _fake_owner(_session: Any, _thread_id: UUID) -> UUID | None:
+                return user.id
 
-            async def _fake_history(_session: Any, _thread_id: str) -> list[Any]:
+            async def _fake_history(_session: Any, _thread_id: UUID) -> list[Any]:
                 return fake_rows
 
             monkeypatch.setattr(chat_service_module, "get_chat_thread_owner", _fake_owner)
             monkeypatch.setattr(chat_service_module, "list_chat_history", _fake_history)
             runtime.ops_session_factory = lambda: _SessionCtx()  # type: ignore[assignment]
 
-            history = await ChatService(runtime).get_history("th-dto", user_id="EMP-001")
-            assert history.thread_id == "th-dto"
+            history = await ChatService(runtime).get_history(tid, user=user)
+            assert history.thread_id == str(tid)
             assert len(history.items) == 2
             assert history.items[0].role == "user"
             assert history.items[0].content == "경비 규정 알려줘"
+            assert not hasattr(history.items[0], "route")
             assert history.items[1].role == "assistant"
             assert history.items[1].latency_ms == 420
-            assert history.items[1].sources_json == [{"source_id": "policy:POL-EXPENSE:v1#c0"}]
+            assert [s.model_dump() for s in history.items[1].sources_json] == [snap_dict]
         finally:
             await runtime.aclose()
 
@@ -673,9 +754,11 @@ class TestChatSseStreamingAndErrors:
         settings = OpsSettings(_env_file=None, app_env="local", langfuse_public_key="", langfuse_secret_key="")
         runtime = OpsRuntime(settings=settings)
         await runtime.startup(open_db_pool=False, open_redis=False)
+        user = _make_user(user_key="EMP-001")
+        latest_tid = new_uuidv7()
         try:
             with pytest.raises(ApiError) as exc_info:
-                await ChatService(runtime).list_threads(user_id="EMP-001", limit=20)
+                await ChatService(runtime).list_threads(user=user, limit=20)
             assert exc_info.value.status_code == 503
             assert exc_info.value.code == "service_unavailable"
 
@@ -690,12 +773,12 @@ class TestChatSseStreamingAndErrors:
             updated = datetime(2026, 12, 24, 2, 0, tzinfo=UTC)
             captured: dict[str, Any] = {}
 
-            async def _fake_list_threads(_session: Any, *, user_id: str, limit: int) -> list[Any]:
+            async def _fake_list_threads(_session: Any, *, user_id: UUID, limit: int) -> list[Any]:
                 captured["user_id"] = user_id
                 captured["limit"] = limit
                 return [
                     SimpleNamespace(
-                        thread_id="th-latest",
+                        id=latest_tid,
                         title="연차 규정 질문",
                         created_at=created,
                         updated_at=updated,
@@ -705,10 +788,10 @@ class TestChatSseStreamingAndErrors:
             monkeypatch.setattr(chat_service_module, "list_chat_threads", _fake_list_threads)
             runtime.ops_session_factory = lambda: _SessionCtx()  # type: ignore[assignment]
 
-            resp = await ChatService(runtime).list_threads(user_id="EMP-001", limit=15)
-            assert captured == {"user_id": "EMP-001", "limit": 15}
+            resp = await ChatService(runtime).list_threads(user=user, limit=15)
+            assert captured == {"user_id": user.id, "limit": 15}
             assert len(resp.items) == 1
-            assert resp.items[0].thread_id == "th-latest"
+            assert resp.items[0].thread_id == str(latest_tid)
             assert resp.items[0].title == "연차 규정 질문"
             assert resp.items[0].created_at == created
             assert resp.items[0].updated_at == updated
@@ -719,13 +802,14 @@ class TestChatSseStreamingAndErrors:
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        from app.ops.api.chat.schemas import ChatStreamRequest
         from app.shared.http.errors import ApiError
 
         settings = OpsSettings(_env_file=None, app_env="local", langfuse_public_key="", langfuse_secret_key="")
         lock = InMemoryThreadLock()
         runtime = OpsRuntime(settings=settings)
         await runtime.startup(thread_lock=lock, open_db_pool=False, open_redis=False)
+        user = _make_user(user_key="EMP-002", role=ActorRole.OPERATOR)
+        race_tid = new_uuidv7()
         try:
             audit_called = False
 
@@ -747,7 +831,7 @@ class TestChatSseStreamingAndErrors:
                 async def __aexit__(self, *_args: Any) -> None:
                     return None
 
-            async def _fake_owner(_session: Any, _thread_id: str) -> str | None:
+            async def _fake_owner(_session: Any, _thread_id: UUID) -> UUID | None:
                 return None
 
             async def _fake_upsert_conflict(_session: Any, **_kwargs: Any) -> bool:
@@ -764,13 +848,13 @@ class TestChatSseStreamingAndErrors:
 
             with pytest.raises(ApiError) as exc_info:
                 await ChatService(runtime).start_stream(
-                    ChatStreamRequest(thread_id="th-race-403", message="충돌 시도"),
-                    user_id="EMP-002",
+                    ChatStreamRequest(thread_id=race_tid, message="충돌 시도"),
+                    user=user,
                 )
             assert exc_info.value.status_code == 403
             assert exc_info.value.code == "forbidden"
             assert audit_called is False
-            assert await lock.is_locked("th-race-403") is False
+            assert await lock.is_locked(str(race_tid)) is False
         finally:
             await runtime.aclose()
 
@@ -780,6 +864,9 @@ class TestChatSseStreamingAndErrors:
     ) -> None:
         from app.shared.http.errors import ApiError
 
+        user = _make_user(user_key="EMP-001")
+        resume_tid = new_uuidv7()
+
         class _FakeInterrupt:
             def __init__(self, approval_id: str) -> None:
                 self.value = {"approval_id": approval_id}
@@ -788,11 +875,11 @@ class TestChatSseStreamingAndErrors:
             created_at = "2026-12-24T00:00:00Z"
 
             def __init__(self, messages: list[Any], approval_id: str = "aid-ok") -> None:
-                self.metadata = {"user_id": "EMP-001"}
+                self.metadata = {"user_id": str(user.id)}
                 self.values = {
                     "iteration_count": 1,
                     "sources": [],
-                    "turn_id": "11111111-1111-1111-1111-111111111111",
+                    "turn_id": str(new_uuidv7()),
                     "messages": messages,
                 }
                 self.interrupts = (_FakeInterrupt(approval_id),)
@@ -832,8 +919,8 @@ class TestChatSseStreamingAndErrors:
             upsert_calls: list[dict[str, Any]] = []
             upsert_result = True
 
-            async def _fake_owner(_session: Any, _thread_id: str) -> str | None:
-                return "EMP-001"
+            async def _fake_owner(_session: Any, _thread_id: UUID) -> UUID | None:
+                return user.id
 
             async def _fake_upsert(_session: Any, **kwargs: Any) -> bool:
                 upsert_calls.append(kwargs)
@@ -860,32 +947,32 @@ class TestChatSseStreamingAndErrors:
             # 1. Wrong approval_id -> 409 and MUST NOT call upsert_chat_thread
             with pytest.raises(ApiError) as conflict_exc:
                 await svc.resume_stream(
-                    ChatResumeRequest(thread_id="th-resume", approval_id="aid-wrong", decision="approve"),
-                    user_id="EMP-001",
+                    ChatResumeRequest(thread_id=resume_tid, approval_id="aid-wrong", decision="approve"),
+                    user=user,
                 )
             assert conflict_exc.value.status_code == 409
             assert upsert_calls == []
-            assert await lock.is_locked("th-resume") is False
+            assert await lock.is_locked(str(resume_tid)) is False
 
             # 2. Valid resume -> extracts normalized first non-blank HumanMessage title
             res = await svc.resume_stream(
-                ChatResumeRequest(thread_id="th-resume", approval_id="aid-ok", decision="approve"),
-                user_id="EMP-001",
+                ChatResumeRequest(thread_id=resume_tid, approval_id="aid-ok", decision="approve"),
+                user=user,
             )
             assert res == "ok-sse"
-            assert upsert_calls == [{"thread_id": "th-resume", "user_id": "EMP-001", "title": "연차 확인 후 알림 발송"}]
-            assert await lock.is_locked("th-resume") is False
+            assert upsert_calls == [{"thread_id": resume_tid, "user_id": user.id, "title": "연차 확인 후 알림 발송"}]
+            assert await lock.is_locked(str(resume_tid)) is False
 
             # 3. Ownership conflict inside upsert -> 403 and releases lock
             upsert_result = False
             with pytest.raises(ApiError) as forbidden_exc:
                 await svc.resume_stream(
-                    ChatResumeRequest(thread_id="th-resume", approval_id="aid-ok", decision="approve"),
-                    user_id="EMP-001",
+                    ChatResumeRequest(thread_id=resume_tid, approval_id="aid-ok", decision="approve"),
+                    user=user,
                 )
             assert forbidden_exc.value.status_code == 403
             assert forbidden_exc.value.code == "forbidden"
-            assert await lock.is_locked("th-resume") is False
+            assert await lock.is_locked(str(resume_tid)) is False
         finally:
             await runtime.aclose()
 
@@ -925,9 +1012,9 @@ class TestChatSseStreamingAndErrors:
 
         err_frame = await sse_module._persist_assistant_audit_log(
             lambda: _FakeSessionCtx(),  # type: ignore[arg-type]
-            thread_id="th-missing",
-            turn_id="11111111-1111-1111-1111-111111111111",
-            user_id="EMP-001",
+            thread_id=str(new_uuidv7()),
+            turn_id=str(new_uuidv7()),
+            user_id=str(new_uuidv7()),
             content="답변",
             trace_id="a" * 32,
             sources_json=[],

@@ -15,16 +15,19 @@ from redis import asyncio as redis_asyncio
 
 _TRUNCATE_TABLES_SQL = """
 TRUNCATE TABLE
+    ops.departments,
     ops.employees,
+    ops.users,
     ops.board_posts,
-    ops.policy_docs,
+    ops.policies,
+    ops.policy_revisions,
     ops.domain_outbox,
     ops.chat_threads,
     ops.chat_audit_logs,
     ops.checkpoints,
     ops.checkpoint_blobs,
     ops.checkpoint_writes,
-    knowledge.source_sync_state,
+    knowledge.source_documents,
     knowledge.rag_chunks
 RESTART IDENTITY CASCADE
 """

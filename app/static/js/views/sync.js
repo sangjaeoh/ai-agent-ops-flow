@@ -3,6 +3,7 @@ import {
   POLL_INTERVAL_MS,
   POLL_TIMEOUT_MS,
   formatSyncErrorLabel,
+  formatSyncRowState,
 } from "../config.js";
 import { createIcon, formatDateTimeMin, renderErrorTableRow, showScopedBanner } from "../dom.js";
 import { state } from "../state.js";
@@ -114,18 +115,13 @@ export async function pollReady(force = false) {
   }
 }
 
-function isIssueStatus(status) {
-  const st = String(status || "").toUpperCase();
-  return st === "FAILED" || st === "DEAD_LETTER";
-}
-
 function syncFilterTabsUi() {
   syncTabAll.setAttribute("aria-pressed", String(state.syncFilter === "all"));
   syncTabIssues.setAttribute("aria-pressed", String(state.syncFilter === "issues"));
 }
 
 function renderRecentSyncStates(items, { knowledgeUnavailable = false } = {}) {
-  const issueItems = items.filter((r) => isIssueStatus(r.last_status));
+  const issueItems = items.filter((r) => formatSyncRowState(r).isIssue);
   syncCountAll.textContent = String(items.length);
   syncCountIssues.textContent = String(issueItems.length);
   syncTabIssuesDot.hidden = issueItems.length === 0;
@@ -160,18 +156,21 @@ function renderRecentSyncStates(items, { knowledgeUnavailable = false } = {}) {
 
   for (const row of visibleRows) {
     const tr = document.createElement("tr");
-    const st = String(row.last_status || "").toUpperCase();
-    const isDelete = row.last_op_rank === OP_RANK_DELETE;
-    const isIssue = isIssueStatus(st);
-    if (isIssue) {
+    const rowState = formatSyncRowState(row);
+    const attemptOpRank = Number(row.last_attempt_op_rank ?? 0);
+    const attemptVersion = Number(row.last_attempt_version ?? 0);
+    const isDeleteAttempt = attemptOpRank === OP_RANK_DELETE;
+    const isServingDeleted = String(row.serving_status || "").toUpperCase() === "DELETED";
+
+    if (rowState.isIssue) {
       tr.className = "sync-row-failed";
     }
 
     const sourceType = String(row.source_type || "");
     const sourceKey = String(row.source_key || "");
     const typeLabel = sourceType === "POLICY_DOC" ? "규정" : "게시글";
-    const displayKey = sourceKey;
-    const matchedTitle = resolveDocumentTitleFn(sourceType, sourceKey);
+    const displayKey = sourceType === "BOARD_POST" && sourceKey.length > 8 ? sourceKey.slice(0, 8) : sourceKey;
+    const matchedTitle = String(row.title || "").trim() || resolveDocumentTitleFn(sourceType, sourceKey);
 
     // Col 1: Document (Title first, quiet type + code below)
     const tdDoc = document.createElement("td");
@@ -183,6 +182,7 @@ function renderRecentSyncStates(items, { knowledgeUnavailable = false } = {}) {
     const subSpan = document.createElement("span");
     subSpan.className = "sync-doc-sub num-tabular";
     subSpan.textContent = `${typeLabel} · ${displayKey}`;
+    subSpan.title = sourceKey;
     docWrap.appendChild(titleSpan);
     docWrap.appendChild(subSpan);
     tdDoc.appendChild(docWrap);
@@ -192,32 +192,26 @@ function renderRecentSyncStates(items, { knowledgeUnavailable = false } = {}) {
     tdOp.dataset.label = "작업";
     tdOp.className = "cell-nowrap cell-muted";
     if (sourceType === "POLICY_DOC") {
-      tdOp.textContent = isDelete ? `v${row.last_source_version ?? 0} 비활성화` : `v${row.last_source_version ?? 0} 반영`;
+      tdOp.textContent = isDeleteAttempt ? `v${attemptVersion} 비활성화` : `v${attemptVersion} 반영`;
     } else {
-      tdOp.textContent = isDelete ? "삭제" : "반영";
+      tdOp.textContent = isDeleteAttempt ? `v${attemptVersion} 삭제` : `v${attemptVersion} 반영`;
     }
 
-    // Col 3: Status
+    // Col 3: Status (2-axis serving/attempt matrix)
     const tdStatus = document.createElement("td");
     tdStatus.dataset.label = "상태";
     const stWrap = document.createElement("span");
     stWrap.className = "status-inline";
     const dot = document.createElement("span");
     dot.setAttribute("aria-hidden", "true");
-    let statusText = "반영 완료";
-    if (st === "SYNCED") {
-      dot.className = "dot dot-ok";
-      statusText = isDelete ? "삭제 반영" : "반영 완료";
-    } else if (st === "FAILED") {
-      dot.className = "dot dot-warn";
-      const retries = Number(row.retry_count ?? 0);
-      statusText = retries > 0 ? `반영 실패 (재시도 ${retries}회)` : "반영 실패";
-    } else {
-      dot.className = "dot dot-danger";
-      statusText = "반영 중단";
-    }
+    dot.className =
+      rowState.tone === "danger"
+        ? "dot dot-danger"
+        : rowState.tone === "warn"
+          ? "dot dot-warn"
+          : "dot dot-ok";
     stWrap.appendChild(dot);
-    stWrap.appendChild(document.createTextNode(statusText));
+    stWrap.appendChild(document.createTextNode(rowState.label));
     tdStatus.appendChild(stWrap);
 
     // Col 4: Human Error Hint + Actionable "문서 열기" link
@@ -226,15 +220,18 @@ function renderRecentSyncStates(items, { knowledgeUnavailable = false } = {}) {
     const actionWrap = document.createElement("div");
     actionWrap.className = "sync-action-cell";
 
+    const retries = Number(row.retry_count ?? 0);
     if (row.last_error_code) {
       const errSpan = document.createElement("span");
       errSpan.className = "sync-err-msg";
-      errSpan.textContent = formatSyncErrorLabel(row.last_error_code);
+      const errLabel = formatSyncErrorLabel(row.last_error_code);
+      errSpan.textContent = retries > 0 ? `${errLabel} (재시도 ${retries}회)` : errLabel;
       errSpan.title = String(row.last_error_code);
       actionWrap.appendChild(errSpan);
     }
 
-    if (!isDelete && (isIssue || matchedTitle)) {
+    const canOpenDocument = !isServingDeleted && (rowState.isIssue || Boolean(matchedTitle));
+    if (canOpenDocument) {
       const openBtn = document.createElement("button");
       openBtn.type = "button";
       openBtn.className = "sync-open-btn";
@@ -288,8 +285,7 @@ export async function pollRagSyncStatus(force = false) {
       throw new Error(`HTTP ${res.status}`);
     }
     const data = await res.json();
-    state.lastSyncData = data;
-    syncTableWrap.dataset.stale = "false";
+    const hadPreviousData = Boolean(state.lastSyncData);
 
     const pending = Number(data.outbox_pending ?? 0);
     const publishing = Number(data.outbox_publishing ?? 0);
@@ -297,29 +293,32 @@ export async function pollRagSyncStatus(force = false) {
     const queued = pending + publishing;
     const knowledgeStatus = String(data.knowledge_status ?? "unavailable");
     const worker = data.worker_counts;
+    const serving = data.serving_counts;
     const recentStates = Array.isArray(data.recent_states) ? data.recent_states : [];
-
-    const now = new Date();
-    const hh = String(now.getHours()).padStart(2, "0");
-    const mi = String(now.getMinutes()).padStart(2, "0");
-    const ss = String(now.getSeconds()).padStart(2, "0");
-    const timeSpan = document.createElement("span");
-    timeSpan.className = "num-tabular";
-    timeSpan.textContent = `${hh}:${mi}:${ss}`;
-    syncLastUpdated.replaceChildren(document.createTextNode("· 마지막 확인 "), timeSpan);
-
-    setMetricValue(statOutboxQueued, queued, queued > 0 ? "warn" : "");
-    statOutboxQueuedCaption.hidden = queued === 0;
-    statOutboxQueuedCaption.textContent = queued > 0 ? `대기 ${pending} · 전송 중 ${publishing}` : "";
-
-    sysOutboxRaw.textContent = `PENDING ${pending} · PUBLISHING ${publishing} · DEAD_LETTER ${outboxDlq}`;
 
     if (knowledgeStatus !== "ok" || !worker || typeof worker !== "object") {
       state.syncConsecutiveErrors += 1;
-      // 배경 주기 폴링의 1회 일시 단절(keep-alive 재연결 등)은 다음 주기에 재확인해 오탐 배지를 방지한다.
-      if (!force && state.lastSyncData && state.syncConsecutiveErrors < 2) {
+      // 배경 주기 폴링의 1회 일시 단절(keep-alive 재연결 등)은 직전 정상 스냅샷을 유지한 채 다음 주기에 재확인한다.
+      if (!force && hadPreviousData && state.syncConsecutiveErrors < 2) {
         return;
       }
+      state.lastSyncData = data;
+      syncTableWrap.dataset.stale = "false";
+
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, "0");
+      const mi = String(now.getMinutes()).padStart(2, "0");
+      const ss = String(now.getSeconds()).padStart(2, "0");
+      const timeSpan = document.createElement("span");
+      timeSpan.className = "num-tabular";
+      timeSpan.textContent = `${hh}:${mi}:${ss}`;
+      syncLastUpdated.replaceChildren(document.createTextNode("· 마지막 확인 "), timeSpan);
+
+      setMetricValue(statOutboxQueued, queued, queued > 0 ? "warn" : "");
+      statOutboxQueuedCaption.hidden = queued === 0;
+      statOutboxQueuedCaption.textContent = queued > 0 ? `대기 ${pending} · 전송 중 ${publishing}` : "";
+      sysOutboxRaw.textContent = `PENDING ${pending} · PUBLISHING ${publishing} · DEAD_LETTER ${outboxDlq}`;
+
       setMetricValue(statWorkerSynced, "-");
       setMetricValue(statWorkerFailed, "-");
       setMetricValue(statTotalDlq, outboxDlq, outboxDlq > 0 ? "danger" : "");
@@ -342,18 +341,40 @@ export async function pollRagSyncStatus(force = false) {
       return;
     }
 
+    state.lastSyncData = data;
+    syncTableWrap.dataset.stale = "false";
+
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, "0");
+    const mi = String(now.getMinutes()).padStart(2, "0");
+    const ss = String(now.getSeconds()).padStart(2, "0");
+    const timeSpan = document.createElement("span");
+    timeSpan.className = "num-tabular";
+    timeSpan.textContent = `${hh}:${mi}:${ss}`;
+    syncLastUpdated.replaceChildren(document.createTextNode("· 마지막 확인 "), timeSpan);
+
+    setMetricValue(statOutboxQueued, queued, queued > 0 ? "warn" : "");
+    statOutboxQueuedCaption.hidden = queued === 0;
+    statOutboxQueuedCaption.textContent = queued > 0 ? `대기 ${pending} · 전송 중 ${publishing}` : "";
+    sysOutboxRaw.textContent = `PENDING ${pending} · PUBLISHING ${publishing} · DEAD_LETTER ${outboxDlq}`;
+
     state.syncConsecutiveErrors = 0;
     syncBanner.hidden = true;
     const synced = Number(worker.synced ?? 0);
     const failed = Number(worker.failed ?? 0);
     const workerDlq = Number(worker.dead_letter ?? 0);
+    const servingActive = Number(serving?.active ?? 0);
+    const servingDeleted = Number(serving?.deleted ?? 0);
+    const servingNone = Number(serving?.none ?? 0);
     const totalDlq = outboxDlq + workerDlq;
     const totalIssues = failed + totalDlq;
 
-    setMetricValue(statWorkerSynced, synced);
+    setMetricValue(statWorkerSynced, servingActive);
     setMetricValue(statWorkerFailed, failed, failed > 0 ? "warn" : "");
     setMetricValue(statTotalDlq, totalDlq, totalDlq > 0 ? "danger" : "");
-    sysWorkerRaw.textContent = `knowledge: ok · SYNCED ${synced} · FAILED ${failed} · DEAD_LETTER ${workerDlq}`;
+    sysWorkerRaw.textContent =
+      `serving: ACTIVE ${servingActive} · DELETED ${servingDeleted} · NONE ${servingNone} | ` +
+      `worker: SYNCED ${synced} · FAILED ${failed} · DEAD_LETTER ${workerDlq}`;
 
     if (totalIssues > 0) {
       syncHeadline.textContent = `AI 검색에 반영되지 않은 문서가 ${totalIssues}건 있습니다`;

@@ -26,6 +26,7 @@ from app.ops.api.chat.agent.tools import (
     normalize_tool_output_to_text,
     split_tool_calls,
 )
+from app.ops.api.domain.identity import EmploymentStatus
 
 logger = logging.getLogger(__name__)
 
@@ -174,6 +175,9 @@ async def _execute_approved_write_tool(
     approval_id: str,
     display_args: dict[str, Any],
     user_id: str,
+    user_key: str,
+    emp_code: str | None,
+    employment_status: EmploymentStatus | None,
 ) -> ToolMessage:
     if tool is None:
         detail = f"Write tool '{tool_name}' is not available."
@@ -183,7 +187,13 @@ async def _execute_approved_write_tool(
             detail=detail,
         )
 
-    with bind_tool_context(user_id=user_id, idempotency_key=approval_id):
+    with bind_tool_context(
+        user_id=user_id,
+        user_key=user_key,
+        emp_code=emp_code,
+        employment_status=employment_status,
+        idempotency_key=approval_id,
+    ):
         try:
             result = await tool.ainvoke(
                 {
@@ -264,6 +274,9 @@ class ToolExecutionNodes:
         if read_calls:
             with bind_tool_context(
                 user_id=ctx.user_id,
+                user_key=ctx.user_key,
+                emp_code=ctx.emp_code,
+                employment_status=ctx.employment_status,
                 search_mode=ctx.search_mode,
                 idempotency_key="",
             ):
@@ -375,6 +388,9 @@ class ToolExecutionNodes:
             approval_id=approval_id,
             display_args=display_args,
             user_id=ctx.user_id,
+            user_key=ctx.user_key,
+            emp_code=ctx.emp_code,
+            employment_status=ctx.employment_status,
         )
 
         appended_messages: list[AnyMessage] = [tool_msg]

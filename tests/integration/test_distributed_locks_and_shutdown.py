@@ -20,8 +20,9 @@ from app.ops.api.infra.llm import ModelRouter
 from app.ops.api.infra.locks import RedisThreadLock, lock_key_for_thread
 from app.ops.api.main import create_app
 from app.ops.common.config import OpsSettings
+from app.shared.contracts.ids import new_uuidv7
 from tests.helpers import FakeStreamingChatModel, ScriptedChatModel, parse_sse_events
-from tests.integration.helpers import get_free_port
+from tests.integration.helpers import get_free_port, seed_standard_identities
 
 
 @pytest.mark.asyncio
@@ -29,6 +30,7 @@ async def test_concurrent_stream_409_hitl_resume_once_and_ttl_recovery(
     migrated_test_db: str,
     clean_redis_test_db: str,
 ) -> None:
+    await seed_standard_identities(migrated_test_db)
     webhook_executions: list[dict[str, Any]] = []
 
     class _RawWebhookArgs(BaseModel):
@@ -73,7 +75,7 @@ async def test_concurrent_stream_409_hitl_resume_once_and_ttl_recovery(
             httpx.AsyncClient(transport=httpx.ASGITransport(app=app_1), base_url="http://api-a") as c1,
             httpx.AsyncClient(transport=httpx.ASGITransport(app=app_2), base_url="http://api-b") as c2,
         ):
-            tid = "multi-stream-thread"
+            tid = str(new_uuidv7())
             t1 = asyncio.create_task(
                 c1.post(
                     "/api/v1/chat/stream", json={"thread_id": tid, "message": "안녕"}, headers={"X-User-Id": "EMP-001"}
@@ -124,7 +126,7 @@ async def test_concurrent_stream_409_hitl_resume_once_and_ttl_recovery(
             httpx.AsyncClient(transport=httpx.ASGITransport(app=hitl_app_1), base_url="http://api-a") as c1,
             httpx.AsyncClient(transport=httpx.ASGITransport(app=hitl_app_2), base_url="http://api-b") as c2,
         ):
-            tid_hitl = "multi-hitl-thread"
+            tid_hitl = str(new_uuidv7())
             init_resp = await c1.post(
                 "/api/v1/chat/stream",
                 json={"thread_id": tid_hitl, "message": "알림 보내줘"},
@@ -144,9 +146,10 @@ async def test_concurrent_stream_409_hitl_resume_once_and_ttl_recovery(
             assert len(webhook_executions) == 1 and webhook_executions[0]["idempotency_key"] == approval_id
 
     # TTL expiration recovery when a crashed pod fails to release its lock
+    ttl_tid = str(new_uuidv7())
     short_lock = RedisThreadLock(clean_redis_test_db, ttl_ms=450)
     try:
-        assert await short_lock.try_acquire("ttl-recovery-thread") is not None
+        assert await short_lock.try_acquire(ttl_tid) is not None
         ok_chat = FakeStreamingChatModel(chunks=[AIMessageChunk(content="복구 완료")])
         app_ttl = create_app(
             settings=settings,
@@ -158,14 +161,14 @@ async def test_concurrent_stream_409_hitl_resume_once_and_ttl_recovery(
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_ttl), base_url="http://api") as client:
                 c_resp = await client.post(
                     "/api/v1/chat/stream",
-                    json={"thread_id": "ttl-recovery-thread", "message": "안녕"},
+                    json={"thread_id": ttl_tid, "message": "안녕"},
                     headers={"X-User-Id": "EMP-001"},
                 )
                 assert c_resp.status_code == 409 and c_resp.json()["code"] == "thread_locked"
                 await asyncio.sleep(0.6)
                 r_resp = await client.post(
                     "/api/v1/chat/stream",
-                    json={"thread_id": "ttl-recovery-thread", "message": "안녕"},
+                    json={"thread_id": ttl_tid, "message": "안녕"},
                     headers={"X-User-Id": "EMP-001"},
                 )
                 assert r_resp.status_code == 200
@@ -179,6 +182,7 @@ async def test_local_sigterm_lame_duck_ready_503_and_active_sse_drain(
     migrated_test_db: str,
     clean_redis_test_db: str,
 ) -> None:
+    await seed_standard_identities(migrated_test_db)
     port = get_free_port()
     child_code = """
 import os
@@ -244,7 +248,7 @@ server.run()
             else:
                 raise RuntimeError("Local DrainingUvicornServer did not become ready.")
 
-            tid = "sigterm-drain-thread"
+            tid = str(new_uuidv7())
             received_chunks: list[str] = []
             first_token_seen = asyncio.Event()
 
@@ -272,7 +276,7 @@ server.run()
 
             rejected_new = await client.post(
                 "/api/v1/chat/stream",
-                json={"thread_id": "new-during-drain", "message": "신규 요청"},
+                json={"thread_id": str(new_uuidv7()), "message": "신규 요청"},
                 headers={"X-User-Id": "EMP-001"},
             )
             assert rejected_new.status_code == 503 and rejected_new.json()["code"] == "server_draining"

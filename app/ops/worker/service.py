@@ -12,8 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.ops.worker.repository import (
     ClaimedOutboxRow,
+    DeadLetteredOutboxRow,
     claim_outbox_batch,
-    expire_exhausted_leases,
     mark_outbox_dead_letter,
     mark_outbox_published,
     release_claimed_rows,
@@ -31,6 +31,11 @@ from app.shared.runtime.heartbeat import touch_heartbeat_file
 from app.shared.runtime.logging import trace_id_var
 
 logger = logging.getLogger(__name__)
+
+
+def _format_error_message(exc: Exception) -> str:
+    msg = str(exc).strip()
+    return msg if msg else type(exc).__name__
 
 
 class OutboxRelay:
@@ -160,14 +165,32 @@ class OutboxRelay:
     async def process_once(self) -> int:
         # DB 트랜잭션 안에서 배치만 선점하고, 브로커 발행은 트랜잭션 밖에서 처리한다.
         self.last_batch_had_broker_error = False
-        jobs = await self._claim_batch()
-        if not jobs:
+        jobs, dead_lettered = await self._claim_batch()
+        for row in dead_lettered:
+            logger.error(
+                "아웃박스 리스 만료 한도 초과로 DEAD_LETTER 전환 (outbox_id=%s, source=%s:%s, trace_id=%s): %s",
+                row.id,
+                row.source_type,
+                row.source_key,
+                row.trace_id,
+                row.last_error,
+                extra={
+                    "event": "relay_lease_expired_dead_letter",
+                    "outbox_id": str(row.id),
+                    "source_type": row.source_type,
+                    "source_key": row.source_key,
+                    "trace_id": row.trace_id,
+                    "last_error": row.last_error,
+                },
+            )
+
+        if not jobs and not dead_lettered:
             return 0
 
-        processed = 0
+        processed = len(dead_lettered)
         for idx, job in enumerate(jobs):
             if self._stop_event.is_set():
-                await self._release_unstarted_jobs(jobs[idx:])
+                await self._safe_release_unstarted_jobs(jobs[idx:])
                 break
 
             trace_token = trace_id_var.set(job.trace_id)
@@ -182,6 +205,41 @@ class OutboxRelay:
         self.touch_heartbeat()
         return processed
 
+    async def _safe_record_publish_failure(self, job: ClaimedOutboxRow, error_message: str) -> None:
+        try:
+            await self._record_publish_failure(job, error_message)
+        except Exception:
+            logger.exception(
+                "브로커 발행 실패 상태 DB 기록 실패 (outbox_id=%s)",
+                job.id,
+                extra={"event": "relay_record_failure_db_error", "outbox_id": str(job.id)},
+            )
+
+    async def _safe_release_unstarted_jobs(self, remaining_jobs: list[ClaimedOutboxRow]) -> None:
+        if not remaining_jobs:
+            return
+        try:
+            await self._release_unstarted_jobs(remaining_jobs)
+        except Exception:
+            logger.exception(
+                "미착수 아웃박스 배치 반납 실패 (count=%d)",
+                len(remaining_jobs),
+                extra={"event": "relay_release_jobs_db_error", "count": len(remaining_jobs)},
+            )
+
+    async def _mark_dead_letter_or_release(
+        self,
+        job: ClaimedOutboxRow,
+        error_message: str,
+        *,
+        remaining_jobs: list[ClaimedOutboxRow],
+    ) -> None:
+        try:
+            await self._mark_dead_letter(job, error_message)
+        except Exception:
+            await self._safe_release_unstarted_jobs(remaining_jobs)
+            raise
+
     async def _process_claimed_job(
         self,
         job: ClaimedOutboxRow,
@@ -193,59 +251,54 @@ class OutboxRelay:
             event = self._build_event(job)
             serialize_event_checked(event)
         except (EventPayloadTooLargeError, ValidationError, ValueError) as payload_exc:
+            err_msg = _format_error_message(payload_exc)
             logger.error(
-                "아웃박스 페이로드 검증 실패 (id=%d, event_id=%s); 즉시 DEAD_LETTER 전환: %s",
+                "아웃박스 페이로드 검증 실패 (outbox_id=%s); 즉시 DEAD_LETTER 전환: %s",
                 job.id,
-                job.event_id,
-                payload_exc,
-                extra={"event": "relay_payload_dead_letter", "outbox_id": job.id},
+                err_msg,
+                extra={"event": "relay_payload_dead_letter", "outbox_id": str(job.id)},
             )
-            await self._mark_dead_letter(job, str(payload_exc))
+            await self._mark_dead_letter_or_release(job, err_msg, remaining_jobs=remaining_jobs)
             return True
 
         try:
             await self._publisher.publish(event)
         except EventPayloadTooLargeError as size_exc:
+            err_msg = _format_error_message(size_exc)
             logger.error(
-                "아웃박스 이벤트가 발행 시점 200 KiB 초과 (id=%d, event_id=%s); 즉시 DEAD_LETTER 전환: %s",
+                "아웃박스 이벤트가 발행 시점 200 KiB 초과 (outbox_id=%s); 즉시 DEAD_LETTER 전환: %s",
                 job.id,
-                job.event_id,
-                size_exc,
-                extra={"event": "relay_payload_dead_letter", "outbox_id": job.id},
+                err_msg,
+                extra={"event": "relay_payload_dead_letter", "outbox_id": str(job.id)},
             )
-            await self._mark_dead_letter(job, str(size_exc))
+            await self._mark_dead_letter_or_release(job, err_msg, remaining_jobs=remaining_jobs)
             return True
         except Exception as pub_exc:  # noqa: BLE001 - 브로커 발행 실패를 아웃박스 재시도로 격리
             self.last_batch_had_broker_error = True
+            err_msg = _format_error_message(pub_exc)
             logger.warning(
-                "브로커 발행 실패 (outbox_id=%d, event_id=%s, retry=%d/%d): %s",
+                "브로커 발행 실패 (outbox_id=%s, retry=%d/%d): %s",
                 job.id,
-                job.event_id,
                 job.retry_count + 1,
                 job.max_retries,
-                pub_exc,
-                extra={"event": "relay_publish_failed", "outbox_id": job.id},
+                err_msg,
+                extra={"event": "relay_publish_failed", "outbox_id": str(job.id)},
             )
-            with suppress(Exception):
-                await self._record_publish_failure(job, str(pub_exc))
-            if remaining_jobs:
-                with suppress(Exception):
-                    await self._release_unstarted_jobs(remaining_jobs)
+            # WHY: 한쪽 DB 오류가 나머지 미착수 배치 반납을 막지 않도록 독립 격리한다.
+            await self._safe_record_publish_failure(job, err_msg)
+            await self._safe_release_unstarted_jobs(remaining_jobs)
             return False
 
         try:
             marked = await self._mark_published(job)
             if not marked:
                 logger.warning(
-                    "PUBLISHED 확정 전 lock_token 상실 (outbox_id=%d, event_id=%s)",
+                    "PUBLISHED 확정 전 lock_token 상실 (outbox_id=%s)",
                     job.id,
-                    job.event_id,
-                    extra={"event": "relay_lease_lost", "outbox_id": job.id},
+                    extra={"event": "relay_lease_lost", "outbox_id": str(job.id)},
                 )
         except Exception:
-            if remaining_jobs:
-                with suppress(Exception):
-                    await self._release_unstarted_jobs(remaining_jobs)
+            await self._safe_release_unstarted_jobs(remaining_jobs)
             raise
 
         return True
@@ -259,10 +312,9 @@ class OutboxRelay:
         op_type = OpType(job.op_type)
         if op_type == OpType.DELETE:
             return KnowledgeSyncEvent(
-                event_id=job.event_id,
+                event_id=job.id,
                 source_type=source_type,
                 source_key=job.source_key,
-                source_record_id=job.source_record_id,
                 source_version=job.source_version,
                 op_type=OpType.DELETE,
                 op_rank=1,
@@ -276,10 +328,9 @@ class OutboxRelay:
             raise ValueError(f"UPSERT outbox row id={job.id} has NULL payload_json.")
         payload = EventPayload.model_validate(job.payload_json)
         return KnowledgeSyncEvent(
-            event_id=job.event_id,
+            event_id=job.id,
             source_type=source_type,
             source_key=job.source_key,
-            source_record_id=job.source_record_id,
             source_version=job.source_version,
             op_type=OpType.UPSERT,
             op_rank=0,
@@ -289,9 +340,8 @@ class OutboxRelay:
             payload=payload,
         )
 
-    async def _claim_batch(self) -> list[ClaimedOutboxRow]:
+    async def _claim_batch(self) -> tuple[list[ClaimedOutboxRow], list[DeadLetteredOutboxRow]]:
         async with self._session_factory() as session, session.begin():
-            await expire_exhausted_leases(session, lease_timeout_sec=self._lease_timeout_sec)
             return await claim_outbox_batch(
                 session,
                 batch_size=self._batch_size,

@@ -17,6 +17,7 @@ from app.ops.api.chat.agent.graph import build_ops_graph
 from app.ops.api.chat.agent.nodes.tool_execution import make_approval_id
 from app.ops.api.chat.agent.state import AgentContext
 from app.ops.api.chat.agent.tools import wrap_employee_profile_tool, wrap_send_team_webhook_tool
+from app.ops.api.domain.identity import EmploymentStatus
 from app.ops.api.infra.llm import ModelRouter
 from app.ops.common.config import OpsSettings
 from tests.helpers import ScriptedChatModel
@@ -105,7 +106,14 @@ class TestParallelReadWriteHitlAndSha256Approval:
 
         thread_id = "thread-hitl-parallel"
         cfg = {"configurable": {"thread_id": thread_id}, "recursion_limit": 25, "metadata": {"user_id": "EMP-001"}}
-        ctx = AgentContext(user_id="EMP-001", thread_id=thread_id, max_iterations=4)
+        ctx = AgentContext(
+            user_id="EMP-001",
+            user_key="EMP-001",
+            emp_code="EMP-001",
+            employment_status=EmploymentStatus.ACTIVE,
+            thread_id=thread_id,
+            max_iterations=4,
+        )
 
         # Turn 1: Read runs first, then pauses on Write #1 ONLY
         await graph.ainvoke(

@@ -1,18 +1,19 @@
 export const APP_VERSION = "v0.1.0";
-export const DEFAULT_DEPARTMENT = "총무팀";
+export const DEFAULT_DEPT_CODE = "GA";
 export const MAX_CHAT_CHARS = 4000;
 export const CHAT_WARN_CHARS = 3600;
 export const CHAT_COUNTER_VISIBLE_CHARS = 3000;
 export const THREAD_TITLE_MAX_CHARS = 120;
 export const MAX_RECENT_THREADS = 20;
 export const MAX_PAYLOAD_BYTES = 204_800;
-export const ADMIN_KEY_SESSION = "ops_hub_admin_key";
 export const PENDING_HITL_SESSION_PREFIX = "ops_hub_hitl_v1:";
 export const POLL_INTERVAL_MS = 5000;
 export const POLL_TIMEOUT_MS = 6000;
 export const OP_RANK_DELETE = 1;
-export const EMPLOYEES_DATA_URL = "/static/data/employees.json";
-export const MAX_QUICK_PROFILES = 5;
+
+const UUID_HYPHENATED_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_COMPACT_RE = /^[0-9a-f]{32}$/i;
 
 export const VIEW_TITLES = Object.freeze({
   chat: "채팅",
@@ -25,6 +26,11 @@ export const POST_CATEGORY_LABELS = Object.freeze({
   NOTICE: "공지",
   QNA: "Q&A",
   OPS: "운영",
+});
+
+export const ACTOR_ROLE_LABELS = Object.freeze({
+  OPERATOR: "운영자",
+  MEMBER: "일반",
 });
 
 export const SYNC_ERROR_LABELS = Object.freeze({
@@ -46,6 +52,11 @@ export const HITL_ARG_LABELS = Object.freeze({
 });
 
 export const HITL_ARG_ORDER = Object.freeze(["channel_key", "title", "message"]);
+
+export function isValidUuid(rawValue) {
+  const clean = String(rawValue ?? "").trim();
+  return UUID_HYPHENATED_RE.test(clean) || UUID_COMPACT_RE.test(clean);
+}
 
 export function normalizeThreadTitle(rawText, maxChars = THREAD_TITLE_MAX_CHARS) {
   const collapsed = String(rawText ?? "")
@@ -79,12 +90,71 @@ export function formatPostCategoryLabel(category) {
   return POST_CATEGORY_LABELS[String(category || "").toUpperCase()] || String(category || "");
 }
 
+export function formatActorRoleLabel(role) {
+  return ACTOR_ROLE_LABELS[String(role || "").toUpperCase()] || String(role || "");
+}
+
 export function formatSyncErrorLabel(errorCode) {
   const key = String(errorCode || "").trim();
   if (!key) {
     return "";
   }
   return SYNC_ERROR_LABELS[key] || key;
+}
+
+export function formatSyncRowState(row) {
+  const servingStatus = String(row?.serving_status || "NONE").toUpperCase();
+  const attemptStatus = String(row?.last_attempt_status || "").toUpperCase();
+  const servingVersion = Number(row?.serving_version ?? 0);
+  const attemptVersion = Number(row?.last_attempt_version ?? 0);
+  const attemptOpRank = Number(row?.last_attempt_op_rank ?? 0);
+  const isDeadLetter = attemptStatus === "DEAD_LETTER";
+  const isIssue = attemptStatus === "FAILED" || isDeadLetter;
+
+  if (servingStatus === "ACTIVE" && attemptStatus === "SYNCED") {
+    return { label: `v${servingVersion} 반영 완료`, tone: "ok", isIssue: false };
+  }
+  if (servingStatus === "DELETED" && attemptStatus === "SYNCED") {
+    return { label: "삭제 반영", tone: "ok", isIssue: false };
+  }
+  if (servingStatus === "ACTIVE" && isIssue) {
+    if (attemptOpRank === OP_RANK_DELETE) {
+      return { label: "삭제 미반영(노출 주의)", tone: "danger", isIssue: true };
+    }
+    const suffix = isDeadLetter ? "반영 중단" : "반영 실패";
+    return {
+      label: `v${servingVersion} 검색 중 · v${attemptVersion} ${suffix}`,
+      tone: isDeadLetter ? "danger" : "warn",
+      isIssue: true,
+    };
+  }
+  if (servingStatus === "NONE" && isIssue) {
+    return {
+      label: "검색 미반영",
+      tone: isDeadLetter ? "danger" : "warn",
+      isIssue: true,
+    };
+  }
+  if (servingStatus === "DELETED" && isIssue) {
+    if (attemptOpRank === OP_RANK_DELETE) {
+      return {
+        label: isDeadLetter ? "삭제 반영 중단" : "삭제 반영 실패",
+        tone: isDeadLetter ? "danger" : "warn",
+        isIssue: true,
+      };
+    }
+    const suffix = isDeadLetter ? "재반영 중단" : "재반영 실패";
+    return {
+      label: `삭제 상태 · v${attemptVersion} ${suffix}`,
+      tone: isDeadLetter ? "danger" : "warn",
+      isIssue: true,
+    };
+  }
+  return {
+    label: attemptStatus || "알 수 없음",
+    tone: isIssue ? "danger" : "ok",
+    isIssue,
+  };
 }
 
 export function formatHitlArgEntry(key, value) {
@@ -121,13 +191,20 @@ export function parseCitationTarget(item) {
     };
   }
   if (sourceType === "BOARD_POST") {
-    const postPrefixMatch = /^(?:post|board_post):(\d+)(?::v\d+)?$/i.exec(baseId);
-    const numericMatch = postPrefixMatch || /(\d+)$/.exec(baseId);
-    const idNum = numericMatch ? Number(numericMatch[1]) : null;
+    const uuidMatch =
+      /^(?:post|board_post):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?::v\d+)?$/i.exec(
+        baseId
+      );
+    const genericMatch = /^(?:post|board_post):([^:]+)(?::v\d+)?$/i.exec(baseId);
+    const fullKey = uuidMatch
+      ? uuidMatch[1].toLowerCase()
+      : genericMatch
+        ? genericMatch[1].trim()
+        : baseId;
     return {
       type: "BOARD_POST",
-      key: idNum,
-      displayCode: idNum !== null ? String(idNum) : baseId,
+      key: fullKey || null,
+      displayCode: fullKey ? fullKey.slice(0, 8) : baseId,
       title: String(item.title || ""),
     };
   }
@@ -147,7 +224,7 @@ export function groupCitationsByDocument(items) {
     const sourceType = String(item.source_type || "").toUpperCase();
     const displayCode = target?.displayCode || String(item.source_id || "").split("#")[0];
     const title = String(item.title ?? "(제목 없음)");
-    const dedupeKey = `${sourceType}:${displayCode}:${title}`;
+    const dedupeKey = `${sourceType}:${target?.key ?? displayCode}:${title}`;
     const score = typeof item.score === "number" ? item.score : null;
 
     const existing = grouped.get(dedupeKey);
@@ -181,20 +258,18 @@ export function estimateEventEnvelopeBytes({
   sourceType = "BOARD_POST",
   title = "",
   body = "",
-  department = null,
+  deptCode = null,
+  departmentName = null,
   category = null,
   docCode = null,
   effectiveDate = null,
-  seedKey = null,
-  sourceKey = "999999",
-  sourceRecordId = 999999,
+  sourceKey = "00000000-0000-7000-8000-000000000000",
   sourceVersion = 1,
 } = {}) {
   const envelope = {
-    event_id: "00000000-0000-0000-0000-000000000000",
+    event_id: "00000000-0000-7000-8000-000000000000",
     source_type: sourceType,
     source_key: String(sourceKey),
-    source_record_id: Number(sourceRecordId) || 1,
     source_version: Number(sourceVersion) || 1,
     op_type: "UPSERT",
     op_rank: 0,
@@ -205,11 +280,11 @@ export function estimateEventEnvelopeBytes({
       title: String(title || ""),
       body: String(body || ""),
       metadata: {
-        department: department ?? null,
+        dept_code: deptCode ?? null,
+        department_name: departmentName ?? null,
         category: category ?? null,
         doc_code: docCode ?? null,
         effective_date: effectiveDate ?? null,
-        seed_key: seedKey ?? null,
       },
     },
   };

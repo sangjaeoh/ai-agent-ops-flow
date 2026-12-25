@@ -18,6 +18,7 @@ from app.ops.api.core.metrics import (
     normalize_route_path,
 )
 from app.ops.api.core.runtime import OpsRuntime
+from app.ops.api.directory.router import router as directory_router
 from app.ops.api.infra.llm import ModelRouter
 from app.ops.api.infra.locks import ThreadLock
 from app.ops.api.infra.mcp_client import McpClient
@@ -108,6 +109,7 @@ def create_app(
     application.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     application.include_router(system_router)
+    application.include_router(directory_router)
     application.include_router(chat_router)
     application.include_router(posts_router)
     application.include_router(policies_router)

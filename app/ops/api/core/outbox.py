@@ -40,17 +40,14 @@ async def insert_domain_outbox(session: AsyncSession, event: KnowledgeSyncEvent)
     payload_dict = normalized_event.payload.model_dump(mode="json") if normalized_event.payload is not None else None
     await session.execute(
         insert(DomainOutbox).values(
-            event_id=normalized_event.event_id,
+            id=normalized_event.event_id,
             source_type=normalized_event.source_type,
             source_key=normalized_event.source_key,
-            source_record_id=normalized_event.source_record_id,
             source_version=normalized_event.source_version,
             op_type=normalized_event.op_type,
-            routing_key=normalized_event.routing_key,
             trace_id=normalized_event.trace_id,
             payload_json=payload_dict,
             content_hash=normalized_event.content_hash,
             status=OutboxStatus.PENDING,
-            created_at=occurred_at_utc,
         )
     )

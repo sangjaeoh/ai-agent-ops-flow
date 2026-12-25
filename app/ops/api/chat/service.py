@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import uuid
 from collections.abc import Mapping
 from typing import Any, Literal, cast
+from uuid import UUID
 
 from fastapi import status
 from fastapi.responses import StreamingResponse
@@ -31,6 +31,7 @@ from app.ops.api.chat.repository import (
 )
 from app.ops.api.chat.schemas import (
     DEFAULT_THREAD_LIST_LIMIT,
+    AuditSourceSnapshot,
     ChatHistoryItem,
     ChatHistoryResponse,
     ChatResumeRequest,
@@ -40,18 +41,21 @@ from app.ops.api.chat.schemas import (
 )
 from app.ops.api.chat.sse import create_sse_stream_response
 from app.ops.api.core.runtime import OpsRuntime
+from app.ops.api.domain.identity import CurrentUser
 from app.ops.api.infra.locks import release_lock_bounded
+from app.shared.contracts.ids import new_uuidv7
 from app.shared.http.errors import ApiError
 
 
 def _to_chat_history_item(row: ChatAuditLog) -> ChatHistoryItem:
+    raw_sources = row.sources_json if isinstance(row.sources_json, list) else []
+    snapshots = [AuditSourceSnapshot.model_validate(item) for item in raw_sources if isinstance(item, dict)]
     return ChatHistoryItem(
         turn_id=str(row.turn_id),
         role=cast(Literal["user", "assistant"], row.role),
         content=row.content,
-        route=row.route,
         trace_id=row.trace_id,
-        sources_json=list(row.sources_json) if isinstance(row.sources_json, list) else [],
+        sources_json=snapshots,
         latency_ms=row.latency_ms,
         created_at=row.created_at,
     )
@@ -59,7 +63,7 @@ def _to_chat_history_item(row: ChatAuditLog) -> ChatHistoryItem:
 
 def _to_chat_thread_item(row: ChatThread) -> ChatThreadItem:
     return ChatThreadItem(
-        thread_id=row.thread_id,
+        thread_id=str(row.id),
         title=row.title,
         created_at=row.created_at,
         updated_at=row.updated_at,
@@ -93,20 +97,21 @@ def _extract_snapshot_thread_title(snap_values: Mapping[str, Any], *, fallback: 
 
 async def _fetch_thread_owner(
     ops_session_factory: async_sessionmaker[AsyncSession] | None,
-    thread_id: str,
+    thread_id: UUID,
 ) -> str | None:
     if ops_session_factory is None:
         return None
     async with ops_session_factory() as session:
-        return await get_chat_thread_owner(session, thread_id)
+        owner = await get_chat_thread_owner(session, thread_id)
+        return str(owner) if owner is not None else None
 
 
 async def _persist_user_turn(
     ops_session_factory: async_sessionmaker[AsyncSession] | None,
     *,
-    thread_id: str,
-    turn_id: str,
-    user_id: str,
+    thread_id: UUID,
+    turn_id: UUID,
+    user_id: UUID,
     message: str,
     trace_id: str,
 ) -> None:
@@ -133,7 +138,6 @@ async def _persist_user_turn(
             user_id=user_id,
             role="user",
             content=message,
-            route=None,
             trace_id=trace_id,
             sources_json=[],
             latency_ms=None,
@@ -143,13 +147,13 @@ async def _persist_user_turn(
 async def _ensure_resume_thread(
     ops_session_factory: async_sessionmaker[AsyncSession] | None,
     *,
-    thread_id: str,
-    user_id: str,
+    thread_id: UUID,
+    user_id: UUID,
     snap_values: Mapping[str, Any],
 ) -> None:
     if ops_session_factory is None:
         return
-    thread_title = _extract_snapshot_thread_title(snap_values, fallback=thread_id)
+    thread_title = _extract_snapshot_thread_title(snap_values, fallback=str(thread_id))
     async with ops_session_factory() as session, session.begin():
         owned = await upsert_chat_thread(
             session,
@@ -173,9 +177,11 @@ class ChatService:
         self,
         payload: ChatStreamRequest,
         *,
-        user_id: str,
+        user: CurrentUser,
     ) -> StreamingResponse:
-        thread_id = payload.thread_id or str(uuid.uuid4())
+        thread_uuid = payload.thread_id or new_uuidv7()
+        thread_id = str(thread_uuid)
+        user_id = str(user.id)
         thread_lock = self._runtime.require_thread_lock()
         graph = self._runtime.require_graph()
         obs = self._runtime.require_observability()
@@ -184,7 +190,7 @@ class ChatService:
         # 분산 락 획득 전에 단명 DB 세션으로 스레드 소유권을 먼저 검증한다.
         if payload.thread_id is not None:
             pre_snapshot = await get_thread_snapshot(graph, thread_id)
-            pre_thread_owner = await _fetch_thread_owner(ops_session_factory, thread_id)
+            pre_thread_owner = await _fetch_thread_owner(ops_session_factory, thread_uuid)
             assert_thread_ownership_if_known(
                 pre_snapshot,
                 pre_thread_owner,
@@ -200,13 +206,14 @@ class ChatService:
                 detail=f"Thread '{thread_id}' already has an active request.",
             )
 
-        turn_id = str(uuid.uuid4())
+        turn_uuid = new_uuidv7()
+        turn_id = str(turn_uuid)
         trace_id = resolve_chat_trace_id(obs)
         human_msg = HumanMessage(content=payload.message)
 
         try:
             locked_snapshot = await get_thread_snapshot(graph, thread_id)
-            locked_thread_owner = await _fetch_thread_owner(ops_session_factory, thread_id)
+            locked_thread_owner = await _fetch_thread_owner(ops_session_factory, thread_uuid)
             assert_thread_ownership_if_known(
                 locked_snapshot,
                 locked_thread_owner,
@@ -225,9 +232,9 @@ class ChatService:
 
             await _persist_user_turn(
                 ops_session_factory,
-                thread_id=thread_id,
-                turn_id=turn_id,
-                user_id=user_id,
+                thread_id=thread_uuid,
+                turn_id=turn_uuid,
+                user_id=user.id,
                 message=payload.message,
                 trace_id=trace_id,
             )
@@ -236,6 +243,9 @@ class ChatService:
                 runtime=self._runtime,
                 thread_id=thread_id,
                 user_id=user_id,
+                user_key=user.user_key,
+                emp_code=user.emp_code,
+                employment_status=user.employment_status,
                 lease=lease,
                 graph_input={"messages": [human_msg]},
                 span_name="chat_stream",
@@ -251,8 +261,11 @@ class ChatService:
         self,
         payload: ChatResumeRequest,
         *,
-        user_id: str,
+        user: CurrentUser,
     ) -> StreamingResponse:
+        thread_uuid = payload.thread_id
+        thread_id = str(thread_uuid)
+        user_id = str(user.id)
         thread_lock = self._runtime.require_thread_lock()
         graph = self._runtime.require_graph()
         obs = self._runtime.require_observability()
@@ -266,51 +279,51 @@ class ChatService:
             )
 
         # 존재 여부(404)나 상태 충돌(409)보다 소유권 거부(403)를 먼저 검증해 스레드 열거를 막는다.
-        pre_thread_owner = await _fetch_thread_owner(ops_session_factory, payload.thread_id)
+        pre_thread_owner = await _fetch_thread_owner(ops_session_factory, thread_uuid)
         if pre_thread_owner is not None and pre_thread_owner != user_id:
             raise ApiError(
                 status_code=status.HTTP_403_FORBIDDEN,
                 code="forbidden",
-                detail=f"Thread '{payload.thread_id}' belongs to another user.",
+                detail=f"Thread '{thread_id}' belongs to another user.",
             )
 
-        pre_snapshot = await get_thread_snapshot(graph, payload.thread_id)
+        pre_snapshot = await get_thread_snapshot(graph, thread_id)
         if not snapshot_exists(pre_snapshot):
             if pre_thread_owner is not None:
                 raise ApiError(
                     status_code=status.HTTP_409_CONFLICT,
                     code="hitl_state_conflict",
-                    detail=f"Thread '{payload.thread_id}' has no pending approval.",
+                    detail=f"Thread '{thread_id}' has no pending approval.",
                 )
             raise ApiError(
                 status_code=status.HTTP_404_NOT_FOUND,
                 code="not_found",
-                detail=f"Thread '{payload.thread_id}' was not found.",
+                detail=f"Thread '{thread_id}' was not found.",
             )
 
         assert_thread_ownership_if_known(
             pre_snapshot,
             pre_thread_owner,
-            thread_id=payload.thread_id,
+            thread_id=thread_id,
             user_id=user_id,
         )
 
-        lease = await thread_lock.try_acquire(payload.thread_id)
+        lease = await thread_lock.try_acquire(thread_id)
         if lease is None:
             raise ApiError(
                 status_code=status.HTTP_409_CONFLICT,
                 code="thread_locked",
-                detail=f"Thread '{payload.thread_id}' already has an active request.",
+                detail=f"Thread '{thread_id}' already has an active request.",
             )
 
         try:
             # 멀티 레플리카 중복 실행을 막기 위해 분산 락 안에서 소유권과 승인 대기 상태를 재검증한다.
-            locked_snapshot = await get_thread_snapshot(graph, payload.thread_id)
-            locked_thread_owner = await _fetch_thread_owner(ops_session_factory, payload.thread_id)
+            locked_snapshot = await get_thread_snapshot(graph, thread_id)
+            locked_thread_owner = await _fetch_thread_owner(ops_session_factory, thread_uuid)
             assert_thread_ownership_if_known(
                 locked_snapshot,
                 locked_thread_owner,
-                thread_id=payload.thread_id,
+                thread_id=thread_id,
                 user_id=user_id,
             )
 
@@ -319,7 +332,7 @@ class ChatService:
                 raise ApiError(
                     status_code=status.HTTP_409_CONFLICT,
                     code="hitl_state_conflict",
-                    detail=f"Thread '{payload.thread_id}' has no pending approval.",
+                    detail=f"Thread '{thread_id}' has no pending approval.",
                 )
 
             expected_approval_id = str(pending.get("approval_id") or "")
@@ -327,15 +340,15 @@ class ChatService:
                 raise ApiError(
                     status_code=status.HTTP_409_CONFLICT,
                     code="hitl_state_conflict",
-                    detail=f"Approval ID does not match the pending approval for thread '{payload.thread_id}'.",
+                    detail=f"Approval ID does not match the pending approval for thread '{thread_id}'.",
                 )
 
             snap_values = getattr(locked_snapshot, "values", None) or {}
             # INVARIANT: 409 상태 충돌 검증 통과 후에만 스레드 마스터를 보정해 무효 요청의 스레드 오염을 막는다.
             await _ensure_resume_thread(
                 ops_session_factory,
-                thread_id=payload.thread_id,
-                user_id=user_id,
+                thread_id=thread_uuid,
+                user_id=user.id,
                 snap_values=snap_values,
             )
 
@@ -344,14 +357,18 @@ class ChatService:
             raw_turn_id = str(snap_values.get("turn_id") or "").strip()
             if not raw_turn_id and ops_session_factory is not None:
                 async with ops_session_factory() as session:
-                    raw_turn_id = await get_latest_pending_turn_id(session, payload.thread_id) or ""
+                    pending_turn = await get_latest_pending_turn_id(session, thread_uuid)
+                    raw_turn_id = str(pending_turn) if pending_turn is not None else ""
             resume_turn_id = normalize_turn_uuid(raw_turn_id)
             trace_id = resolve_chat_trace_id(obs)
 
             return await create_sse_stream_response(
                 runtime=self._runtime,
-                thread_id=payload.thread_id,
+                thread_id=thread_id,
                 user_id=user_id,
+                user_key=user.user_key,
+                emp_code=user.emp_code,
+                employment_status=user.employment_status,
                 lease=lease,
                 graph_input=Command(
                     resume={
@@ -374,41 +391,44 @@ class ChatService:
     async def list_threads(
         self,
         *,
-        user_id: str,
+        user: CurrentUser,
         limit: int = DEFAULT_THREAD_LIST_LIMIT,
     ) -> ChatThreadListResponse:
         ops_session_factory = self._runtime.require_ops_session_factory()
         async with ops_session_factory() as session:
-            rows = await list_chat_threads(session, user_id=user_id, limit=limit)
+            rows = await list_chat_threads(session, user_id=user.id, limit=limit)
         items = [_to_chat_thread_item(row) for row in rows]
         return ChatThreadListResponse(items=items)
 
-    async def get_history(self, thread_id: str, *, user_id: str) -> ChatHistoryResponse:
+    async def get_history(self, thread_id: UUID, *, user: CurrentUser) -> ChatHistoryResponse:
         ops_session_factory = self._runtime.require_ops_session_factory()
         graph = self._runtime.require_graph()
+        thread_id_str = str(thread_id)
+        user_id = str(user.id)
 
         # langgraph_pool 스냅샷 조회 전에 스레드 소유자만 먼저 읽고 DB 세션을 반환한다.
         async with ops_session_factory() as session:
-            thread_owner = await get_chat_thread_owner(session, thread_id)
+            owner_uuid = await get_chat_thread_owner(session, thread_id)
+            thread_owner = str(owner_uuid) if owner_uuid is not None else None
 
-        snapshot = await get_thread_snapshot(graph, thread_id)
+        snapshot = await get_thread_snapshot(graph, thread_id_str)
         snap_exists = snapshot_exists(snapshot)
 
         if thread_owner is None and not snap_exists:
             raise ApiError(
                 status_code=status.HTTP_404_NOT_FOUND,
                 code="not_found",
-                detail=f"Thread '{thread_id}' was not found.",
+                detail=f"Thread '{thread_id_str}' was not found.",
             )
 
         assert_thread_ownership_if_known(
             snapshot,
             thread_owner,
-            thread_id=thread_id,
+            thread_id=thread_id_str,
             user_id=user_id,
         )
 
         async with ops_session_factory() as session:
             rows = await list_chat_history(session, thread_id)
         items = [_to_chat_history_item(row) for row in rows]
-        return ChatHistoryResponse(thread_id=thread_id, items=items)
+        return ChatHistoryResponse(thread_id=thread_id_str, items=items)

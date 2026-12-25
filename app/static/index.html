@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Ops Flow · 사내 운영 AI 콘솔</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2318181b'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-size='14' font-weight='700' fill='%23ffffff'%3Eai%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/css/tokens.css?v=13">
-  <link rel="stylesheet" href="/static/css/layout.css?v=14">
-  <link rel="stylesheet" href="/static/css/chat.css?v=13">
-  <link rel="stylesheet" href="/static/css/crud.css?v=13">
-  <link rel="stylesheet" href="/static/css/sync.css?v=13">
+  <link rel="stylesheet" href="/static/css/tokens.css?v=15">
+  <link rel="stylesheet" href="/static/css/layout.css?v=15">
+  <link rel="stylesheet" href="/static/css/chat.css?v=15">
+  <link rel="stylesheet" href="/static/css/crud.css?v=15">
+  <link rel="stylesheet" href="/static/css/sync.css?v=15">
 </head>
 <body>
   <a href="#main-stage" class="skip-link">본문으로 건너뛰기</a>
@@ -222,41 +222,36 @@
         </div>
 
         <div class="topbar-right">
-          <button id="admin-auth-trigger" type="button" class="auth-pill-btn" data-active="false" aria-label="관리자 쓰기 권한 설정">
-            <svg id="admin-auth-lock-icon" class="icon icon-xs" aria-hidden="true"><use href="#ico-lock"></use></svg>
-            <span id="admin-auth-dot" class="dot dot-ok" aria-hidden="true" hidden></span>
-            <span id="admin-auth-label">읽기 전용</span>
-          </button>
-
-          <button id="profile-trigger-btn" type="button" class="profile-trigger-btn" popovertarget="profile-popover" aria-label="직원 프로필 전환">
+          <button id="profile-trigger-btn" type="button" class="profile-trigger-btn" popovertarget="profile-popover" aria-label="사용자 계정 전환">
             <span id="profile-avatar" class="avatar-circle" aria-hidden="true">기</span>
             <span id="profile-name" class="profile-trigger-name">기본 사용자</span>
             <span id="profile-dept" class="profile-trigger-dept" hidden></span>
+            <span id="profile-role-badge" class="role-badge" hidden></span>
             <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-chevron-down"></use></svg>
           </button>
         </div>
       </header>
 
-      <!-- Native Popover: Employee Profile Switcher -->
-      <div id="profile-popover" popover="auto" class="profile-popover" aria-label="직원 프로필 선택">
+      <!-- Native Popover: User Account Switcher -->
+      <div id="profile-popover" popover="auto" class="profile-popover" aria-label="사용자 계정 선택">
         <div class="popover-head">
-          <span class="popover-title">직원 프로필 전환</span>
-          <span class="popover-sub">채팅과 연차 조회에 적용할 직원을 선택하세요.</span>
+          <span class="popover-title">사용자 계정 전환</span>
+          <span class="popover-sub">채팅과 운영 작업에 적용할 사용자 계정을 선택하세요.</span>
         </div>
         <div id="profile-list" class="profile-list"></div>
         <details id="profile-custom-details" class="profile-custom-box">
           <summary>
             <svg class="icon icon-xs" aria-hidden="true"><use href="#ico-chevron"></use></svg>
-            <span>사번 직접 입력</span>
+            <span>사용자 키 입력</span>
           </summary>
           <form id="profile-custom-form" class="profile-custom-form" novalidate>
-            <label for="profile-custom-input" class="visually-hidden">사번 직접 입력</label>
+            <label for="profile-custom-input" class="visually-hidden">사용자 키 입력</label>
             <input
               id="profile-custom-input"
               name="custom_user_id"
               type="text"
               maxlength="64"
-              placeholder="사번 입력"
+              placeholder="사용자 키 입력"
               autocomplete="off"
               autocorrect="off"
               autocapitalize="none"
@@ -264,6 +259,7 @@
             >
             <button type="submit" class="btn btn-primary btn-xs">적용</button>
           </form>
+          <p id="profile-custom-error" class="dialog-error profile-custom-error" role="alert" hidden></p>
         </details>
       </div>
 
@@ -385,7 +381,6 @@
                 <table class="hairline-table">
                   <thead>
                     <tr>
-                      <th scope="col">번호</th>
                       <th scope="col">제목</th>
                       <th scope="col">분류</th>
                       <th scope="col">부서</th>
@@ -393,7 +388,7 @@
                     </tr>
                   </thead>
                   <tbody id="posts-tbody">
-                    <tr><td colspan="5" class="empty-cell">목록을 불러오는 중…</td></tr>
+                    <tr><td colspan="4" class="empty-cell">목록을 불러오는 중…</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -476,7 +471,9 @@
 
                     <div class="field">
                       <label for="post-dept-input">작성 부서</label>
-                      <input id="post-dept-input" name="department" type="text" value="" maxlength="64" required placeholder="예: 총무팀">
+                      <select id="post-dept-input" name="dept_code" required>
+                        <option value="" disabled selected>부서를 선택하세요</option>
+                      </select>
                     </div>
                   </div>
 
@@ -813,61 +810,7 @@
     </div>
   </div>
 
-  <!-- Native Admin Auth Modal Dialog -->
-  <dialog id="admin-auth-dialog" closedby="any" aria-labelledby="admin-auth-title">
-    <div class="dialog-head">
-      <h2 id="admin-auth-title">관리자 권한 인증</h2>
-      <button id="admin-dialog-close-btn" type="button" class="icon-action-btn" aria-label="닫기">
-        <svg class="icon icon-sm" aria-hidden="true"><use href="#ico-x"></use></svg>
-      </button>
-    </div>
-    <form id="admin-auth-form" novalidate>
-      <div class="dialog-body">
-        <p id="admin-auth-desc">게시글과 사내 규정을 작성하거나 수정·삭제하려면 관리자 키가 필요합니다.</p>
-        <div class="dialog-field">
-          <label for="admin-key-input">관리자 키</label>
-          <div class="key-input-row">
-            <input
-              id="admin-key-input"
-              name="admin_key"
-              type="password"
-              value=""
-              placeholder="관리자 키 입력"
-              autocomplete="off"
-              autocorrect="off"
-              autocapitalize="none"
-              spellcheck="false"
-              autofocus
-            >
-            <button
-              id="toggle-admin-key-btn"
-              type="button"
-              class="btn btn-secondary btn-icon-sm"
-              aria-pressed="false"
-              aria-label="관리자 키 표시"
-              title="키 표시/숨김"
-            >
-              <svg id="toggle-admin-key-icon" class="icon icon-sm" aria-hidden="true"><use href="#ico-eye"></use></svg>
-            </button>
-          </div>
-        </div>
-        <label class="dialog-check-label">
-          <input id="admin-key-persist" type="checkbox">
-          <span>이 탭을 닫을 때까지 인증 유지</span>
-        </label>
-        <div id="admin-auth-error" class="dialog-error" role="alert" hidden></div>
-      </div>
-      <div class="dialog-foot">
-        <button id="clear-admin-key-btn" type="button" class="btn btn-danger-outline" hidden>권한 해제</button>
-        <div class="dialog-foot-right">
-          <button id="admin-auth-cancel-btn" type="button" class="btn btn-secondary">취소</button>
-          <button id="admin-auth-submit-btn" type="submit" class="btn btn-primary">적용</button>
-        </div>
-      </div>
-    </form>
-  </dialog>
-
-  <!-- Native Destructive / Guard Confirmation Dialog (With Optional Inline Admin Key) -->
+  <!-- Native Destructive / Guard Confirmation Dialog -->
   <dialog id="confirm-dialog" aria-labelledby="confirm-dialog-title">
     <div class="dialog-head">
       <h2 id="confirm-dialog-title">작업 확인</h2>
@@ -876,28 +819,6 @@
       <div class="dialog-body">
         <p id="confirm-dialog-message"></p>
         <p id="confirm-dialog-sub" class="dialog-sub"></p>
-
-        <div id="confirm-key-section" class="dialog-field" hidden>
-          <label for="confirm-key-input">관리자 키</label>
-          <div class="key-input-row">
-            <input
-              id="confirm-key-input"
-              name="confirm_admin_key"
-              type="password"
-              value=""
-              placeholder="관리자 키 입력"
-              autocomplete="off"
-              autocorrect="off"
-              autocapitalize="none"
-              spellcheck="false"
-            >
-          </div>
-          <label class="dialog-check-label">
-            <input id="confirm-key-persist" type="checkbox">
-            <span>이 탭을 닫을 때까지 인증 유지</span>
-          </label>
-        </div>
-
         <div id="confirm-dialog-error" class="dialog-error" role="alert" hidden></div>
       </div>
       <div class="dialog-foot">
@@ -909,6 +830,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="/static/js/main.js?v=14"></script>
+  <script type="module" src="/static/js/main.js?v=15"></script>
 </body>
 </html>

@@ -55,3 +55,23 @@ export async function extractApiError(response) {
   err.detail = detail;
   return err;
 }
+
+export async function fetchUsersDirectory(userId = "") {
+  const response = await fetch("/api/v1/users", {
+    headers: buildUserHeaders(userId),
+  });
+  if (!response.ok) {
+    throw await extractApiError(response);
+  }
+  return response.json();
+}
+
+export async function fetchDepartments(userId = "") {
+  const response = await fetch("/api/v1/departments", {
+    headers: buildUserHeaders(userId),
+  });
+  if (!response.ok) {
+    throw await extractApiError(response);
+  }
+  return response.json();
+}

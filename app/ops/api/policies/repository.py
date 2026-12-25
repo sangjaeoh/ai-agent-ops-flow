@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
+from uuid import UUID
 
-from sqlalchemy import func, insert, select, text, update
+from sqlalchemy import and_, func, insert, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ops.api.policies.models import PolicyDoc
+from app.ops.api.policies.models import Policy, PolicyRevision
 
 logger = logging.getLogger(__name__)
 
@@ -16,71 +18,160 @@ DEFAULT_LIST_LIMIT = 500
 
 
 @dataclass(frozen=True, slots=True)
-class DeactivatedPolicyRow:
-    id: int
+class ActivePolicyRow:
+    id: UUID
+    revision_id: UUID
+    doc_code: str
+    title: str
     version: int
+    content_md: str
+    effective_date: date
+    is_active: bool
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class LockedPolicyRow:
+    id: UUID
+    latest_version: int
+    current_version: int | None
 
 
 async def fetch_active_policies(
     session: AsyncSession,
     *,
     limit: int = DEFAULT_LIST_LIMIT,
-) -> list[PolicyDoc]:
+) -> list[ActivePolicyRow]:
     capped_limit = max(1, limit)
-    stmt = select(PolicyDoc).where(PolicyDoc.is_active.is_(True)).order_by(PolicyDoc.doc_code.asc()).limit(capped_limit)
-    rows = list((await session.execute(stmt)).scalars().all())
+    stmt = (
+        select(
+            Policy.id,
+            PolicyRevision.id.label("revision_id"),
+            Policy.doc_code,
+            PolicyRevision.title,
+            PolicyRevision.version,
+            PolicyRevision.content_md,
+            PolicyRevision.effective_date,
+            PolicyRevision.created_at,
+        )
+        .join(
+            PolicyRevision,
+            and_(
+                PolicyRevision.policy_id == Policy.id,
+                PolicyRevision.version == Policy.current_version,
+            ),
+        )
+        .where(Policy.current_version.is_not(None))
+        .order_by(Policy.doc_code.asc())
+        .limit(capped_limit)
+    )
+    rows = (await session.execute(stmt)).all()
     if len(rows) >= capped_limit:
         logger.warning(
             "활성 규정 목록 조회가 안전 상한(%d건)에 도달함",
             capped_limit,
             extra={"event": "policies_list_limit_reached", "limit": capped_limit},
         )
-    return rows
-
-
-async def acquire_policy_doc_lock(session: AsyncSession, doc_code: str) -> None:
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(hashtext('policy_docs:' || :doc_code))"),
-        {"doc_code": doc_code},
-    )
-
-
-async def get_max_policy_version(session: AsyncSession, doc_code: str) -> int:
-    max_version = (
-        await session.execute(
-            select(func.coalesce(func.max(PolicyDoc.version), 0)).where(PolicyDoc.doc_code == doc_code)
+    return [
+        ActivePolicyRow(
+            id=row.id,
+            revision_id=row.revision_id,
+            doc_code=str(row.doc_code),
+            title=str(row.title),
+            version=int(row.version),
+            content_md=str(row.content_md),
+            effective_date=row.effective_date,
+            is_active=True,
+            created_at=row.created_at,
         )
-    ).scalar_one()
-    return int(max_version)
+        for row in rows
+    ]
 
 
-async def deactivate_active_policies(session: AsyncSession, doc_code: str) -> None:
-    await session.execute(
-        update(PolicyDoc).where(PolicyDoc.doc_code == doc_code, PolicyDoc.is_active.is_(True)).values(is_active=False)
+async def lock_policy_by_code(session: AsyncSession, doc_code: str) -> LockedPolicyRow | None:
+    row = (
+        await session.execute(
+            select(Policy.id, Policy.latest_version, Policy.current_version)
+            .where(Policy.doc_code == doc_code)
+            .with_for_update()
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    return LockedPolicyRow(
+        id=row.id,
+        latest_version=int(row.latest_version),
+        current_version=int(row.current_version) if row.current_version is not None else None,
     )
 
 
-async def insert_policy_doc(
+async def try_insert_initial_policy(
     session: AsyncSession,
     *,
+    policy_id: UUID,
     doc_code: str,
-    title: str,
+    actor_user_id: UUID,
+) -> UUID | None:
+    # WHY: 동시 최초 생성 시 SAVEPOINT 없이 투기적 삽입 경합 패자를 0건 반환으로 판정해 409를 돌려준다.
+    stmt = (
+        pg_insert(Policy)
+        .values(
+            id=policy_id,
+            doc_code=doc_code,
+            latest_version=1,
+            current_version=1,
+            created_by_user_id=actor_user_id,
+            updated_by_user_id=actor_user_id,
+        )
+        .on_conflict_do_nothing(index_elements=[Policy.doc_code])
+        .returning(Policy.id)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def advance_policy_version(
+    session: AsyncSession,
+    *,
+    policy_id: UUID,
+    next_version: int,
+    actor_user_id: UUID,
+) -> None:
+    await session.execute(
+        update(Policy)
+        .where(Policy.id == policy_id)
+        .values(
+            latest_version=next_version,
+            current_version=next_version,
+            updated_by_user_id=actor_user_id,
+            updated_at=func.now(),
+        )
+    )
+
+
+async def insert_policy_revision(
+    session: AsyncSession,
+    *,
+    revision_id: UUID,
+    policy_id: UUID,
     version: int,
+    title: str,
     content_md: str,
     effective_date: date,
-) -> PolicyDoc:
+    actor_user_id: UUID,
+) -> PolicyRevision:
     inserted = (
         await session.execute(
-            insert(PolicyDoc)
+            insert(PolicyRevision)
             .values(
-                doc_code=doc_code,
-                title=title,
+                id=revision_id,
+                policy_id=policy_id,
                 version=version,
+                title=title,
                 content_md=content_md,
                 effective_date=effective_date,
-                is_active=True,
+                created_by_user_id=actor_user_id,
             )
-            .returning(PolicyDoc)
+            .returning(PolicyRevision)
         )
     ).scalar_one_or_none()
     if inserted is None:
@@ -88,18 +179,18 @@ async def insert_policy_doc(
     return inserted
 
 
-async def deactivate_active_policy_returning(
+async def deactivate_policy_header(
     session: AsyncSession,
-    doc_code: str,
-) -> DeactivatedPolicyRow | None:
-    deactivated = (
-        await session.execute(
-            update(PolicyDoc)
-            .where(PolicyDoc.doc_code == doc_code, PolicyDoc.is_active.is_(True))
-            .values(is_active=False)
-            .returning(PolicyDoc.id, PolicyDoc.version)
+    *,
+    policy_id: UUID,
+    actor_user_id: UUID,
+) -> None:
+    await session.execute(
+        update(Policy)
+        .where(Policy.id == policy_id)
+        .values(
+            current_version=None,
+            updated_by_user_id=actor_user_id,
+            updated_at=func.now(),
         )
-    ).one_or_none()
-    if deactivated is None:
-        return None
-    return DeactivatedPolicyRow(id=int(deactivated.id), version=int(deactivated.version))
+    )

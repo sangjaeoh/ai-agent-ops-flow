@@ -8,9 +8,12 @@ import subprocess
 import threading
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import httpx
 import psycopg
@@ -23,12 +26,13 @@ from app.ops.api.infra.llm import ModelRouter
 from app.ops.api.infra.mcp_client import McpClient
 from app.ops.api.main import create_app
 from app.ops.common.config import OpsSettings
+from app.shared.contracts.ids import new_uuidv7
 from mcp_server.tools.external import (
     get_kr_holidays_and_workdays_impl,
     send_team_webhook_impl,
 )
 from tests.helpers import ScriptedChatModel, parse_sse_events
-from tests.integration.helpers import get_free_port
+from tests.integration.helpers import get_free_port, seed_department, seed_employee, seed_user
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 MCP_PYTHON = ROOT_DIR / "mcp_server" / ".venv" / "bin" / "python"
@@ -172,7 +176,59 @@ def live_test_mcp_server(
                 proc.stderr.close()
 
 
-async def _seed_ops_fixtures(ops_dsn: str) -> None:
+async def _seed_ops_fixtures(ops_dsn: str) -> dict[str, UUID]:
+    dept_backend = await seed_department(ops_dsn, dept_code="BACKEND", name="백엔드팀")
+    dept_ga = await seed_department(ops_dsn, dept_code="GA", name="총무팀")
+    dept_infra = await seed_department(ops_dsn, dept_code="INFRA", name="인프라팀")
+
+    emp1 = await seed_employee(
+        ops_dsn,
+        emp_code="EMP-001",
+        name="김민수",
+        department_id=dept_backend,
+        role_title="시니어 백엔드 엔지니어",
+        employment_status="ACTIVE",
+        remaining_leave_days=Decimal("12.5"),
+        monthly_expense_limit=500_000,
+        monthly_expense_used=180_000,
+    )
+    emp2 = await seed_employee(
+        ops_dsn,
+        emp_code="EMP-002",
+        name="이서연",
+        department_id=dept_ga,
+        role_title="오퍼레이션 매니저",
+        employment_status="ACTIVE",
+        remaining_leave_days=Decimal("9.0"),
+        monthly_expense_limit=800_000,
+        monthly_expense_used=320_000,
+    )
+    emp_term = await seed_employee(
+        ops_dsn,
+        emp_code="EMP-TERM",
+        name="박퇴사",
+        department_id=dept_backend,
+        role_title="전 엔지니어",
+        employment_status="TERMINATED",
+        remaining_leave_days=Decimal("0.0"),
+        monthly_expense_limit=500_000,
+        monthly_expense_used=0,
+    )
+
+    user1 = await seed_user(ops_dsn, user_key="EMP-001", display_name="김민수", employee_id=emp1, actor_role="MEMBER")
+    user2 = await seed_user(ops_dsn, user_key="EMP-002", display_name="이서연", employee_id=emp2, actor_role="OPERATOR")
+    user_console = await seed_user(
+        ops_dsn, user_key="ops-console", display_name="운영 콘솔", employee_id=None, actor_role="OPERATOR"
+    )
+    user_term = await seed_user(
+        ops_dsn, user_key="EMP-TERM", display_name="박퇴사", employee_id=emp_term, actor_role="MEMBER"
+    )
+    user_tie = await seed_user(
+        ops_dsn, user_key="EMP-TIE", display_name="타이브레이크", employee_id=None, actor_role="MEMBER"
+    )
+
+    pol_exp = new_uuidv7()
+    pol_leave = new_uuidv7()
     async with (
         await psycopg.AsyncConnection.connect(ops_dsn, autocommit=False, prepare_threshold=None) as conn,
         conn.transaction(),
@@ -180,33 +236,72 @@ async def _seed_ops_fixtures(ops_dsn: str) -> None:
     ):
         await cur.execute(
             """
-            INSERT INTO ops.employees (
-                emp_code, name, department, role_title,
-                remaining_leave_days, monthly_expense_limit, monthly_expense_used
+            INSERT INTO ops.board_posts (
+                id, title, content, category, department_id, deleted_at,
+                created_by_user_id, updated_by_user_id
             )
             VALUES
-                ('EMP-001', '김민수', '백엔드팀', '시니어 백엔드 엔지니어', 12.5, 500000, 180000),
-                ('EMP-002', '이서연', '총무팀', '오퍼레이션 매니저', 9.0, 800000, 320000)
-            """
+                (%s, '12월 연말 회식비 예외 안내', '1인당 8만원 예외', 'NOTICE', %s, NULL, %s, %s),
+                (%s, '보안 점검 공지', '점검 예정', 'OPS', %s, NULL, %s, %s),
+                (%s, '삭제된 비밀 게시글', '노출 금지', 'NOTICE', %s, NOW(), %s, %s)
+            """,
+            (
+                new_uuidv7(),
+                dept_ga,
+                user_console,
+                user_console,
+                new_uuidv7(),
+                dept_infra,
+                user_console,
+                user_console,
+                new_uuidv7(),
+                dept_ga,
+                user_console,
+                user_console,
+            ),
         )
         await cur.execute(
             """
-            INSERT INTO ops.board_posts (seed_key, title, content, category, department, is_deleted)
+            INSERT INTO ops.policies (
+                id, doc_code, latest_version, current_version,
+                created_by_user_id, updated_by_user_id
+            )
             VALUES
-                ('p1', '12월 연말 회식비 예외 안내', '1인당 8만원 예외', 'NOTICE', '총무팀', FALSE),
-                ('p2', '보안 점검 공지', '점검 예정', 'OPS', '인프라팀', FALSE),
-                ('p3', '삭제된 비밀 게시글', '노출 금지', 'NOTICE', '총무팀', TRUE)
-            """
+                (%s, 'POL-EXPENSE', 2, 2, %s, %s),
+                (%s, 'POL-LEAVE', 1, 1, %s, %s)
+            """,
+            (pol_exp, user_console, user_console, pol_leave, user_console, user_console),
         )
         await cur.execute(
             """
-            INSERT INTO ops.policy_docs (doc_code, title, version, content_md, effective_date, is_active)
+            INSERT INTO ops.policy_revisions (
+                id, policy_id, version, title, content_md, effective_date, created_by_user_id
+            )
             VALUES
-                ('POL-EXPENSE', '사내 경비 규정 v2', 2, '# v2', '2026-12-01', TRUE),
-                ('POL-EXPENSE', '사내 경비 규정 v1', 1, '# v1', '2025-01-01', FALSE),
-                ('POL-LEAVE', '사내 휴가 규정', 1, '# leave', '2026-01-01', TRUE)
-            """
+                (%s, %s, 1, '사내 경비 규정 v1', '# v1', '2025-01-01', %s),
+                (%s, %s, 2, '사내 경비 규정 v2', '# v2', '2026-12-01', %s),
+                (%s, %s, 1, '사내 휴가 규정', '# leave', '2026-01-01', %s)
+            """,
+            (
+                new_uuidv7(),
+                pol_exp,
+                user_console,
+                new_uuidv7(),
+                pol_exp,
+                user_console,
+                new_uuidv7(),
+                pol_leave,
+                user_console,
+            ),
         )
+
+    return {
+        "user1": user1,
+        "user2": user2,
+        "user_console": user_console,
+        "user_term": user_term,
+        "user_tie": user_tie,
+    }
 
 
 @pytest.mark.asyncio
@@ -263,7 +358,7 @@ async def test_mcp_readonly_views_3_tools_and_base_table_42501_isolation(
 ) -> None:
     await _seed_ops_fixtures(migrated_test_db)
 
-    # 1. Verify MCP client discovers and calls all 3 RDB VIEW tools cleanly
+    # 1. Verify MCP client discovers and calls all 3 RDB VIEW tools cleanly (ACTIVE allowlist excludes EMP-TERM)
     mcp_client = McpClient(
         server_url=live_test_mcp_server["mcp_url"],
         api_token=live_test_mcp_server["token"],
@@ -287,6 +382,10 @@ async def test_mcp_readonly_views_3_tools_and_base_table_42501_isolation(
         assert emp_data["remaining_leave_days"] == 12.5
         assert emp_data["remaining_expense_budget"] == 320000
 
+        term_raw = await by_name["get_employee_profile"].ainvoke({"emp_code": "EMP-TERM"})
+        term_data = json.loads(term_raw[0]["text"])
+        assert term_data["found"] is False
+
         stats_raw = await by_name["get_board_stats"].ainvoke({"days": 30})
         stats_data = json.loads(stats_raw[0]["text"])
         assert stats_data["total_posts"] == 2
@@ -304,7 +403,14 @@ async def test_mcp_readonly_views_3_tools_and_base_table_42501_isolation(
 
     # 2. Direct base table queries via mcp_readonly MUST fail with SQLSTATE 42501
     async with await psycopg.AsyncConnection.connect(mcp_readonly_test_dsn, prepare_threshold=None) as conn:
-        for table in ("ops.employees", "ops.board_posts", "ops.policy_docs"):
+        for table in (
+            "ops.departments",
+            "ops.employees",
+            "ops.users",
+            "ops.board_posts",
+            "ops.policies",
+            "ops.policy_revisions",
+        ):
             with pytest.raises(pg_errors.InsufficientPrivilege) as exc_info:
                 async with conn.cursor() as cur:
                     await cur.execute(f"SELECT 1 FROM {table} LIMIT 1")
@@ -316,7 +422,6 @@ async def test_mcp_readonly_views_3_tools_and_base_table_42501_isolation(
 async def test_holiday_fallback_local_json_deduplication_and_out_of_range_warning(
     live_test_mcp_server: dict[str, str],
 ) -> None:
-    # 1. Over live MCP (where NAGER_API_BASE_URL points to closed port -> local JSON fallback)
     mcp_client = McpClient(
         server_url=live_test_mcp_server["mcp_url"],
         api_token=live_test_mcp_server["token"],
@@ -326,18 +431,16 @@ async def test_holiday_fallback_local_json_deduplication_and_out_of_range_warnin
         tools = await mcp_client.load_tools()
         holiday_tool = {t.name: t for t in tools}["get_kr_holidays_and_workdays"]
 
-        # 2026-03-01 (Sun, 삼일절) + 2026-03-02 (Mon, 대체공휴일) + 2026-03-03 (Tue, workday)
         res_raw = await holiday_tool.ainvoke({"start_date": "2026-02-28", "end_date": "2026-03-04"})
         data = json.loads(res_raw[0]["text"])
         assert data["source"] == "local_fallback"
-        assert data["total_days"] == 5  # Sat 2/28, Sun 3/1, Mon 3/2, Tue 3/3, Wed 3/4
+        assert data["total_days"] == 5
         assert data["weekend_days"] == 2
-        assert data["workdays"] == 2  # Tue 3/3 and Wed 3/4 (Sun 3/1 not double-counted!)
+        assert data["workdays"] == 2
         assert data["warning"] is None
     finally:
         await mcp_client.aclose()
 
-    # 2. Direct impl test with timeout mock + out-of-range year (2029) -> warning populated
     def _timeout_transport(_request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("simulated Nager.Date timeout")
 
@@ -351,7 +454,6 @@ async def test_holiday_fallback_local_json_deduplication_and_out_of_range_warnin
     assert out_range["warning"] is not None
     assert "2029" in out_range["warning"]
 
-    # 3. Cross-year partial_fallback (2026 succeeds via Nager.Date, 2027 fails -> local JSON fallback)
     def _partial_transport(request: httpx.Request) -> httpx.Response:
         if "/2026/KR" in str(request.url):
             return httpx.Response(200, json=[{"date": "2026-12-25", "localName": "기독탄신일"}])
@@ -366,7 +468,7 @@ async def test_holiday_fallback_local_json_deduplication_and_out_of_range_warnin
     assert cross["source"] == "partial_fallback"
     assert cross["total_days"] == 6
     assert cross["weekend_days"] == 2
-    assert cross["workdays"] == 3  # 12/30(Wed), 12/31(Thu), 1/4(Mon); 1/1(Fri) holiday + 1/2-3 weekend
+    assert cross["workdays"] == 3
     assert cross["warning"] is None
 
 
@@ -377,7 +479,6 @@ async def test_webhook_allowlist_ssrf_guard_mock_mode_redirect_block_and_idempot
 ) -> None:
     webhook_recorder.clear()
 
-    # 1. Unregistered channel_key MUST be rejected (SSRF protection)
     with pytest.raises(ValueError, match="not allowed"):
         await send_team_webhook_impl(
             channel_key="http://169.254.169.254/latest/meta-data",
@@ -387,7 +488,6 @@ async def test_webhook_allowlist_ssrf_guard_mock_mode_redirect_block_and_idempot
             webhook_channels={"general_affairs": "", "ops_alert": ""},
         )
 
-    # 2. Redirecting webhook MUST be blocked (follow_redirects=False)
     redirect_res = await send_team_webhook_impl(
         channel_key="ops_alert",
         title="Redirect Test",
@@ -399,7 +499,6 @@ async def test_webhook_allowlist_ssrf_guard_mock_mode_redirect_block_and_idempot
     assert redirect_res["error_code"] == "FAILED_NO_RETRY"
     assert webhook_recorder.received == []
 
-    # 3. Over MCP: empty URL -> mock_sent; configured URL -> POST with X-Idempotency-Key
     mcp_client = McpClient(
         server_url=live_test_mcp_server["mcp_url"],
         api_token=live_test_mcp_server["token"],
@@ -450,7 +549,7 @@ async def test_hitl_approve_reject_idor_403_and_conflict_409_e2e_with_postgres_s
     webhook_recorder.clear()
 
     long_tc_id = "call_webhook__thought__" + ("z" * 80)
-    thread_approve = "thread-e2e-approve"
+    thread_approve = str(new_uuidv7())
     expected_aid_approve = f"{thread_approve}:{hashlib.sha256(long_tc_id.encode('utf-8')).hexdigest()[:16]}"
 
     main_model = ScriptedChatModel(
@@ -488,6 +587,22 @@ async def test_hitl_approve_reject_idor_403_and_conflict_409_e2e_with_postgres_s
                 ],
             ),
             AIMessage(content="요청하신 알림 발송을 취소했습니다."),
+            # Thread 3 (Orphan checkpoint without ops.chat_threads row)
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "call_webhook_orphan",
+                        "name": "send_team_webhook",
+                        "args": {
+                            "channel_key": "ops_alert",
+                            "title": "고아 체크포인트 알림",
+                            "message": "거절로 복구 검증",
+                        },
+                    }
+                ],
+            ),
+            AIMessage(content="고아 체크포인트 복구 후 알림을 취소했습니다."),
         ]
     )
 
@@ -511,10 +626,10 @@ async def test_hitl_approve_reject_idor_403_and_conflict_409_e2e_with_postgres_s
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            # 1. Start stream -> Read tool runs (server injects EMP-001), pauses at approval_required
+            # 1. Start stream with UPPERCASE unhyphenated UUID -> normalized to lowercase hyphenated
             resp_stream = await client.post(
                 "/api/v1/chat/stream",
-                json={"thread_id": thread_approve, "message": "내 연차 확인하고 알림 보내줘"},
+                json={"thread_id": UUID(thread_approve).hex.upper(), "message": "내 연차 확인하고 알림 보내줘"},
                 headers={"X-User-Id": "EMP-001"},
             )
             assert resp_stream.status_code == 200
@@ -525,9 +640,8 @@ async def test_hitl_approve_reject_idor_403_and_conflict_409_e2e_with_postgres_s
             assert approval_events[0]["approval_id"] == expected_aid_approve
             assert approval_events[0]["tool_name"] == "send_team_webhook"
             assert not any(name == "done" for name, _ in events_1)
-            assert webhook_recorder.received == []  # No side effect before approval!
+            assert webhook_recorder.received == []
 
-            # Verify EMP-001 (NOT spoofed EMP-002) was queried in turn_messages checkpoint!
             snap = await app.state.runtime.graph.aget_state({"configurable": {"thread_id": thread_approve}})
             emp_tool_msgs = [
                 str(m.content)
@@ -567,14 +681,21 @@ async def test_hitl_approve_reject_idor_403_and_conflict_409_e2e_with_postgres_s
             assert idor_resume.status_code == 403
             assert idor_resume.json()["code"] == "forbidden"
 
-            # 4. Unknown thread_id on /resume -> 404 not_found
+            # 4. Unknown UUID thread_id on /resume -> 404 not_found; non-UUID -> 422
             missing_resume = await client.post(
                 "/api/v1/chat/resume",
-                json={"thread_id": "non-existent-thread", "approval_id": "x:1234", "decision": "approve"},
+                json={"thread_id": str(new_uuidv7()), "approval_id": "x:1234", "decision": "approve"},
                 headers={"X-User-Id": "EMP-001"},
             )
             assert missing_resume.status_code == 404
             assert missing_resume.json()["code"] == "not_found"
+
+            invalid_uuid_resume = await client.post(
+                "/api/v1/chat/resume",
+                json={"thread_id": "not-a-uuid", "approval_id": "x:1234", "decision": "approve"},
+                headers={"X-User-Id": "EMP-001"},
+            )
+            assert invalid_uuid_resume.status_code == 422
 
             # 5. Mismatched approval_id -> 409 hitl_state_conflict
             wrong_aid = await client.post(
@@ -609,7 +730,7 @@ async def test_hitl_approve_reject_idor_403_and_conflict_409_e2e_with_postgres_s
             assert len(webhook_recorder.received) == 1
             assert webhook_recorder.received[0]["headers"]["x-idempotency-key"] == expected_aid_approve
 
-            # 7. Duplicate resume after completion -> 409 hitl_state_conflict (no duplicate webhook!)
+            # 7. Duplicate resume after completion -> 409 hitl_state_conflict
             dup_resume = await client.post(
                 "/api/v1/chat/resume",
                 json={
@@ -623,8 +744,8 @@ async def test_hitl_approve_reject_idor_403_and_conflict_409_e2e_with_postgres_s
             assert dup_resume.json()["code"] == "hitl_state_conflict"
             assert len(webhook_recorder.received) == 1
 
-            # 8. Reject flow -> Webhook count stays 1 (0 new calls), stop_reason == "hitl_rejected"
-            thread_reject = "thread-e2e-reject"
+            # 8. Reject flow -> Webhook count stays 1, stop_reason == "hitl_rejected"
+            thread_reject = str(new_uuidv7())
             expected_aid_reject = make_approval_id(thread_reject, "call_webhook_reject")
             resp_r1 = await client.post(
                 "/api/v1/chat/stream",
@@ -650,7 +771,73 @@ async def test_hitl_approve_reject_idor_403_and_conflict_409_e2e_with_postgres_s
             r2_done = [data for name, data in parse_sse_events(resp_r2.text) if name == "done"]
             assert len(r2_done) == 1
             assert r2_done[0]["stop_reason"] == "hitl_rejected"
-            assert len(webhook_recorder.received) == 1  # Still 1; rejected webhook NEVER fired!
+            assert len(webhook_recorder.received) == 1
+
+            # 9. Orphan ops.checkpoints resume path (no ops.chat_threads row):
+            #    IDOR -> 403, wrong approval_id -> 409 without creating thread, valid resume -> restores thread & audit log
+            thread_orphan = str(new_uuidv7())
+            expected_aid_orphan = make_approval_id(thread_orphan, "call_webhook_orphan")
+            resp_o1 = await client.post(
+                "/api/v1/chat/stream",
+                json={"thread_id": thread_orphan, "message": "고아 체크포인트 스레드 제목"},
+                headers={"X-User-Id": "EMP-001"},
+            )
+            assert resp_o1.status_code == 200
+            assert any(name == "approval_required" for name, _ in parse_sse_events(resp_o1.text))
+
+            async with (
+                await psycopg.AsyncConnection.connect(
+                    migrated_test_db, autocommit=False, prepare_threshold=None
+                ) as conn,
+                conn.transaction(),
+                conn.cursor() as cur,
+            ):
+                await cur.execute("DELETE FROM ops.chat_audit_logs WHERE thread_id = %s", (UUID(thread_orphan),))
+                await cur.execute("DELETE FROM ops.chat_threads WHERE id = %s", (UUID(thread_orphan),))
+
+            orphan_idor = await client.post(
+                "/api/v1/chat/resume",
+                json={"thread_id": thread_orphan, "approval_id": expected_aid_orphan, "decision": "reject"},
+                headers={"X-User-Id": "EMP-002"},
+            )
+            assert orphan_idor.status_code == 403
+            assert orphan_idor.json()["code"] == "forbidden"
+
+            orphan_wrong = await client.post(
+                "/api/v1/chat/resume",
+                json={"thread_id": thread_orphan, "approval_id": f"{thread_orphan}:0000", "decision": "reject"},
+                headers={"X-User-Id": "EMP-001"},
+            )
+            assert orphan_wrong.status_code == 409
+            assert orphan_wrong.json()["code"] == "hitl_state_conflict"
+
+            async with (
+                await psycopg.AsyncConnection.connect(migrated_test_db, prepare_threshold=None) as conn,
+                conn.cursor() as cur,
+            ):
+                await cur.execute("SELECT COUNT(*) FROM ops.chat_threads WHERE id = %s", (UUID(thread_orphan),))
+                assert (await cur.fetchone())[0] == 0
+
+            orphan_ok = await client.post(
+                "/api/v1/chat/resume",
+                json={"thread_id": thread_orphan, "approval_id": expected_aid_orphan, "decision": "reject"},
+                headers={"X-User-Id": "EMP-001"},
+            )
+            assert orphan_ok.status_code == 200
+            o_done = [data for name, data in parse_sse_events(orphan_ok.text) if name == "done"]
+            assert len(o_done) == 1 and o_done[0]["stop_reason"] == "hitl_rejected"
+
+            async with (
+                await psycopg.AsyncConnection.connect(migrated_test_db, prepare_threshold=None) as conn,
+                conn.cursor() as cur,
+            ):
+                await cur.execute("SELECT title FROM ops.chat_threads WHERE id = %s", (UUID(thread_orphan),))
+                assert await cur.fetchone() == ("고아 체크포인트 스레드 제목",)
+                await cur.execute(
+                    "SELECT role FROM ops.chat_audit_logs WHERE thread_id = %s",
+                    (UUID(thread_orphan),),
+                )
+                assert await cur.fetchall() == [("assistant",)]
 
 
 @pytest.mark.asyncio
@@ -662,7 +849,6 @@ async def test_mcp_ready_503_zero_prepared_statements_and_views_information_sche
     """Verify mcp-server /ready 503 when DB engine uninitialized, pg_prepared_statements==0, and views.py parity."""
     del migrated_test_db
 
-    # 1. Verify /ready returns 503 + Retry-After: 5 with sanitized reason (no DSN/host leak) inside mcp_server/.venv
     ready_503_script = (
         "import asyncio, httpx\n"
         "from mcp_server.core.database import check_mcp_engine_health, create_mcp_engine\n"
@@ -698,7 +884,6 @@ async def test_mcp_ready_503_zero_prepared_statements_and_views_information_sche
     )
     assert proc_503.returncode == 0, f"/ready 503 probe failed:\n{proc_503.stdout}\n{proc_503.stderr}"
 
-    # 2. Verify mcp_server SQLAlchemy engine produces 0 PostgreSQL prepared statements after 6 parameterized queries
     prep_script = (
         "import asyncio, os\n"
         "from sqlalchemy import text\n"
@@ -729,12 +914,14 @@ async def test_mcp_ready_503_zero_prepared_statements_and_views_information_sche
     )
     assert proc_prep.returncode == 0, f"mcp prepared_statements probe failed:\n{proc_prep.stdout}\n{proc_prep.stderr}"
 
-    # 3. Guard against schema drift for Alembic-excluded mcp_server/core/views.py VIEW 3종
     from sqlalchemy import BigInteger, Date, DateTime, Integer, Numeric, String
+    from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 
     from mcp_server.core.views import ops_views_metadata
 
     def _udt_for_col(col_type: object) -> str:
+        if isinstance(col_type, PG_UUID):
+            return "uuid"
         if isinstance(col_type, BigInteger):
             return "int8"
         if isinstance(col_type, Integer):
@@ -772,14 +959,16 @@ async def test_mcp_ready_503_zero_prepared_statements_and_views_information_sche
 
 
 @pytest.mark.asyncio
-async def test_chat_threads_api_ordering_isolation_title_preservation_and_orphan_recovery(
+async def test_chat_threads_api_ordering_isolation_title_preservation_fk_23503_and_history_tiebreak(
     migrated_test_db: str,
     clean_redis_test_db: str,
     webhook_recorder: _WebhookRecorder,
     live_test_mcp_server: dict[str, str],
 ) -> None:
-    """Verify GET /api/v1/chat/threads ordering, IDOR isolation, title preservation, orphan audit blocking, and 409 non-pollution."""
-    await _seed_ops_fixtures(migrated_test_db)
+    """Verify GET /api/v1/chat/threads ordering, IDOR isolation, title preservation, UUID normalization,
+    fk_chat_audit_logs_thread_id (23503), and list_chat_history recent-500 + role tiebreak.
+    """
+    seeded = await _seed_ops_fixtures(migrated_test_db)
     webhook_recorder.clear()
 
     main_model = ScriptedChatModel(
@@ -788,22 +977,6 @@ async def test_chat_threads_api_ordering_isolation_title_preservation_and_orphan
             AIMessage(content="두 번째 답변"),
             AIMessage(content="타인 답변"),
             AIMessage(content="후속 턴 답변"),
-            AIMessage(content="고아 스트림 복구 답변"),
-            AIMessage(
-                content="",
-                tool_calls=[
-                    {
-                        "id": "call_orphan_resume_webhook",
-                        "name": "send_team_webhook",
-                        "args": {
-                            "channel_key": "general_affairs",
-                            "title": "고아 재개 테스트",
-                            "message": "롤링 배포 보정 검증",
-                        },
-                    }
-                ],
-            ),
-            AIMessage(content="고아 재개 승인 완료"),
         ]
     )
 
@@ -824,23 +997,28 @@ async def test_chat_threads_api_ordering_isolation_title_preservation_and_orphan
         open_redis=True,
     )
 
+    thread_a = str(new_uuidv7())
+    thread_b = str(new_uuidv7())
+    thread_c = str(new_uuidv7())
+
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            # 1. Create two threads for EMP-001 and one thread for EMP-002
+            # 1. Create two threads for EMP-001 (one using uppercase UUID) and one for EMP-002
             resp_a = await client.post(
                 "/api/v1/chat/stream",
-                json={"thread_id": "thread-a", "message": "  첫번째   대화\n제목  "},
+                json={"thread_id": thread_a.upper(), "message": "  첫번째   대화\n제목  "},
                 headers={"X-User-Id": "EMP-001"},
             )
             assert resp_a.status_code == 200
-            assert any(name == "done" for name, _ in parse_sse_events(resp_a.text))
+            done_a = [d for n, d in parse_sse_events(resp_a.text) if n == "done"]
+            assert done_a and done_a[0]["thread_id"] == thread_a
 
             await asyncio.sleep(0.02)
 
             resp_b = await client.post(
                 "/api/v1/chat/stream",
-                json={"thread_id": "thread-b", "message": "두번째 대화 제목"},
+                json={"thread_id": thread_b, "message": "두번째 대화 제목"},
                 headers={"X-User-Id": "EMP-001"},
             )
             assert resp_b.status_code == 200
@@ -848,7 +1026,7 @@ async def test_chat_threads_api_ordering_isolation_title_preservation_and_orphan
 
             resp_c = await client.post(
                 "/api/v1/chat/stream",
-                json={"thread_id": "thread-c", "message": "타인 사용자 대화"},
+                json={"thread_id": thread_c, "message": "타인 사용자 대화"},
                 headers={"X-User-Id": "EMP-002"},
             )
             assert resp_c.status_code == 200
@@ -858,22 +1036,22 @@ async def test_chat_threads_api_ordering_isolation_title_preservation_and_orphan
             list_emp1 = await client.get("/api/v1/chat/threads", headers={"X-User-Id": "EMP-001"})
             assert list_emp1.status_code == 200
             emp1_items = list_emp1.json()["items"]
-            assert [item["thread_id"] for item in emp1_items] == ["thread-b", "thread-a"]
+            assert [item["thread_id"] for item in emp1_items] == [thread_b, thread_a]
             assert emp1_items[1]["title"] == "첫번째 대화 제목"
 
             list_emp1_limit1 = await client.get("/api/v1/chat/threads?limit=1", headers={"X-User-Id": "EMP-001"})
             assert list_emp1_limit1.status_code == 200
-            assert [item["thread_id"] for item in list_emp1_limit1.json()["items"]] == ["thread-b"]
+            assert [item["thread_id"] for item in list_emp1_limit1.json()["items"]] == [thread_b]
 
             list_emp2 = await client.get("/api/v1/chat/threads", headers={"X-User-Id": "EMP-002"})
             assert list_emp2.status_code == 200
-            assert [item["thread_id"] for item in list_emp2.json()["items"]] == ["thread-c"]
+            assert [item["thread_id"] for item in list_emp2.json()["items"]] == [thread_c]
 
-            # 3. Follow-up turn on older thread-a preserves original title and bumps updated_at to top
+            # 3. Follow-up turn on older thread_a (using unhyphenated uppercase UUID) preserves title and bumps updated_at
             await asyncio.sleep(0.02)
             resp_a2 = await client.post(
                 "/api/v1/chat/stream",
-                json={"thread_id": "thread-a", "message": "후속 질문으로 제목이 바뀌면 안 됨"},
+                json={"thread_id": UUID(thread_a).hex.upper(), "message": "후속 질문으로 제목이 바뀌면 안 됨"},
                 headers={"X-User-Id": "EMP-001"},
             )
             assert resp_a2.status_code == 200
@@ -882,21 +1060,50 @@ async def test_chat_threads_api_ordering_isolation_title_preservation_and_orphan
             list_after_followup = await client.get("/api/v1/chat/threads", headers={"X-User-Id": "EMP-001"})
             assert list_after_followup.status_code == 200
             followup_items = list_after_followup.json()["items"]
-            assert [item["thread_id"] for item in followup_items] == ["thread-a", "thread-b"]
+            assert [item["thread_id"] for item in followup_items] == [thread_a, thread_b]
             assert followup_items[0]["title"] == "첫번째 대화 제목"
 
-            # 4. IDOR on thread-a is blocked with 403
-            idor_hist = await client.get("/api/v1/chat/history/thread-a", headers={"X-User-Id": "EMP-002"})
+            # 4. IDOR on thread_a is blocked with 403; history normalizes uppercase UUID and omits route
+            idor_hist = await client.get(f"/api/v1/chat/history/{thread_a}", headers={"X-User-Id": "EMP-002"})
             assert idor_hist.status_code == 403
             idor_stream = await client.post(
                 "/api/v1/chat/stream",
-                json={"thread_id": "thread-a", "message": "침입"},
+                json={"thread_id": thread_a, "message": "침입"},
                 headers={"X-User-Id": "EMP-002"},
             )
             assert idor_stream.status_code == 403
 
-            # 5. Orphan audit log (no row in ops.chat_threads): blocks other user (403) and repairs on owner /stream
-            orphan_stream_tid = "thread-orphan-stream"
+            own_hist = await client.get(
+                f"/api/v1/chat/history/{UUID(thread_a).hex.upper()}",
+                headers={"X-User-Id": "EMP-001"},
+            )
+            assert own_hist.status_code == 200
+            hist_body = own_hist.json()
+            assert hist_body["thread_id"] == thread_a
+            assert len(hist_body["items"]) == 4
+            assert all("route" not in item for item in hist_body["items"])
+
+            # 5. fk_chat_audit_logs_thread_id blocks orphan audit log inserts (SQLSTATE 23503)
+            async with await psycopg.AsyncConnection.connect(
+                migrated_test_db, autocommit=False, prepare_threshold=None
+            ) as conn:
+                with pytest.raises(pg_errors.ForeignKeyViolation) as fk_exc:
+                    async with conn.transaction(), conn.cursor() as cur:
+                        await cur.execute(
+                            """
+                            INSERT INTO ops.chat_audit_logs (id, thread_id, turn_id, user_id, role, content)
+                            VALUES (%s, %s, %s, %s, 'user', '고아 로그 금지')
+                            """,
+                            (new_uuidv7(), new_uuidv7(), new_uuidv7(), seeded["user1"]),
+                        )
+                assert fk_exc.value.sqlstate == "23503"
+
+            # 6. Same-millisecond tiebreak in list_chat_history: user before assistant even if assistant id < user id
+            tie_thread_id = new_uuidv7()
+            same_ts = datetime(2026, 12, 24, 15, 0, tzinfo=UTC)
+            turn_1 = new_uuidv7()
+            assistant_id_smaller = new_uuidv7()
+            user_id_larger = new_uuidv7()
             async with (
                 await psycopg.AsyncConnection.connect(
                     migrated_test_db, autocommit=False, prepare_threshold=None
@@ -906,100 +1113,34 @@ async def test_chat_threads_api_ordering_isolation_title_preservation_and_orphan
             ):
                 await cur.execute(
                     """
-                    INSERT INTO ops.chat_audit_logs (thread_id, turn_id, user_id, role, content)
-                    VALUES (%s, 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'EMP-001', 'user', '고아 로그 원본 질문')
+                    INSERT INTO ops.chat_threads (id, user_id, title, created_at, updated_at)
+                    VALUES (%s, %s, '동일 밀리초 타이브레이크', %s, %s)
                     """,
-                    (orphan_stream_tid,),
+                    (tie_thread_id, seeded["user1"], same_ts, same_ts),
                 )
-
-            orphan_idor = await client.post(
-                "/api/v1/chat/stream",
-                json={"thread_id": orphan_stream_tid, "message": "타인 선점 시도"},
-                headers={"X-User-Id": "EMP-002"},
-            )
-            assert orphan_idor.status_code == 403
-
-            orphan_hist_idor = await client.get(
-                f"/api/v1/chat/history/{orphan_stream_tid}",
-                headers={"X-User-Id": "EMP-002"},
-            )
-            assert orphan_hist_idor.status_code == 403
-
-            orphan_owner_stream = await client.post(
-                "/api/v1/chat/stream",
-                json={"thread_id": orphan_stream_tid, "message": "본인 복구 후속 질문"},
-                headers={"X-User-Id": "EMP-001"},
-            )
-            assert orphan_owner_stream.status_code == 200
-            assert any(name == "done" for name, _ in parse_sse_events(orphan_owner_stream.text))
-
-            # 6. Orphan audit log + HITL checkpoint: 409 must NOT create chat_threads row; valid /resume repairs row
-            orphan_hitl_tid = "thread-orphan-hitl"
-            expected_aid = make_approval_id(orphan_hitl_tid, "call_orphan_resume_webhook")
-            hitl_start = await client.post(
-                "/api/v1/chat/stream",
-                json={"thread_id": orphan_hitl_tid, "message": "  고아 HITL   원본 질문  "},
-                headers={"X-User-Id": "EMP-001"},
-            )
-            assert hitl_start.status_code == 200
-            assert any(name == "approval_required" for name, _ in parse_sse_events(hitl_start.text))
-
-            # Remove master row to simulate rolling deploy where only audit logs + checkpoints exist
-            async with (
-                await psycopg.AsyncConnection.connect(
-                    migrated_test_db, autocommit=False, prepare_threshold=None
-                ) as conn,
-                conn.transaction(),
-                conn.cursor() as cur,
-            ):
-                await cur.execute("DELETE FROM ops.chat_threads WHERE thread_id = %s", (orphan_hitl_tid,))
-
-            # Other user blocked with 403
-            hitl_idor = await client.post(
-                "/api/v1/chat/resume",
-                json={"thread_id": orphan_hitl_tid, "approval_id": expected_aid, "decision": "approve"},
-                headers={"X-User-Id": "EMP-002"},
-            )
-            assert hitl_idor.status_code == 403
-
-            # Wrong approval_id -> 409 AND ops.chat_threads MUST stay absent (no 409 thread pollution)
-            hitl_409 = await client.post(
-                "/api/v1/chat/resume",
-                json={
-                    "thread_id": orphan_hitl_tid,
-                    "approval_id": f"{orphan_hitl_tid}:0000000000000000",
-                    "decision": "approve",
-                },
-                headers={"X-User-Id": "EMP-001"},
-            )
-            assert hitl_409.status_code == 409
-            async with (
-                await psycopg.AsyncConnection.connect(migrated_test_db, prepare_threshold=None) as conn,
-                conn.cursor() as cur,
-            ):
-                await cur.execute("SELECT count(*) FROM ops.chat_threads WHERE thread_id = %s", (orphan_hitl_tid,))
-                assert (await cur.fetchone())[0] == 0
-
-            # Valid /resume -> repairs ops.chat_threads with checkpoint's normalized first user message + completes done
-            hitl_ok = await client.post(
-                "/api/v1/chat/resume",
-                json={"thread_id": orphan_hitl_tid, "approval_id": expected_aid, "decision": "approve"},
-                headers={"X-User-Id": "EMP-001"},
-            )
-            assert hitl_ok.status_code == 200
-            assert any(name == "done" for name, _ in parse_sse_events(hitl_ok.text))
-
-            final_list = await client.get("/api/v1/chat/threads", headers={"X-User-Id": "EMP-001"})
-            assert final_list.status_code == 200
-            final_items = final_list.json()["items"]
-            assert final_items[0]["thread_id"] == orphan_hitl_tid
-            assert final_items[0]["title"] == "고아 HITL 원본 질문"
-            assert {item["thread_id"] for item in final_items} == {
-                "thread-a",
-                "thread-b",
-                orphan_stream_tid,
-                orphan_hitl_tid,
-            }
+                await cur.execute(
+                    """
+                    INSERT INTO ops.chat_audit_logs (id, thread_id, turn_id, user_id, role, content, created_at)
+                    VALUES
+                        (%s, %s, %s, %s, 'assistant', '먼저 삽입된 답변', %s),
+                        (%s, %s, %s, %s, 'user', '나중 ID 질문', %s)
+                    """,
+                    (
+                        assistant_id_smaller,
+                        tie_thread_id,
+                        turn_1,
+                        seeded["user1"],
+                        same_ts,
+                        user_id_larger,
+                        tie_thread_id,
+                        turn_1,
+                        seeded["user1"],
+                        same_ts,
+                    ),
+                )
+            tie_hist = await client.get(f"/api/v1/chat/history/{tie_thread_id}", headers={"X-User-Id": "EMP-001"})
+            assert tie_hist.status_code == 200
+            assert [it["role"] for it in tie_hist.json()["items"]] == ["user", "assistant"]
 
 
 @pytest.mark.asyncio
@@ -1007,21 +1148,24 @@ async def test_chat_threads_repository_atomic_ownership_monotonic_tiebreak_and_s
     migrated_test_db: str,
 ) -> None:
     """Verify real Postgres SQL for upsert conflict->False, GREATEST monotonic update, equal-timestamp tiebreak, and touch->False rollback."""
-    from datetime import UTC, datetime, timedelta
-
     from app.ops.api.chat.repository import list_chat_threads, touch_chat_thread, upsert_chat_thread
     from app.ops.api.chat.sse import _persist_assistant_audit_log
     from app.shared.db.sqlalchemy import create_async_pg_engine, create_session_factory
 
+    seeded = await _seed_ops_fixtures(migrated_test_db)
+    u1, u2, u_tie = seeded["user1"], seeded["user2"], seeded["user_tie"]
+
     engine = create_async_pg_engine(migrated_test_db, pool_size=2, max_overflow=0)
     session_factory = create_session_factory(engine)
+    th_atomic = new_uuidv7()
+    th_missing = new_uuidv7()
     try:
         # 1. Atomic ownership conflict on real Postgres ON CONFLICT ... WHERE user_id = EXCLUDED.user_id
         async with session_factory() as session, session.begin():
             created = await upsert_chat_thread(
                 session,
-                thread_id="th-atomic",
-                user_id="EMP-001",
+                thread_id=th_atomic,
+                user_id=u1,
                 title="원본 소유자 제목",
             )
             assert created is True
@@ -1029,8 +1173,8 @@ async def test_chat_threads_repository_atomic_ownership_monotonic_tiebreak_and_s
         async with session_factory() as session, session.begin():
             hijacked = await upsert_chat_thread(
                 session,
-                thread_id="th-atomic",
-                user_id="EMP-002",
+                thread_id=th_atomic,
+                user_id=u2,
                 title="타인 덮어쓰기 시도",
             )
             assert hijacked is False
@@ -1043,55 +1187,58 @@ async def test_chat_threads_repository_atomic_ownership_monotonic_tiebreak_and_s
             conn.cursor() as cur,
         ):
             await cur.execute(
-                "UPDATE ops.chat_threads SET updated_at = %s WHERE thread_id = 'th-atomic'",
-                (future_ts,),
+                "UPDATE ops.chat_threads SET updated_at = %s WHERE id = %s",
+                (future_ts, th_atomic),
             )
 
         async with session_factory() as session, session.begin():
             still_owned = await upsert_chat_thread(
                 session,
-                thread_id="th-atomic",
-                user_id="EMP-001",
+                thread_id=th_atomic,
+                user_id=u1,
                 title="새 제목으로 바뀌면 안 됨",
             )
             assert still_owned is True
 
         async with session_factory() as session:
-            rows = await list_chat_threads(session, user_id="EMP-001", limit=10)
+            rows = await list_chat_threads(session, user_id=u1, limit=10)
             assert len(rows) == 1
             assert rows[0].title == "원본 소유자 제목"
             assert rows[0].updated_at == future_ts
 
-        # 3. Equal-timestamp deterministic tie-break: thread_id DESC
+        # 3. Equal-timestamp deterministic tie-break: id DESC
         tied_ts = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
+        tid_1 = new_uuidv7()
+        tid_2 = new_uuidv7()
+        tid_3 = new_uuidv7()
         async with (
             await psycopg.AsyncConnection.connect(migrated_test_db, autocommit=False, prepare_threshold=None) as conn,
             conn.transaction(),
             conn.cursor() as cur,
         ):
-            for tid in ("th-tie-a", "th-tie-c", "th-tie-b"):
+            for tid in (tid_1, tid_3, tid_2):
                 await cur.execute(
                     """
-                    INSERT INTO ops.chat_threads (thread_id, user_id, title, created_at, updated_at)
-                    VALUES (%s, 'EMP-TIE', %s, %s, %s)
+                    INSERT INTO ops.chat_threads (id, user_id, title, created_at, updated_at)
+                    VALUES (%s, %s, %s, %s, %s)
                     """,
-                    (tid, f"title-{tid}", tied_ts, tied_ts),
+                    (tid, u_tie, f"title-{tid}", tied_ts, tied_ts),
                 )
 
         async with session_factory() as session:
-            tied_rows = await list_chat_threads(session, user_id="EMP-TIE", limit=10)
-            assert [row.thread_id for row in tied_rows] == ["th-tie-c", "th-tie-b", "th-tie-a"]
+            tied_rows = await list_chat_threads(session, user_id=u_tie, limit=10)
+            assert [row.id for row in tied_rows] == [tid_3, tid_2, tid_1]
 
         # 4. touch_chat_thread returns False on missing/wrong owner and _persist_assistant_audit_log fails closed with 0 audit rows
         async with session_factory() as session, session.begin():
-            assert await touch_chat_thread(session, thread_id="th-missing", user_id="EMP-001") is False
-            assert await touch_chat_thread(session, thread_id="th-atomic", user_id="EMP-002") is False
+            assert await touch_chat_thread(session, thread_id=th_missing, user_id=u1) is False
+            assert await touch_chat_thread(session, thread_id=th_atomic, user_id=u2) is False
 
         err_frame_missing = await _persist_assistant_audit_log(
             session_factory,
-            thread_id="th-missing",
-            turn_id="11111111-1111-1111-1111-111111111111",
-            user_id="EMP-001",
+            thread_id=str(th_missing),
+            turn_id=str(new_uuidv7()),
+            user_id=str(u1),
             content="기록되면 안 됨",
             trace_id="a" * 32,
             sources_json=[],
@@ -1104,9 +1251,9 @@ async def test_chat_threads_repository_atomic_ownership_monotonic_tiebreak_and_s
 
         err_frame_wrong_owner = await _persist_assistant_audit_log(
             session_factory,
-            thread_id="th-atomic",
-            turn_id="22222222-2222-2222-2222-222222222222",
-            user_id="EMP-002",
+            thread_id=str(th_atomic),
+            turn_id=str(new_uuidv7()),
+            user_id=str(u2),
             content="타인 기록되면 안 됨",
             trace_id="b" * 32,
             sources_json=[],
@@ -1121,7 +1268,10 @@ async def test_chat_threads_repository_atomic_ownership_monotonic_tiebreak_and_s
             await psycopg.AsyncConnection.connect(migrated_test_db, prepare_threshold=None) as conn,
             conn.cursor() as cur,
         ):
-            await cur.execute("SELECT count(*) FROM ops.chat_audit_logs WHERE thread_id IN ('th-missing', 'th-atomic')")
+            await cur.execute(
+                "SELECT count(*) FROM ops.chat_audit_logs WHERE thread_id IN (%s, %s)",
+                (th_missing, th_atomic),
+            )
             assert (await cur.fetchone())[0] == 0
     finally:
         await engine.dispose()

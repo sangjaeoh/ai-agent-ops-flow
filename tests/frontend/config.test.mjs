@@ -4,23 +4,34 @@ import test from "node:test";
 import { buildUserHeaders, formatHttpErrorDetail } from "../../app/static/js/api.js";
 import {
   APP_VERSION,
-  DEFAULT_DEPARTMENT,
+  DEFAULT_DEPT_CODE,
   MAX_PAYLOAD_BYTES,
   MAX_RECENT_THREADS,
   POLL_INTERVAL_MS,
   THREAD_TITLE_MAX_CHARS,
   estimateEventEnvelopeBytes,
+  isValidUuid,
   normalizeThreadTitle,
   utf8ByteLength,
 } from "../../app/static/js/config.js";
 
 test("centralized config constants match expected v0.1.0 defaults", () => {
   assert.equal(APP_VERSION, "v0.1.0");
-  assert.equal(DEFAULT_DEPARTMENT, "총무팀");
+  assert.equal(DEFAULT_DEPT_CODE, "GA");
   assert.equal(MAX_PAYLOAD_BYTES, 204_800);
   assert.equal(POLL_INTERVAL_MS, 5000);
   assert.equal(THREAD_TITLE_MAX_CHARS, 120);
   assert.equal(MAX_RECENT_THREADS, 20);
+});
+
+test("isValidUuid validates canonical and compact UUIDs while rejecting arbitrary strings", () => {
+  assert.equal(isValidUuid("019b76da-a800-7000-8000-000000000001"), true);
+  assert.equal(isValidUuid("019B76DA-A800-7000-8000-000000000001"), true);
+  assert.equal(isValidUuid("019b76daa80070008000000000000001"), true);
+  assert.equal(isValidUuid("not-a-uuid"), false);
+  assert.equal(isValidUuid("thread-123"), false);
+  assert.equal(isValidUuid(""), false);
+  assert.equal(isValidUuid(null), false);
 });
 
 test("normalizeThreadTitle collapses whitespace and truncates cleanly at 120 chars", () => {
@@ -43,11 +54,15 @@ test("estimateEventEnvelopeBytes accounts for KnowledgeSyncEvent JSON envelope o
     sourceType: "BOARD_POST",
     title: "공지 제목",
     body,
-    department: DEFAULT_DEPARTMENT,
+    deptCode: DEFAULT_DEPT_CODE,
+    departmentName: "총무팀",
     category: "NOTICE",
   });
 
-  assert.ok(envelopeBytes > rawBodyBytes + 250, `Expected JSON envelope overhead > 250B, got ${envelopeBytes - rawBodyBytes}`);
+  assert.ok(
+    envelopeBytes > rawBodyBytes + 250,
+    `Expected JSON envelope overhead > 250B, got ${envelopeBytes - rawBodyBytes}`
+  );
 
   // A body right under MAX_PAYLOAD_BYTES (204,800) should exceed MAX_PAYLOAD_BYTES once wrapped in envelope
   const nearLimitBody = "a".repeat(MAX_PAYLOAD_BYTES - 100);

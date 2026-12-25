@@ -2,8 +2,9 @@
   {
     "emp_code": "EMP-001",
     "name": "김민수",
-    "department": "백엔드팀",
+    "dept_code": "BACKEND",
     "role_title": "시니어 백엔드 엔지니어",
+    "employment_status": "ACTIVE",
     "remaining_leave_days": 12.5,
     "monthly_expense_limit": 500000,
     "monthly_expense_used": 180000
@@ -11,8 +12,9 @@
   {
     "emp_code": "EMP-002",
     "name": "이서연",
-    "department": "총무팀",
+    "dept_code": "GA",
     "role_title": "오퍼레이션 매니저",
+    "employment_status": "ACTIVE",
     "remaining_leave_days": 9.0,
     "monthly_expense_limit": 800000,
     "monthly_expense_used": 320000
@@ -20,8 +22,9 @@
   {
     "emp_code": "EMP-003",
     "name": "박지훈",
-    "department": "프론트엔드팀",
+    "dept_code": "FRONTEND",
     "role_title": "프론트엔드 엔지니어",
+    "employment_status": "ACTIVE",
     "remaining_leave_days": 7.5,
     "monthly_expense_limit": 400000,
     "monthly_expense_used": 125000
@@ -29,8 +32,9 @@
   {
     "emp_code": "EMP-004",
     "name": "최유진",
-    "department": "데이터팀",
+    "dept_code": "DATA",
     "role_title": "ML 엔지니어",
+    "employment_status": "ACTIVE",
     "remaining_leave_days": 15.0,
     "monthly_expense_limit": 600000,
     "monthly_expense_used": 210000
@@ -38,8 +42,9 @@
   {
     "emp_code": "EMP-005",
     "name": "정현우",
-    "department": "인프라팀",
+    "dept_code": "INFRA",
     "role_title": "SRE 리드",
+    "employment_status": "ACTIVE",
     "remaining_leave_days": 6.0,
     "monthly_expense_limit": 600000,
     "monthly_expense_used": 450000
@@ -47,8 +52,9 @@
   {
     "emp_code": "EMP-006",
     "name": "강하은",
-    "department": "보안팀",
+    "dept_code": "SECURITY",
     "role_title": "정보보안 담당자",
+    "employment_status": "ACTIVE",
     "remaining_leave_days": 11.0,
     "monthly_expense_limit": 500000,
     "monthly_expense_used": 95000
@@ -56,8 +62,9 @@
   {
     "emp_code": "EMP-007",
     "name": "윤도윤",
-    "department": "HR팀",
+    "dept_code": "HR",
     "role_title": "피플 파트너",
+    "employment_status": "ACTIVE",
     "remaining_leave_days": 14.0,
     "monthly_expense_limit": 500000,
     "monthly_expense_used": 150000
@@ -65,8 +72,9 @@
   {
     "emp_code": "EMP-008",
     "name": "임수빈",
-    "department": "제품기획팀",
+    "dept_code": "PRODUCT",
     "role_title": "프로덕트 매니저",
+    "employment_status": "ACTIVE",
     "remaining_leave_days": 4.5,
     "monthly_expense_limit": 500000,
     "monthly_expense_used": 380000
@@ -74,8 +82,9 @@
   {
     "emp_code": "EMP-009",
     "name": "한재원",
-    "department": "디자인팀",
+    "dept_code": "DESIGN",
     "role_title": "프로덕트 디자이너",
+    "employment_status": "ACTIVE",
     "remaining_leave_days": 10.0,
     "monthly_expense_limit": 400000,
     "monthly_expense_used": 60000
@@ -83,8 +92,9 @@
   {
     "emp_code": "EMP-010",
     "name": "송지아",
-    "department": "QA팀",
+    "dept_code": "QA",
     "role_title": "QA 리드",
+    "employment_status": "ACTIVE",
     "remaining_leave_days": 8.0,
     "monthly_expense_limit": 450000,
     "monthly_expense_used": 140000

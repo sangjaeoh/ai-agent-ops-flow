@@ -1,16 +1,20 @@
-import { initAdminAuthDialog } from "./components/admin-auth-dialog.js";
+import { fetchDepartments, fetchUsersDirectory } from "./api.js";
 import {
   getSelectedUserId,
   initProfileSwitcher,
   setProfileSwitcherDisabled,
+  setProfileSwitcherError,
+  syncProfileTriggerUi,
 } from "./components/profile-switcher.js";
-import { APP_VERSION, VIEW_TITLES } from "./config.js";
+import { APP_VERSION, VIEW_TITLES, formatActorRoleLabel } from "./config.js";
 import { installLightDismissFallback } from "./dom.js";
 import { state } from "./state.js";
 import {
   confirmLeavePendingHitl,
+  formatChatHttpError,
   initChatView,
   loadChatThreads,
+  notifyChatAuthError,
   resetChatStage,
   updateCharCounter,
   updateThreadDisplay,
@@ -20,12 +24,14 @@ import {
   fetchPolicies,
   initPoliciesView,
   selectPolicyByCode,
+  syncPoliciesWriteAccess,
 } from "./views/policies.js";
 import {
   confirmDiscardPostsDraft,
   fetchPosts,
   initPostsView,
   selectPostById,
+  syncPostsDirectoryAndAccess,
 } from "./views/posts.js";
 import {
   initSyncView,
@@ -158,13 +164,13 @@ async function switchView(viewName, { skipGuard = false } = {}) {
 }
 
 function resolveDocumentTitle(sourceType, sourceKey) {
+  const keyStr = String(sourceKey || "");
   if (sourceType === "POLICY_DOC") {
-    const found = state.policies.find((p) => p.doc_code === sourceKey);
+    const found = state.policies.find((p) => p.doc_code === keyStr);
     return found ? found.title : "";
   }
   if (sourceType === "BOARD_POST") {
-    const idNum = Number(sourceKey);
-    const found = state.posts.find((p) => p.id === idNum);
+    const found = state.posts.find((p) => String(p.id) === keyStr);
     return found ? found.title : "";
   }
   return "";
@@ -179,8 +185,38 @@ async function openDocumentReference(sourceType, key, fallbackTitle = "") {
   } else if (sourceType === "BOARD_POST") {
     await switchView("posts");
     if (state.activeView === "posts") {
-      await selectPostById(Number(key), fallbackTitle);
+      await selectPostById(String(key || ""), fallbackTitle);
     }
+  }
+}
+
+async function loadDirectoryBootstrap(requestedUserId = "", { initial = false } = {}) {
+  try {
+    const [usersPayload, departmentsPayload] = await Promise.all([
+      fetchUsersDirectory(requestedUserId),
+      fetchDepartments(requestedUserId),
+    ]);
+    state.currentUser = usersPayload?.current_user || null;
+    state.switchingEnabled = Boolean(usersPayload?.switching_enabled);
+    state.users = Array.isArray(usersPayload?.items) ? usersPayload.items : [];
+    state.departments = Array.isArray(departmentsPayload) ? departmentsPayload : [];
+    state.selectedUserId = requestedUserId || state.currentUser?.user_key || "";
+
+    syncProfileTriggerUi();
+    syncPostsDirectoryAndAccess();
+    syncPoliciesWriteAccess();
+    return { ok: true, user: state.currentUser };
+  } catch (err) {
+    if (initial) {
+      state.currentUser = null;
+      state.switchingEnabled = true;
+      state.users = [];
+      state.departments = [];
+      syncProfileTriggerUi();
+      syncPostsDirectoryAndAccess();
+      syncPoliciesWriteAccess();
+    }
+    return { ok: false, error: err };
   }
 }
 
@@ -200,32 +236,47 @@ mobileHistoryBtn.addEventListener("click", () => {
   mobileHistoryBtn.setAttribute("aria-expanded", String(next === "history"));
 });
 
+async function bootstrapInitialDirectory() {
+  const res = await loadDirectoryBootstrap("", { initial: true });
+  if (res.ok) {
+    void loadChatThreads();
+  } else if (res.error) {
+    notifyChatAuthError(res.error);
+  }
+}
+
 function init() {
   if (brandVerEl) {
     brandVerEl.textContent = APP_VERSION;
   }
 
   installLightDismissFallback(document);
-  initAdminAuthDialog();
 
   initProfileSwitcher({
-    onSelectUser: async (nextUserId, emp) => {
+    onSelectUser: async (nextUserId) => {
       if (state.isStreaming) {
         return false;
       }
-      const ok = await confirmLeavePendingHitl("프로필을 바꿀까요?");
+      const ok = await confirmLeavePendingHitl("사용자 계정을 바꿀까요?");
       if (!ok) {
         return false;
       }
-      state.selectedUserId = nextUserId;
-      state.selectedEmployee = emp;
+      const res = await loadDirectoryBootstrap(nextUserId);
+      if (!res.ok) {
+        setProfileSwitcherError(formatChatHttpError(res.error, nextUserId));
+        notifyChatAuthError(res.error, nextUserId);
+        return false;
+      }
+      setProfileSwitcherError("");
+      const user = res.user;
+      const roleText = user?.actor_role ? formatActorRoleLabel(user.actor_role) : "";
+      const deptText = user?.department_name || (user && !user.has_employee_profile ? "직원 미연결" : "");
+      const metaSummary = [deptText, roleText].filter(Boolean).join(" · ");
       resetChatStage({
         focusComposer: false,
-        statusText: emp
-          ? `${emp.name}(${emp.department}) 프로필로 전환했습니다`
-          : nextUserId
-            ? `${nextUserId} 프로필로 전환했습니다`
-            : "기본 사용자로 전환했습니다",
+        statusText: user
+          ? `${user.display_name}${metaSummary ? ` (${metaSummary})` : ""} 계정으로 전환했습니다`
+          : `${nextUserId} 계정으로 전환했습니다`,
       });
       void loadChatThreads();
       return true;
@@ -241,13 +292,14 @@ function init() {
       }
     },
     onStreamingChange: (streaming) => {
-      setProfileSwitcherDisabled(streaming, "답변을 생성하는 중에는 프로필을 바꿀 수 없습니다.");
+      setProfileSwitcherDisabled(streaming, "답변을 생성하는 중에는 계정을 바꿀 수 없습니다.");
     },
     onCloseMobileDrawer: closeMobileDrawer,
     onHeaderUpdate: syncTopbarHeader,
   });
 
   initPostsView({
+    getUserId: getSelectedUserId,
     switchView: (view) => void switchView(view),
     onSyncRefresh: () => void pollRagSyncStatus(true),
     onCountChange: () => {
@@ -258,6 +310,7 @@ function init() {
   });
 
   initPoliciesView({
+    getUserId: getSelectedUserId,
     switchView: (view) => void switchView(view),
     onSyncRefresh: () => void pollRagSyncStatus(true),
     onCountChange: () => {
@@ -275,8 +328,8 @@ function init() {
   updateCharCounter();
   updateThreadDisplay();
   syncTopbarHeader();
-  void loadChatThreads();
 
+  void bootstrapInitialDirectory();
   void pollReady(true);
   void pollRagSyncStatus(true);
   restartPollingLoop();

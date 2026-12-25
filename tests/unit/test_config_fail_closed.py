@@ -114,7 +114,6 @@ class TestServiceFailClosedMatrix:
             _env_file=None,
             app_env="production",
             default_user_id="",
-            admin_api_key="prod-admin-secret",
             internal_api_token="prod-internal-secret",
             litellm_master_key="prod-litellm-secret",
             mcp_enabled=False,
@@ -213,7 +212,7 @@ class TestRuntimeContractsComposeAndStaticHygiene:
             + relay.relay_db_max_overflow
             + 4
         )
-        assert total_1x == 30 and total_1x * 2 == 60 < 97
+        assert total_1x == 34 and total_1x < 47
 
         router = ModelRouter(ops)
         try:
@@ -245,28 +244,30 @@ class TestRuntimeContractsComposeAndStaticHygiene:
         mcp._client = _EmptyMcp()  # type: ignore[assignment]
         assert await mcp.get_tools() == [] and await mcp.get_tools() == [] and calls == 1
 
+        from contextlib import asynccontextmanager
         from types import SimpleNamespace
 
+        from app.shared.contracts.ids import new_uuidv7
+
         row = SimpleNamespace(
-            turn_id="t1",
+            id=new_uuidv7(),
+            turn_id=new_uuidv7(),
             role="user",
             content="msg",
-            route=None,
             trace_id="a" * 32,
             sources_json=[],
             latency_ms=None,
             created_at=datetime(2026, 5, 1, tzinfo=UTC),
         )
-        pol = SimpleNamespace(
-            id=1,
+        pol_row = SimpleNamespace(
+            id=new_uuidv7(),
+            revision_id=new_uuidv7(),
             doc_code="POL-1",
             title="P",
             version=1,
             content_md="#",
             effective_date=date(2026, 1, 1),
-            is_active=True,
             created_at=datetime(2026, 1, 1, tzinfo=UTC),
-            updated_at=datetime(2026, 1, 1, tzinfo=UTC),
         )
 
         class _Sess:
@@ -275,15 +276,22 @@ class TestRuntimeContractsComposeAndStaticHygiene:
 
             async def execute(self, _stmt: Any) -> Any:
                 rows = self._rows
-                return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: rows))
+                return SimpleNamespace(
+                    scalars=lambda: SimpleNamespace(all=lambda: rows),
+                    all=lambda: rows,
+                )
+
+        @asynccontextmanager
+        async def _pol_sf() -> Any:
+            yield _Sess([pol_row])
 
         with caplog.at_level("WARNING"):
-            assert len(await list_chat_history(_Sess([row]), "th", limit=1)) == 1  # type: ignore[arg-type]
-            assert len(await list_active_policies(_Sess([pol]), limit=1)) == 1  # type: ignore[arg-type]
+            assert len(await list_chat_history(_Sess([row]), new_uuidv7(), limit=1)) == 1  # type: ignore[arg-type]
+            assert len(await list_active_policies(_pol_sf, limit=1)) == 1  # type: ignore[arg-type]
 
         from app.knowledge.api.main import create_retrieval_app
         from app.knowledge.api.sync import router as sync_router
-        from app.shared.contracts.retrieval import KnowledgeSyncStatusResponse, WorkerSyncCounts
+        from app.shared.contracts.retrieval import KnowledgeSyncStatusResponse, ServingSyncCounts, WorkerSyncCounts
 
         captured_sync_kwargs: dict[str, Any] = {}
 
@@ -296,7 +304,11 @@ class TestRuntimeContractsComposeAndStaticHygiene:
             captured_sync_kwargs["pool"] = pool
             captured_sync_kwargs["limit"] = limit
             captured_sync_kwargs["statement_timeout_ms"] = statement_timeout_ms
-            return KnowledgeSyncStatusResponse(worker_counts=WorkerSyncCounts(), recent_states=[])
+            return KnowledgeSyncStatusResponse(
+                worker_counts=WorkerSyncCounts(),
+                serving_counts=ServingSyncCounts(),
+                recent_states=[],
+            )
 
         monkeypatch.setattr(sync_router, "get_knowledge_sync_status", _fake_sync_status)
         ret_settings = RetrievalSettings(

@@ -3,12 +3,12 @@ from __future__ import annotations
 import httpx
 import psycopg
 import pytest
-from pgvector import Vector
+from pgvector import HalfVector
 from psycopg import errors
 
 from app.ops.api.infra.locks import LockLease, RedisThreadLock
-from app.ops.api.main import create_app
 from app.ops.common.config import OpsSettings
+from app.shared.contracts.ids import new_uuidv7
 from app.shared.db.pool import (
     check_db_health,
     create_knowledge_pool,
@@ -34,7 +34,17 @@ async def test_schemas_extensions_tables_and_partial_indexes(
         assert "pg_bigm" in [lib.strip() for lib in shared_preload.split(",")]
 
         await su_cur.execute("SHOW max_connections")
-        assert (await su_cur.fetchone())[0] == "100"
+        assert (await su_cur.fetchone())[0] == "50"
+        await su_cur.execute("SHOW shared_buffers")
+        assert (await su_cur.fetchone())[0] == "128MB"
+        await su_cur.execute("SHOW work_mem")
+        assert (await su_cur.fetchone())[0] == "4MB"
+        await su_cur.execute("SHOW maintenance_work_mem")
+        assert (await su_cur.fetchone())[0] == "32MB"
+        await su_cur.execute("SHOW autovacuum_work_mem")
+        assert (await su_cur.fetchone())[0] == "32MB"
+        await su_cur.execute("SHOW autovacuum_max_workers")
+        assert (await su_cur.fetchone())[0] == "2"
 
         # Verify extensions are installed specifically inside the `extensions` schema
         await su_cur.execute(
@@ -48,7 +58,7 @@ async def test_schemas_extensions_tables_and_partial_indexes(
         ext_map = dict(await su_cur.fetchall())
         assert ext_map == {"vector": "extensions", "pg_bigm": "extensions"}
 
-        # Verify ops schema tables (domain + migration + LangGraph Saver)
+        # Verify ops schema tables (9 domain + migration + LangGraph Saver)
         await su_cur.execute(
             """
             SELECT table_name
@@ -58,9 +68,12 @@ async def test_schemas_extensions_tables_and_partial_indexes(
         )
         ops_tables = {row[0] for row in await su_cur.fetchall()}
         assert {
+            "departments",
             "employees",
+            "users",
             "board_posts",
-            "policy_docs",
+            "policies",
+            "policy_revisions",
             "domain_outbox",
             "chat_threads",
             "chat_audit_logs",
@@ -69,8 +82,9 @@ async def test_schemas_extensions_tables_and_partial_indexes(
             "checkpoint_blobs",
             "checkpoint_writes",
         }.issubset(ops_tables)
+        assert "policy_docs" not in ops_tables
 
-        # Verify knowledge schema tables
+        # Verify knowledge schema tables (2 tables, no views)
         await su_cur.execute(
             """
             SELECT table_name
@@ -79,9 +93,18 @@ async def test_schemas_extensions_tables_and_partial_indexes(
             """
         )
         knowledge_tables = {row[0] for row in await su_cur.fetchall()}
-        assert {"source_sync_state", "rag_chunks"}.issubset(knowledge_tables)
+        assert knowledge_tables == {"source_documents", "rag_chunks"}
 
-        # Verify partial indexes across both schemas
+        await su_cur.execute(
+            """
+            SELECT table_name
+            FROM information_schema.views
+            WHERE table_schema = 'knowledge'
+            """
+        )
+        assert await su_cur.fetchall() == []
+
+        # Verify partial and specialized indexes across both schemas
         await su_cur.execute(
             """
             SELECT schemaname, indexname
@@ -91,11 +114,18 @@ async def test_schemas_extensions_tables_and_partial_indexes(
         )
         indexes = {(row[0], row[1]) for row in await su_cur.fetchall()}
         assert {
-            ("ops", "uq_policy_docs_active"),
-            ("ops", "idx_domain_outbox_pending"),
+            ("ops", "uq_departments_active_name"),
+            ("ops", "idx_employees_department_id"),
+            ("ops", "idx_board_posts_active_id"),
+            ("ops", "idx_board_posts_active_category_id"),
+            ("ops", "idx_board_posts_department_id"),
+            ("ops", "idx_policies_active_doc_code"),
+            ("ops", "idx_domain_outbox_claimable"),
+            ("ops", "idx_domain_outbox_dead_letter"),
             ("ops", "idx_chat_threads_user_updated"),
             ("ops", "idx_chat_audit_logs_thread_created"),
-            ("knowledge", "idx_source_sync_state_updated"),
+            ("knowledge", "idx_source_documents_updated"),
+            ("knowledge", "idx_source_documents_attempt_status"),
             ("knowledge", "idx_rag_chunks_embedding_hnsw"),
             ("knowledge", "idx_rag_chunks_tsv_gin"),
             ("knowledge", "idx_rag_chunks_bigm_gin"),
@@ -133,7 +163,7 @@ async def test_cross_schema_and_public_isolation_between_roles(
     async with await psycopg.AsyncConnection.connect(ops_test_db_dsn, prepare_threshold=None) as ops_conn:
         for stmt in (
             "SELECT 1 FROM knowledge.rag_chunks LIMIT 1",
-            "SELECT 1 FROM knowledge.source_sync_state LIMIT 1",
+            "SELECT 1 FROM knowledge.source_documents LIMIT 1",
         ):
             with pytest.raises(errors.InsufficientPrivilege) as exc_info:
                 async with ops_conn.cursor() as cur:
@@ -144,9 +174,12 @@ async def test_cross_schema_and_public_isolation_between_roles(
     # 2. knowledge_rw MUST NOT access ops.* tables (SQLSTATE 42501)
     async with await psycopg.AsyncConnection.connect(knowledge_test_db_dsn, prepare_threshold=None) as kn_conn:
         for table in (
+            "ops.departments",
             "ops.employees",
+            "ops.users",
             "ops.board_posts",
-            "ops.policy_docs",
+            "ops.policies",
+            "ops.policy_revisions",
             "ops.domain_outbox",
             "ops.chat_threads",
             "ops.chat_audit_logs",
@@ -180,6 +213,19 @@ async def test_mcp_readonly_active_views_only_with_standalone_sql_fixture(
     mcp_readonly_test_dsn: str,
 ) -> None:
     del migrated_test_db
+    dept_backend = new_uuidv7()
+    dept_ga = new_uuidv7()
+    dept_legacy = new_uuidv7()
+    emp_active = new_uuidv7()
+    emp_over_budget = new_uuidv7()
+    emp_terminated = new_uuidv7()
+    actor_id = new_uuidv7()
+    post_active_id = new_uuidv7()
+    post_legacy_dept_id = new_uuidv7()
+    post_deleted_id = new_uuidv7()
+    pol_active_id = new_uuidv7()
+    pol_inactive_id = new_uuidv7()
+
     # Standalone SQL fixture (independent of scripts/seed_data.py)
     async with (
         await psycopg.AsyncConnection.connect(ops_test_db_dsn, autocommit=False, prepare_threshold=None) as rw_conn,
@@ -188,28 +234,93 @@ async def test_mcp_readonly_active_views_only_with_standalone_sql_fixture(
     ):
         await cur.execute(
             """
+            INSERT INTO ops.departments (id, dept_code, name, is_active)
+            VALUES
+                (%s, 'BACKEND', '백엔드팀', TRUE),
+                (%s, 'GA', '총무팀', TRUE),
+                (%s, 'LEGACY', '구사업부', FALSE)
+            """,
+            (dept_backend, dept_ga, dept_legacy),
+        )
+        await cur.execute(
+            """
             INSERT INTO ops.employees (
-                emp_code, name, department, role_title,
+                id, emp_code, name, department_id, role_title, employment_status,
                 remaining_leave_days, monthly_expense_limit, monthly_expense_used
             )
-            VALUES ('EMP-001', '김백엔드', '백엔드팀', '시니어 엔지니어', 12.5, 500000, 180000)
-            """
+            VALUES
+                (%s, 'EMP-001', '김백엔드', %s, '시니어 엔지니어', 'ACTIVE', 12.5, 500000, 180000),
+                (%s, 'EMP-OVER', '최초과', %s, '리드', 'ACTIVE', 5.0, 3000000000, 3100000000),
+                (%s, 'EMP-TERM', '박퇴사', %s, '전 엔지니어', 'TERMINATED', 3.0, 500000, 100000)
+            """,
+            (emp_active, dept_backend, emp_over_budget, dept_legacy, emp_terminated, dept_backend),
         )
         await cur.execute(
             """
-            INSERT INTO ops.board_posts (seed_key, title, content, category, department, is_deleted)
-            VALUES
-                ('active_post', '활성 공지', '공개 본문', 'NOTICE', '총무팀', FALSE),
-                ('deleted_post', '삭제 공지', '노출 금지', 'NOTICE', '총무팀', TRUE)
-            """
+            INSERT INTO ops.users (id, user_key, display_name, employee_id, actor_role, status)
+            VALUES (%s, 'ops-console', '운영 콘솔', NULL, 'OPERATOR', 'ACTIVE')
+            """,
+            (actor_id,),
         )
         await cur.execute(
             """
-            INSERT INTO ops.policy_docs (doc_code, title, version, content_md, is_active)
+            INSERT INTO ops.board_posts (
+                id, title, content, category, department_id, deleted_at,
+                created_by_user_id, updated_by_user_id
+            )
             VALUES
-                ('POL-EXPENSE', '사내 경비 규정 v2', 2, '# v2', TRUE),
-                ('POL-EXPENSE', '사내 경비 규정 v1', 1, '# v1', FALSE)
+                (%s, '활성 공지', '공개 본문', 'NOTICE', %s, NULL, %s, %s),
+                (%s, '구사업부 공지', '과거 부서 활성 본문', 'NOTICE', %s, NULL, %s, %s),
+                (%s, '삭제 공지', '노출 금지', 'NOTICE', %s, NOW(), %s, %s)
+            """,
+            (
+                post_active_id,
+                dept_ga,
+                actor_id,
+                actor_id,
+                post_legacy_dept_id,
+                dept_legacy,
+                actor_id,
+                actor_id,
+                post_deleted_id,
+                dept_ga,
+                actor_id,
+                actor_id,
+            ),
+        )
+        await cur.execute(
             """
+            INSERT INTO ops.policies (
+                id, doc_code, latest_version, current_version,
+                created_by_user_id, updated_by_user_id
+            )
+            VALUES
+                (%s, 'POL-EXPENSE', 2, 2, %s, %s),
+                (%s, 'POL-RETIRED', 1, NULL, %s, %s)
+            """,
+            (pol_active_id, actor_id, actor_id, pol_inactive_id, actor_id, actor_id),
+        )
+        await cur.execute(
+            """
+            INSERT INTO ops.policy_revisions (
+                id, policy_id, version, title, content_md, created_by_user_id
+            )
+            VALUES
+                (%s, %s, 1, '사내 경비 규정 v1', '# v1', %s),
+                (%s, %s, 2, '사내 경비 규정 v2', '# v2', %s),
+                (%s, %s, 1, '폐지된 규정', '# retired', %s)
+            """,
+            (
+                new_uuidv7(),
+                pol_active_id,
+                actor_id,
+                new_uuidv7(),
+                pol_active_id,
+                actor_id,
+                new_uuidv7(),
+                pol_inactive_id,
+                actor_id,
+            ),
         )
 
     async with await psycopg.AsyncConnection.connect(mcp_readonly_test_dsn, prepare_threshold=None) as ro_conn:
@@ -221,32 +332,39 @@ async def test_mcp_readonly_active_views_only_with_standalone_sql_fixture(
             await cur.execute("SHOW idle_in_transaction_session_timeout")
             assert (await cur.fetchone())[0] == "30s"
 
-            # 1. Active VIEWs succeed and exclude deleted/inactive records
-            await cur.execute("SELECT title FROM v_active_board_posts")
-            assert await cur.fetchall() == [("활성 공지",)]
+            # 1. Active VIEWs succeed, preserve inactive-department active records, exclude deleted/terminated
+            await cur.execute("SELECT title, department FROM v_active_board_posts ORDER BY title")
+            assert await cur.fetchall() == [("구사업부 공지", "구사업부"), ("활성 공지", "총무팀")]
 
-            await cur.execute("SELECT doc_code, version FROM v_active_policies")
-            assert await cur.fetchall() == [("POL-EXPENSE", 2)]
+            await cur.execute("SELECT doc_code, title, version FROM v_active_policies")
+            assert await cur.fetchall() == [("POL-EXPENSE", "사내 경비 규정 v2", 2)]
 
             await cur.execute(
                 """
                 SELECT emp_code, department, remaining_leave_days, remaining_expense_budget
                 FROM v_employee_ops_profile
-                WHERE emp_code = 'EMP-001'
+                ORDER BY emp_code
                 """
             )
-            profile = await cur.fetchone()
-            assert profile is not None
-            assert profile[0] == "EMP-001"
-            assert profile[1] == "백엔드팀"
-            assert float(profile[2]) == 12.5
-            assert profile[3] == 320000
+            profiles = await cur.fetchall()
+            assert len(profiles) == 2
+            assert profiles[0][0] == "EMP-001"
+            assert profiles[0][1] == "백엔드팀"
+            assert float(profiles[0][2]) == 12.5
+            assert profiles[0][3] == 320_000
+            # Negative remaining_expense_budget and BIGINT (> 2^31) preserved, inactive dept still visible
+            assert profiles[1][0] == "EMP-OVER"
+            assert profiles[1][1] == "구사업부"
+            assert profiles[1][3] == -100_000_000
 
         # 2. Direct SELECT on every base table in ops and knowledge fails with SQLSTATE 42501
         blocked_tables = [
+            "ops.departments",
             "ops.employees",
+            "ops.users",
             "ops.board_posts",
-            "ops.policy_docs",
+            "ops.policies",
+            "ops.policy_revisions",
             "ops.domain_outbox",
             "ops.chat_threads",
             "ops.chat_audit_logs",
@@ -255,7 +373,7 @@ async def test_mcp_readonly_active_views_only_with_standalone_sql_fixture(
             "ops.checkpoint_blobs",
             "ops.checkpoint_writes",
             "knowledge.rag_chunks",
-            "knowledge.source_sync_state",
+            "knowledge.source_documents",
         ]
         for table in blocked_tables:
             with pytest.raises(errors.InsufficientPrivilege) as exc_info:
@@ -264,17 +382,25 @@ async def test_mcp_readonly_active_views_only_with_standalone_sql_fixture(
             assert exc_info.value.sqlstate == "42501"
             await ro_conn.rollback()
 
-        # 3. DML mutations on base tables and active VIEWs fail with SQLSTATE 42501
+        # 3. DML mutations on base tables fail with 42501; JOIN views reject mutation structurally (55000)
         for stmt in (
             "UPDATE ops.employees SET remaining_leave_days = 99 WHERE emp_code = 'EMP-001'",
-            "DELETE FROM ops.board_posts WHERE seed_key = 'active_post'",
-            "UPDATE ops.v_active_board_posts SET title = 'tampered'",
-            "DELETE FROM ops.v_active_policies WHERE doc_code = 'POL-EXPENSE'",
+            "DELETE FROM ops.board_posts WHERE title = '활성 공지'",
         ):
             with pytest.raises(errors.InsufficientPrivilege) as exc_info:
                 async with ro_conn.cursor() as cur:
                     await cur.execute(stmt)
             assert exc_info.value.sqlstate == "42501"
+            await ro_conn.rollback()
+
+        for stmt in (
+            "UPDATE ops.v_active_board_posts SET title = 'tampered'",
+            "DELETE FROM ops.v_active_policies WHERE doc_code = 'POL-EXPENSE'",
+        ):
+            with pytest.raises(errors.ObjectNotInPrerequisiteState) as view_exc:
+                async with ro_conn.cursor() as cur:
+                    await cur.execute(stmt)
+            assert view_exc.value.sqlstate == "55000"
             await ro_conn.rollback()
 
 
@@ -335,9 +461,9 @@ async def test_pgbouncer_compatible_pools_role_defaults_and_vector_registration(
                 await cur.execute("SHOW idle_in_transaction_session_timeout")
                 assert (await cur.fetchone())[0] == "30s"
 
-                await cur.execute("SELECT %s::vector", (Vector([1.0, 2.0, 3.0]),))
+                await cur.execute("SELECT %s::extensions.halfvec", (HalfVector([1.0, 2.0, 3.0]),))
                 vec = (await cur.fetchone())[0]
-                assert isinstance(vec, Vector)
+                assert isinstance(vec, HalfVector)
                 assert vec.to_list() == [1.0, 2.0, 3.0]
                 for i in range(6):
                     await cur.execute("SELECT %s::int", (i,))
@@ -356,6 +482,8 @@ async def test_ops_app_health_ready_and_metrics_with_real_db_pool(
     ops_test_db_dsn: str,
     clean_redis_test_db: str,
 ) -> None:
+    from app.ops.api.main import create_app
+
     del migrated_test_db
     settings = OpsSettings(
         app_env="local",

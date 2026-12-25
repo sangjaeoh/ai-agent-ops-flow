@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+function makeUuid(seq) {
+  return `019b76da-a800-7000-8000-${String(seq).padStart(12, "0")}`;
+}
+
 function createChatDomEnvironment() {
   const elementsById = new Map();
 
@@ -95,6 +99,7 @@ function createChatDomEnvironment() {
       this.title = "";
       this.placeholder = "";
       this.open = false;
+      this.returnValue = "";
       this.clientHeight = 600;
       this.scrollHeight = 600;
       this.scrollTop = 0;
@@ -215,9 +220,6 @@ function createChatDomEnvironment() {
     ["h2", "confirm-dialog-title"],
     ["p", "confirm-dialog-message"],
     ["p", "confirm-dialog-sub"],
-    ["div", "confirm-key-section"],
-    ["input", "confirm-key-input"],
-    ["input", "confirm-key-persist"],
     ["div", "confirm-dialog-error"],
     ["button", "confirm-dialog-cancel"],
     ["button", "confirm-dialog-ok"],
@@ -359,26 +361,30 @@ test("loadChatThreads guards against rapid profile-switch ABA race conditions", 
   assert.equal(pendingResolvers[1].userId, "EMP-002");
   assert.equal(pendingResolvers[2].userId, "EMP-001");
 
+  const freshId = makeUuid(101);
+  const emp2Id = makeUuid(102);
+  const staleId = makeUuid(103);
+
   // Resolve latest (p3) first, then stale p2 and stale p1 (same userId as active!)
   pendingResolvers[2].resolve(
     makeJsonResponse(200, {
-      items: [{ thread_id: "th-fresh", title: "최신 스레드", created_at: "2026-12-24T01:00:00Z", updated_at: "2026-12-24T01:00:00Z" }],
+      items: [{ thread_id: freshId, title: "최신 스레드", created_at: "2026-12-24T01:00:00Z", updated_at: "2026-12-24T01:00:00Z" }],
     })
   );
   await p3;
   assert.deepEqual(
     state.threads.map((t) => t.thread_id),
-    ["th-fresh"]
+    [freshId]
   );
 
   pendingResolvers[1].resolve(
     makeJsonResponse(200, {
-      items: [{ thread_id: "th-emp2", title: "타인 스레드", created_at: "2026-12-24T01:00:00Z", updated_at: "2026-12-24T01:00:00Z" }],
+      items: [{ thread_id: emp2Id, title: "타인 스레드", created_at: "2026-12-24T01:00:00Z", updated_at: "2026-12-24T01:00:00Z" }],
     })
   );
   pendingResolvers[0].resolve(
     makeJsonResponse(200, {
-      items: [{ thread_id: "th-stale-aba", title: "구버전 스레드", created_at: "2026-12-24T00:00:00Z", updated_at: "2026-12-24T00:00:00Z" }],
+      items: [{ thread_id: staleId, title: "구버전 스레드", created_at: "2026-12-24T00:00:00Z", updated_at: "2026-12-24T00:00:00Z" }],
     })
   );
   await Promise.all([p1, p2]);
@@ -386,12 +392,14 @@ test("loadChatThreads guards against rapid profile-switch ABA race conditions", 
   // Stale responses must not overwrite latest state
   assert.deepEqual(
     state.threads.map((t) => t.thread_id),
-    ["th-fresh"]
+    [freshId]
   );
 });
 
 test("loadChatThreads sanitizes malformed items and handles non-silent error retry vs silent error", async () => {
   resetTestHarness("EMP-001");
+  const okId = makeUuid(201);
+  const recoveredId = makeUuid(202);
 
   // 1. Malformed items (null, non-object, blank thread_id) do not crash or poison state.threads
   fetchImpl = async () =>
@@ -400,13 +408,13 @@ test("loadChatThreads sanitizes malformed items and handles non-silent error ret
         null,
         "broken",
         { thread_id: "   ", title: "blank id" },
-        { thread_id: "th-ok", title: "정상 제목", created_at: "2026-12-24T00:00:00Z", updated_at: "2026-12-24T00:00:00Z" },
+        { thread_id: okId, title: "정상 제목", created_at: "2026-12-24T00:00:00Z", updated_at: "2026-12-24T00:00:00Z" },
       ],
     });
   await chat.loadChatThreads();
   assert.deepEqual(
     state.threads.map((t) => t.thread_id),
-    ["th-ok"]
+    [okId]
   );
 
   // 2. Silent refresh failure preserves existing items without rendering error state
@@ -414,7 +422,7 @@ test("loadChatThreads sanitizes malformed items and handles non-silent error ret
   await chat.loadChatThreads({ silent: true });
   assert.deepEqual(
     state.threads.map((t) => t.thread_id),
-    ["th-ok"]
+    [okId]
   );
 
   // 3. Non-silent failure clears list and renders error + retry button; clicking retry recovers
@@ -427,26 +435,52 @@ test("loadChatThreads sanitizes malformed items and handles non-silent error ret
 
   fetchImpl = async () =>
     makeJsonResponse(200, {
-      items: [{ thread_id: "th-recovered", title: "복구된 대화", created_at: "2026-12-24T02:00:00Z", updated_at: "2026-12-24T02:00:00Z" }],
+      items: [{ thread_id: recoveredId, title: "복구된 대화", created_at: "2026-12-24T02:00:00Z", updated_at: "2026-12-24T02:00:00Z" }],
     });
   retryBtn.click();
   await flushMicrotasks();
   assert.deepEqual(
     state.threads.map((t) => t.thread_id),
-    ["th-recovered"]
+    [recoveredId]
   );
+});
+
+test("loadThreadForm rejects non-UUID thread IDs client-side without calling fetch", async () => {
+  resetTestHarness("EMP-001");
+  let fetchCalled = false;
+  fetchImpl = async () => {
+    fetchCalled = true;
+    return makeJsonResponse(200, { items: [] });
+  };
+
+  const loadInput = env.elementsById.get("thread-load-input");
+  const loadForm = env.elementsById.get("load-thread-form");
+  const banner = env.elementsById.get("chat-banner");
+  const bannerText = env.elementsById.get("chat-banner-text");
+
+  loadInput.value = "not-a-valid-uuid";
+  loadForm.requestSubmit();
+  await flushMicrotasks();
+
+  assert.equal(fetchCalled, false);
+  assert.equal(loadInput.getAttribute("aria-invalid"), "true");
+  assert.equal(banner.hidden, false);
+  assert.match(bannerText.textContent, /UUID/);
 });
 
 test("streaming avoids double sidebar renders, caps at 20, and silently syncs after completion and pre-header abort", async () => {
   resetTestHarness("EMP-001");
 
-  // Seed 20 existing threads
+  // Seed 20 existing threads with valid UUIDs
   const existing20 = Array.from({ length: 20 }, (_, i) => ({
-    thread_id: `th-${String(20 - i).padStart(2, "0")}`,
+    thread_id: makeUuid(300 + (20 - i)),
     title: `기존 대화 ${20 - i}`,
     created_at: "2026-12-24T00:00:00Z",
     updated_at: "2026-12-24T00:00:00Z",
   }));
+  const newThreadId = makeUuid(401);
+  const abortedThreadId = makeUuid(402);
+
   fetchImpl = async () => makeJsonResponse(200, { items: existing20 });
   await chat.loadChatThreads();
   assert.equal(state.threads.length, 20);
@@ -464,18 +498,18 @@ test("streaming avoids double sidebar renders, caps at 20, and silently syncs af
   fetchImpl = async (url) => {
     if (url === "/api/v1/chat/stream") {
       return makeSseResponse([
-        formatSseFrame("status", { thread_id: "th-new", node: "start" }),
-        formatSseFrame("status", { thread_id: "th-new", node: "prepare_turn" }),
-        formatSseFrame("status", { thread_id: "th-new", node: "agent_reasoner" }),
+        formatSseFrame("status", { thread_id: newThreadId, node: "start" }),
+        formatSseFrame("status", { thread_id: newThreadId, node: "prepare_turn" }),
+        formatSseFrame("status", { thread_id: newThreadId, node: "agent_reasoner" }),
         formatSseFrame("token", { content: "답변" }),
-        formatSseFrame("done", { thread_id: "th-new", trace_id: "t", stop_reason: "completed", iterations: 1, latency_ms: 10 }),
+        formatSseFrame("done", { thread_id: newThreadId, trace_id: "t", stop_reason: "completed", iterations: 1, latency_ms: 10 }),
       ]);
     }
     if (url.startsWith("/api/v1/chat/threads")) {
       threadsSyncCalls += 1;
       return makeJsonResponse(200, {
         items: [
-          { thread_id: "th-new", title: "새 질문 제목", created_at: "2026-12-24T03:00:00Z", updated_at: "2026-12-24T03:00:00Z" },
+          { thread_id: newThreadId, title: "새 질문 제목", created_at: "2026-12-24T03:00:00Z", updated_at: "2026-12-24T03:00:00Z" },
           ...existing20.slice(0, 19),
         ],
       });
@@ -493,7 +527,7 @@ test("streaming avoids double sidebar renders, caps at 20, and silently syncs af
   assert.equal(listRenderCount, 3);
   assert.equal(threadsSyncCalls, 1);
   assert.equal(state.threads.length, 20);
-  assert.equal(state.threads[0].thread_id, "th-new");
+  assert.equal(state.threads[0].thread_id, newThreadId);
   assert.equal(state.threads[0].title, "새 질문 제목");
 
   // Restore spy
@@ -515,7 +549,7 @@ test("streaming avoids double sidebar renders, caps at 20, and silently syncs af
     if (url.startsWith("/api/v1/chat/threads")) {
       abortSyncCalls += 1;
       return makeJsonResponse(200, {
-        items: [{ thread_id: "th-aborted-on-server", title: "중단된 새 질문", created_at: "2026-12-24T04:00:00Z", updated_at: "2026-12-24T04:00:00Z" }],
+        items: [{ thread_id: abortedThreadId, title: "중단된 새 질문", created_at: "2026-12-24T04:00:00Z", updated_at: "2026-12-24T04:00:00Z" }],
       });
     }
     throw new Error(`Unexpected URL: ${url}`);
@@ -527,23 +561,26 @@ test("streaming avoids double sidebar renders, caps at 20, and silently syncs af
   await flushMicrotasks();
 
   assert.equal(abortSyncCalls, 1);
-  assert.equal(state.threads[0].thread_id, "th-aborted-on-server");
+  assert.equal(state.threads[0].thread_id, abortedThreadId);
 });
 
 test("loadThreadHistoryById does not reorder list, skips blank user messages, and follow-up + resume sync server list", async () => {
   resetTestHarness("EMP-001");
+  const topId = makeUuid(501);
+  const secondId = makeUuid(502);
+  const olderId = makeUuid(503);
 
   const initialThreads = [
-    { thread_id: "th-top", title: "최신 대화", created_at: "2026-12-24T02:00:00Z", updated_at: "2026-12-24T02:00:00Z" },
-    { thread_id: "th-second", title: "두번째 대화", created_at: "2026-12-24T01:00:00Z", updated_at: "2026-12-24T01:00:00Z" },
+    { thread_id: topId, title: "최신 대화", created_at: "2026-12-24T02:00:00Z", updated_at: "2026-12-24T02:00:00Z" },
+    { thread_id: secondId, title: "두번째 대화", created_at: "2026-12-24T01:00:00Z", updated_at: "2026-12-24T01:00:00Z" },
   ];
   fetchImpl = async (url) => {
     if (url.startsWith("/api/v1/chat/threads")) {
       return makeJsonResponse(200, { items: initialThreads });
     }
-    if (url === "/api/v1/chat/history/th-older-21") {
+    if (url === `/api/v1/chat/history/${olderId}`) {
       return makeJsonResponse(200, {
-        thread_id: "th-older-21",
+        thread_id: olderId,
         items: [
           { role: "user", content: "   \n\t  " },
           { role: "assistant", content: "  오래된   보조 제목  " },
@@ -556,16 +593,16 @@ test("loadThreadHistoryById does not reorder list, skips blank user messages, an
   await chat.loadChatThreads();
   const loadInput = env.elementsById.get("thread-load-input");
   const loadForm = env.elementsById.get("load-thread-form");
-  loadInput.value = "th-older-21";
+  loadInput.value = olderId;
   loadForm.requestSubmit();
   await flushMicrotasks();
 
   // Order of state.threads MUST remain unchanged when loading history
   assert.deepEqual(
     state.threads.map((t) => t.thread_id),
-    ["th-top", "th-second"]
+    [topId, secondId]
   );
-  assert.equal(state.currentThreadId, "th-older-21");
+  assert.equal(state.currentThreadId, olderId);
   assert.equal(state.currentThreadTitle, "오래된 보조 제목");
 
   // Follow-up triggers approval_required, then clicking approve triggers /resume + silent sync
@@ -574,10 +611,10 @@ test("loadThreadHistoryById does not reorder list, skips blank user messages, an
   fetchImpl = async (url) => {
     if (url === "/api/v1/chat/stream") {
       return makeSseResponse([
-        formatSseFrame("status", { thread_id: "th-older-21", node: "start" }),
+        formatSseFrame("status", { thread_id: olderId, node: "start" }),
         formatSseFrame("approval_required", {
-          thread_id: "th-older-21",
-          approval_id: "th-older-21:abcd",
+          thread_id: olderId,
+          approval_id: `${olderId}:abcd`,
           tool_name: "send_team_webhook",
           arguments: { channel_key: "general_affairs", title: "알림", message: "내용" },
         }),
@@ -586,9 +623,9 @@ test("loadThreadHistoryById does not reorder list, skips blank user messages, an
     if (url === "/api/v1/chat/resume") {
       resumeCalls += 1;
       return makeSseResponse([
-        formatSseFrame("status", { thread_id: "th-older-21", node: "execute_write_tool" }),
+        formatSseFrame("status", { thread_id: olderId, node: "execute_write_tool" }),
         formatSseFrame("token", { content: "발송 완료" }),
-        formatSseFrame("done", { thread_id: "th-older-21", trace_id: "t2", stop_reason: "completed", iterations: 2, latency_ms: 20 }),
+        formatSseFrame("done", { thread_id: olderId, trace_id: "t2", stop_reason: "completed", iterations: 2, latency_ms: 20 }),
       ]);
     }
     if (url.startsWith("/api/v1/chat/threads")) {
@@ -597,7 +634,7 @@ test("loadThreadHistoryById does not reorder list, skips blank user messages, an
       }
       return makeJsonResponse(200, {
         items: [
-          { thread_id: "th-older-21", title: "오래된 보조 제목", created_at: "2026-12-20T00:00:00Z", updated_at: "2026-12-24T05:00:00Z" },
+          { thread_id: olderId, title: "오래된 보조 제목", created_at: "2026-12-20T00:00:00Z", updated_at: "2026-12-24T05:00:00Z" },
           ...initialThreads,
         ],
       });
@@ -611,7 +648,7 @@ test("loadThreadHistoryById does not reorder list, skips blank user messages, an
   chatForm.requestSubmit();
   await flushMicrotasks();
 
-  assert.equal(state.threads[0].thread_id, "th-older-21");
+  assert.equal(state.threads[0].thread_id, olderId);
   assert.equal(state.threads[0].title, "오래된 보조 제목");
   assert.ok(state.pendingHitl, "Expected pendingHitl after approval_required");
 
@@ -623,5 +660,5 @@ test("loadThreadHistoryById does not reorder list, skips blank user messages, an
   assert.equal(resumeCalls, 1);
   assert.equal(syncCallsAfterResume, 1);
   assert.equal(state.pendingHitl, null);
-  assert.equal(state.threads[0].thread_id, "th-older-21");
+  assert.equal(state.threads[0].thread_id, olderId);
 });

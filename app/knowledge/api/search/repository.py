@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pgvector import Vector
+from pgvector import HalfVector
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
@@ -18,12 +18,11 @@ def _build_lexical_ctes(*, has_fts: bool, has_bigm: bool) -> tuple[str, str]:
     fts_cte = (
         """
         fts_raw AS (
-            SELECT id,
-                   ts_rank_cd(tsv_content, to_tsquery('simple', %(tsquery)s)) AS fts_rank
-            FROM knowledge.rag_chunks
-            WHERE is_active = TRUE
-              AND tsv_content @@ to_tsquery('simple', %(tsquery)s)
-            ORDER BY fts_rank DESC, id ASC
+            SELECT c.id,
+                   ts_rank_cd(c.tsv_content, to_tsquery('simple', %(tsquery)s)) AS fts_rank
+            FROM knowledge.rag_chunks AS c
+            WHERE c.tsv_content @@ to_tsquery('simple', %(tsquery)s)
+            ORDER BY fts_rank DESC, c.id ASC
             LIMIT %(channel_limit)s
         ),
         fts AS (
@@ -44,16 +43,15 @@ def _build_lexical_ctes(*, has_fts: bool, has_bigm: bool) -> tuple[str, str]:
     bigm_cte = (
         """
         bigm_raw AS (
-            SELECT id,
+            SELECT c.id,
                    (
                        SELECT COUNT(*)
                        FROM unnest(%(bigm_patterns)s::text[]) AS pat
-                       WHERE LOWER(knowledge.rag_chunks.content) LIKE pat
+                       WHERE LOWER(c.content) LIKE pat
                    ) AS bigm_hits
-            FROM knowledge.rag_chunks
-            WHERE is_active = TRUE
-              AND LOWER(content) LIKE ANY (%(bigm_patterns)s::text[])
-            ORDER BY bigm_hits DESC, id ASC
+            FROM knowledge.rag_chunks AS c
+            WHERE LOWER(c.content) LIKE ANY (%(bigm_patterns)s::text[])
+            ORDER BY bigm_hits DESC, c.id ASC
             LIMIT %(channel_limit)s
         ),
         bigm AS (
@@ -78,16 +76,16 @@ def build_hybrid_rrf_sql(*, has_fts: bool, has_bigm: bool) -> str:
 
     return """
         WITH dense_raw AS (
-            SELECT id,
-                   (1.0 - (embedding <=> %(query_vec)s::vector)) AS cosine_sim
-            FROM knowledge.rag_chunks
-            WHERE is_active = TRUE
-            ORDER BY embedding <=> %(query_vec)s::vector ASC
+            SELECT c.id,
+                   (1.0 - (c.embedding <=> %(query_vec)s::extensions.halfvec)) AS cosine_sim
+            FROM knowledge.rag_chunks AS c
+            ORDER BY c.embedding <=> %(query_vec)s::extensions.halfvec ASC
             LIMIT %(channel_limit)s
         ),
         dense AS (
             SELECT id, ROW_NUMBER() OVER (ORDER BY cosine_sim DESC, id ASC) AS rnk
             FROM dense_raw
+            WHERE cosine_sim <> 'NaN'::float8
         ),
         __FTS_CTE__,
         __BIGM_CTE__,
@@ -106,21 +104,22 @@ def build_hybrid_rrf_sql(*, has_fts: bool, has_bigm: bool) -> str:
             FULL OUTER JOIN bigm b ON COALESCE(d.id, f.id) = b.id
         )
         SELECT c.id,
-               c.source_type,
-               c.source_key,
-               c.source_record_id,
-               c.source_version,
+               d.source_type,
+               d.source_key,
+               d.serving_version AS source_version,
                c.chunk_index,
+               d.title AS doc_title,
                c.section_title,
                c.content,
-               c.metadata,
+               c.content_hash,
+               d.metadata,
                r.rrf_score,
                r.dense_rank,
                r.fts_rank,
                r.bigm_rank
         FROM rrf r
-        JOIN knowledge.rag_chunks c ON c.id = r.id
-        WHERE c.is_active = TRUE
+        JOIN knowledge.rag_chunks AS c ON c.id = r.id
+        JOIN knowledge.source_documents AS d ON d.id = c.source_document_id
         ORDER BY r.rrf_score DESC, c.id ASC
         LIMIT %(candidate_limit)s
     """.replace("__FTS_CTE__", fts_cte).replace("__BIGM_CTE__", bigm_cte)
@@ -144,21 +143,22 @@ def build_lexical_rrf_sql(*, has_fts: bool, has_bigm: bool) -> str:
             FULL OUTER JOIN bigm b ON f.id = b.id
         )
         SELECT c.id,
-               c.source_type,
-               c.source_key,
-               c.source_record_id,
-               c.source_version,
+               d.source_type,
+               d.source_key,
+               d.serving_version AS source_version,
                c.chunk_index,
+               d.title AS doc_title,
                c.section_title,
                c.content,
-               c.metadata,
+               c.content_hash,
+               d.metadata,
                r.rrf_score,
                NULL::bigint AS dense_rank,
                r.fts_rank,
                r.bigm_rank
         FROM rrf r
-        JOIN knowledge.rag_chunks c ON c.id = r.id
-        WHERE c.is_active = TRUE
+        JOIN knowledge.rag_chunks AS c ON c.id = r.id
+        JOIN knowledge.source_documents AS d ON d.id = c.source_document_id
         ORDER BY r.rrf_score DESC, c.id ASC
         LIMIT %(candidate_limit)s
     """.replace("__FTS_CTE__", fts_cte).replace("__BIGM_CTE__", bigm_cte)
@@ -167,7 +167,7 @@ def build_lexical_rrf_sql(*, has_fts: bool, has_bigm: bool) -> str:
 async def fetch_vector_candidates(
     pool: AsyncConnectionPool[Any],
     *,
-    query_vec: Vector,
+    query_vec: HalfVector,
     fetch_limit: int,
     statement_timeout_ms: int = DEFAULT_DB_STATEMENT_TIMEOUT_MS,
 ) -> list[dict[str, Any]]:
@@ -177,20 +177,33 @@ async def fetch_vector_candidates(
         await cur.execute("SET LOCAL hnsw.iterative_scan = 'relaxed_order'")
         await cur.execute(
             """
-            SELECT id,
-                   source_type,
-                   source_key,
-                   source_record_id,
-                   source_version,
-                   chunk_index,
-                   section_title,
-                   content,
-                   metadata,
-                   (1.0 - (embedding <=> %(query_vec)s::vector)) AS cosine_sim
-            FROM knowledge.rag_chunks
-            WHERE is_active = TRUE
-            ORDER BY embedding <=> %(query_vec)s::vector ASC
-            LIMIT %(limit)s
+            WITH vec_raw AS MATERIALIZED (
+                SELECT c.id,
+                       c.source_document_id,
+                       c.chunk_index,
+                       c.section_title,
+                       c.content,
+                       c.content_hash,
+                       (1.0 - (c.embedding <=> %(query_vec)s::extensions.halfvec)) AS cosine_sim
+                FROM knowledge.rag_chunks AS c
+                ORDER BY c.embedding <=> %(query_vec)s::extensions.halfvec ASC
+                LIMIT %(limit)s
+            )
+            SELECT v.id,
+                   d.source_type,
+                   d.source_key,
+                   d.serving_version AS source_version,
+                   v.chunk_index,
+                   d.title AS doc_title,
+                   v.section_title,
+                   v.content,
+                   v.content_hash,
+                   d.metadata,
+                   v.cosine_sim
+            FROM vec_raw AS v
+            JOIN knowledge.source_documents AS d ON d.id = v.source_document_id
+            WHERE v.cosine_sim <> 'NaN'::float8
+            ORDER BY v.cosine_sim DESC, v.id ASC
             """,
             {"query_vec": query_vec, "limit": fetch_limit},
         )
@@ -225,7 +238,7 @@ async def fetch_lexical_rrf_candidates(
 async def fetch_hybrid_rrf_candidates(
     pool: AsyncConnectionPool[Any],
     *,
-    query_vec: Vector,
+    query_vec: HalfVector,
     tsquery: str,
     bigm_patterns: list[str],
     channel_limit: int,

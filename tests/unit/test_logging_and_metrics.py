@@ -15,16 +15,19 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse, StreamingResponse
 from langchain_core.messages import AIMessageChunk
 
+from app.ops.api.core.auth import get_current_user
 from app.ops.api.core.metrics import (
     HTTP_REQUEST_DURATION_BUCKETS,
     SSE_STREAM_DURATION_BUCKETS,
     SSE_TTFT_BUCKETS,
     MetricsRegistry,
 )
+from app.ops.api.domain.identity import ActorRole, CurrentUser, EmploymentStatus
 from app.ops.api.infra.llm import ModelRouter
 from app.ops.api.main import create_app
 from app.ops.api.server import create_server
 from app.ops.common.config import OpsSettings
+from app.shared.contracts.ids import new_uuidv7
 from app.shared.http.middleware import (
     DEFAULT_CSP_POLICY,
     SecurityHeadersMiddleware,
@@ -183,16 +186,26 @@ class TestTraceIdMiddlewareSecurityHeadersAndEightMetrics:
             open_db_pool=False,
             open_redis=False,
         )
+        test_user = CurrentUser(
+            id=new_uuidv7(),
+            user_key="EMP-001",
+            display_name="김민수",
+            actor_role=ActorRole.MEMBER,
+            employee_id=new_uuidv7(),
+            emp_code="EMP-001",
+            employment_status=EmploymentStatus.ACTIVE,
+        )
+        app.dependency_overrides[get_current_user] = lambda: test_user
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                 assert (await client.get("/health")).status_code == 200
                 assert (await client.post("/api/v1/chat/stream", json={"message": "   "})).status_code == 422
                 assert (
-                    await client.post("/api/v1/chat/stream", json={"thread_id": "m-ok", "message": "안녕"})
+                    await client.post("/api/v1/chat/stream", json={"thread_id": str(new_uuidv7()), "message": "안녕"})
                 ).status_code == 200
                 chat_ok.raise_on_call = RuntimeError("fail before token")
                 assert (
-                    await client.post("/api/v1/chat/stream", json={"thread_id": "m-err", "message": "실패"})
+                    await client.post("/api/v1/chat/stream", json={"thread_id": str(new_uuidv7()), "message": "실패"})
                 ).status_code == 200
                 m = (await client.get("/metrics")).text
                 assert 'path="/metrics"' not in m

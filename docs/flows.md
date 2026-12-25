@@ -8,153 +8,179 @@
 
 ## 1. Ops
 
-### 1.1 `posts`
+### 1.1 `directory`
+
+#### `GET /api/v1/departments` — 활성 부서 목록 조회
+- 인증: `X-User-Id` (`ACTIVE`)
+- 응답: `200 list[DepartmentItem]`
+
+```text
+ROUTER  | 단명 세션 사용자 조회 (형식 오류 400 · 미등록 401 · 비활성 403)
+SERVICE | 단명 세션 열기:
+REPO    |   DB 활성 부서 목록 조회 (is_active = TRUE, dept_code ASC)
+ROUTER  | 200 반환
+```
+
+#### `GET /api/v1/users` — 사용자 디렉터리 조회
+- 인증: `X-User-Id` (`ACTIVE`)
+- 응답: `200 UserDirectoryResponse`
+
+```text
+ROUTER  | 단명 세션 사용자 조회 (형식 오류 400 · 미등록 401 · 비활성 403)
+SERVICE | 단명 세션 열기:
+REPO    |   현재 사용자 디렉터리 항목 조회 (ACTIVE 직원 LEFT JOIN)
+SERVICE |   운영 환경(production)이면 목록 조회 생략 후 switching_enabled=false 반환
+REPO    |   비-운영 환경이면 활성 사용자 목록 조회 (ACTIVE 직원 LEFT JOIN)
+ROUTER  | 200 반환
+```
+
+---
+
+### 1.2 `posts`
 
 #### `GET /api/v1/posts` — 게시글 목록 조회
 - 입력: `category`, `limit`
 - 응답: `200 list[PostResponse]`
 
 ```text
-REPO    | DB 활성 게시글 목록 조회
+SERVICE | 단명 세션 열기:
+REPO    |   DB 활성 게시글 목록 조회 (deleted_at IS NULL, departments JOIN)
 ROUTER  | 200 반환
 ```
 
 #### `POST /api/v1/posts` — 게시글 생성
-- 인증: `X-Admin-Key`
+- 인증: `X-User-Id` (`OPERATOR`)
 - 입력: `PostCreateRequest`
 - 응답: `201 PostResponse`
 
 ```text
-ROUTER  | 관리자 키 불일치 → 401
-SERVICE | 본문 크기 상한 초과 → 413
-        | 본문 해시 계산
-
+ROUTER  | 단명 세션 사용자 조회 · OPERATOR 권한 확인 (미등록 401 · 비활성 또는 비운영자 403)
 SERVICE | DB 트랜잭션:
-REPO    |   게시글 저장
-        |   아웃박스 생성 (UPSERT)
-
+REPO    |   활성 부서 조회 (dept_code, is_active = TRUE)
+SERVICE |     없음 → 422 invalid_department
+        |   부서 한글명 기반 본문 해시 계산 · 이벤트 크기 상한 초과 → 413
+REPO    |   게시글 저장 (UUIDv7 PK · 작성자 FK 기록)
+        |   아웃박스 생성 (UPSERT · DB DEFAULT NOW)
 ROUTER  | 201 반환
 ```
 
 #### `PUT /api/v1/posts/{post_id}` — 게시글 수정
-- 인증: `X-Admin-Key`
+- 인증: `X-User-Id` (`OPERATOR`)
 - 입력: `post_id`, `PostUpdateRequest`
 - 응답: `200 PostResponse`
 
 ```text
-ROUTER  | 관리자 키 불일치 → 401
-SERVICE | 본문 크기 상한 초과 → 413
-
+ROUTER  | 단명 세션 사용자 조회 · OPERATOR 권한 확인 (미등록 401 · 비활성 또는 비운영자 403)
 SERVICE | DB 트랜잭션:
-REPO    |   활성 게시글 조회 (DB 비관적 락 FOR UPDATE)
+REPO    |   활성 게시글 조회 (deleted_at IS NULL, FOR UPDATE)
         |     없음 → 404
-SERVICE |   요청 버전 != DB 버전 → 409 version_conflict (DB 낙관적 락)
-        |   부서 미입력 시 기존 부서 유지, 본문 해시 계산
-REPO    |   조건부 UPDATE + 버전 증가
+SERVICE |   요청 버전 != DB 버전 → 409 version_conflict
+REPO    |   부서 변경 지정 시 활성 부서 조회 (미지정 시 기존 부서 유지)
+SERVICE |     미존재 또는 비활성 부서 → 422 invalid_department
+        |   부서 한글명 기반 본문 해시 계산 · 이벤트 크기 상한 초과 → 413
+REPO    |   조건부 UPDATE + 버전 증가 + 수정자 FK 갱신
         |     동시 충돌 → 409 version_conflict
-        |   아웃박스 생성 (UPSERT)
-
+        |   아웃박스 생성 (UPSERT · DB DEFAULT NOW)
 ROUTER  | 200 반환
 ```
 
 #### `DELETE /api/v1/posts/{post_id}` — 게시글 삭제
-- 인증: `X-Admin-Key`
+- 인증: `X-User-Id` (`OPERATOR`)
 - 입력: `post_id`
 - 응답: `204`
 
 ```text
-ROUTER  | 관리자 키 불일치 → 401
-
+ROUTER  | 단명 세션 사용자 조회 · OPERATOR 권한 확인 (미등록 401 · 비활성 또는 비운영자 403)
 SERVICE | DB 트랜잭션:
-REPO    |   활성 게시글 소프트 삭제
+REPO    |   활성 게시글 소프트 삭제 (deleted_at = NOW, version 유지)
         |     없음 → 404
-        |   아웃박스 생성 (DELETE)
-
+        |   아웃박스 생성 (DELETE · payload_json NULL)
 ROUTER  | 204 반환
 ```
 
 ---
 
-### 1.2 `policies`
+### 1.3 `policies`
 
 #### `GET /api/v1/policies` — 규정 목록 조회
 - 응답: `200 list[PolicyResponse]`
 
 ```text
-REPO    | DB 활성 규정 목록 조회
+SERVICE | 단명 세션 열기:
+REPO    |   DB 활성 규정 목록 조회 (policies + policy_revisions current_version JOIN)
 ROUTER  | 200 반환
 ```
 
-#### `POST /api/v1/policies` — 규정 생성 · 수정
-- 인증: `X-Admin-Key`
+#### `POST /api/v1/policies` — 규정 생성 · 개정
+- 인증: `X-User-Id` (`OPERATOR`)
 - 입력: `PolicyCreateRequest`
 - 응답: `201 PolicyResponse`
 
 ```text
-ROUTER  | 관리자 키 불일치 → 401
+ROUTER  | 단명 세션 사용자 조회 · OPERATOR 권한 확인 (미등록 401 · 비활성 또는 비운영자 403)
 SERVICE | 본문 크기 상한 초과 → 413
         | 본문 해시 계산 · 시행일 기본값 보정
 
-SERVICE | DB 트랜잭션:
-REPO    |   문서 코드 단위 DB 비관적 락 획득 (advisory lock)
-        |   기존 최대 버전 조회
-SERVICE |   다음 버전 계산 (+1)
-REPO    |   기존 활성 규정 비활성화
-        |   새 버전 저장
-        |     유니크 충돌 → 409 version_conflict
-        |   아웃박스 생성 (UPSERT)
-
+SERVICE | DB 트랜잭션 (0-SAVEPOINT 행 락 직렬화):
+REPO    |   ops.policies 행 잠금 조회 (doc_code, FOR UPDATE)
+SERVICE |   if 기존 규정 없음 (최초 생성):
+REPO    |     ops.policies 투기적 삽입 (latest_version=1, current_version=1, ON CONFLICT DO NOTHING RETURNING)
+SERVICE |       반환 0건 (동시 최초 생성 경합 패자) → 409 version_conflict
+REPO    |     ops.policy_revisions v1 삽입
+SERVICE |   else (기존 규정 개정 또는 재활성화):
+        |     다음 버전 계산 (latest_version + 1)
+REPO    |     ops.policy_revisions 새 리비전 삽입
+        |     ops.policies 버전 갱신 (latest_version, current_version)
+REPO    |   아웃박스 생성 (UPSERT · DB DEFAULT NOW)
 ROUTER  | 201 반환
 ```
 
-#### `DELETE /api/v1/policies/{doc_code}` — 규정 삭제
-- 인증: `X-Admin-Key`
+#### `DELETE /api/v1/policies/{doc_code}` — 규정 비활성화
+- 인증: `X-User-Id` (`OPERATOR`)
 - 입력: `doc_code`
 - 응답: `204`
 
 ```text
-ROUTER  | 관리자 키 불일치 → 401
-
+ROUTER  | 단명 세션 사용자 조회 · OPERATOR 권한 확인 (미등록 401 · 비활성 또는 비운영자 403)
 SERVICE | DB 트랜잭션:
-REPO    |   문서 코드 단위 DB 비관적 락 획득 (advisory lock)
-        |   활성 규정 비활성화
-        |     없음 → 404
-        |   아웃박스 생성 (DELETE)
-
+REPO    |   ops.policies 행 잠금 조회 (doc_code, FOR UPDATE)
+SERVICE |     없음 또는 current_version IS NULL → 404
+REPO    |   ops.policies 비활성화 (current_version = NULL, latest_version 유지)
+        |   아웃박스 생성 (DELETE · source_version = 비활성화 직전 current_version)
 ROUTER  | 204 반환
 ```
 
 ---
 
-### 1.3 `chat`
+### 1.4 `chat`
 
 #### `POST /api/v1/chat/stream` — AI 채팅 시작
-- 인증: `X-User-Id`
-- 입력: `ChatStreamRequest`
+- 인증: `X-User-Id` (`ACTIVE`)
+- 입력: `ChatStreamRequest` (`thread_id: UUID | None`)
 - 응답: `200 SSE`
 
 ```text
 # 1. 요청 · 소유자 사전 검증
 ROUTER  | 서버 종료 드레인 중 → 503 server_draining
-        | 사용자 ID 누락 → 401
-        | 사용자 ID 형식 오류 → 400
-REPO    | 기존 스레드면 DB 체크포인트 · 스레드 소유자 선확인 (미존재 시 감사 로그 폴백)
+        | 단명 세션 사용자 조회 (형식 오류 400 · 미등록 401 · 비활성 403)
+SERVICE | thread_id UUID 소문자 정규화 (미지정 시 새 UUIDv7 발급)
+REPO    | 기존 스레드면 DB 체크포인트 · ops.chat_threads 소유자 선확인
 SERVICE |   소유자 불일치 → 403
 
 # 2. 분산 락 획득
-INFRA   | Redis 분산 락 획득 (Lua CAS, thread_id 단위)
+INFRA   | Redis 분산 락 획득 (Lua CAS, 정규화 thread_id 단위)
         |   Redis 장애 → 503 lock_backend_unavailable
         |   이미 실행 중 → 409 thread_locked
 
 # 3. 상태 재검증 · 스트림 시작
         | try:
-REPO    |   락 안에서 DB 체크포인트 · 스레드 소유자 재조회
+REPO    |   락 안에서 DB 체크포인트 · ops.chat_threads 소유자 재조회
 SERVICE |   소유자 불일치 → 403
         |   LangGraph 체크포인트에 HITL(사용자 쓰기 승인) 대기 중 → 409 hitl_state_conflict
         |   DB 트랜잭션:
-REPO    |     DB 스레드 마스터 UPSERT (소유자 일치 · updated_at 단조 갱신)
+REPO    |     DB 스레드 마스터 UPSERT (user_id UUID FK · updated_at 단조 갱신)
 SERVICE |       타인 소유 충돌 → 403
-REPO    |     DB 사용자 메시지 감사 로그 저장
+REPO    |     DB 사용자 메시지 감사 로그 저장 (UUIDv7 PK · turn_id UUIDv7)
 ROUTER  |   SSE 스트림 시작
 AGENT   |     ↳ 에이전트 실행 루프 (처음부터)
         | finally:
@@ -163,17 +189,17 @@ INFRA   |   Redis 분산 락 해제 (Lua CAS owner 검증)
 상세 흐름: [에이전트 실행 루프](#에이전트-실행-루프)
 
 #### `POST /api/v1/chat/resume` — HITL 쓰기 승인 · 거절 재개
-- 인증: `X-User-Id`
-- 입력: `ChatResumeRequest`
+- 인증: `X-User-Id` (`ACTIVE`)
+- 입력: `ChatResumeRequest` (`thread_id: UUID`)
 - 응답: `200 SSE`
 
 ```text
 # 1. 요청 · 소유자 사전 검증
 ROUTER  | 서버 종료 드레인 중 → 503 server_draining
-        | 사용자 ID 누락 → 401
-        | 사용자 ID 형식 오류 → 400
+        | 단명 세션 사용자 조회 (형식 오류 400 · 미등록 401 · 비활성 403)
 SERVICE | LangGraph 체크포인터 미설정 → 409 hitl_state_conflict
-REPO    | DB 스레드 소유자 선확인 (존재 여부보다 먼저 검사, 미존재 시 감사 로그 폴백)
+        | thread_id UUID 소문자 정규화
+REPO    | ops.chat_threads 소유자 선확인 (존재 여부보다 먼저 검사)
 SERVICE |   소유자 불일치 → 403
 REPO    | DB 체크포인트 조회
 SERVICE |   체크포인트 없음 · 스레드 소유자 있음 → 409 hitl_state_conflict
@@ -181,13 +207,13 @@ SERVICE |   체크포인트 없음 · 스레드 소유자 있음 → 409 hitl_st
         |   소유자 불일치 → 403
 
 # 2. 분산 락 획득
-INFRA   | Redis 분산 락 획득 (Lua CAS, thread_id 단위)
+INFRA   | Redis 분산 락 획득 (Lua CAS, 정규화 thread_id 단위)
         |   Redis 장애 → 503 lock_backend_unavailable
         |   이미 실행 중 → 409 thread_locked
 
 # 3. 승인 확인 · 스트림 재개
         | try:
-REPO    |   락 안에서 DB 체크포인트 · 스레드 소유자 재조회
+REPO    |   락 안에서 DB 체크포인트 · ops.chat_threads 소유자 재조회
 SERVICE |   소유자 불일치 → 403
         |   대기 승인 없음 또는 승인 ID 불일치 → 409 hitl_state_conflict
         |   DB 트랜잭션:
@@ -202,7 +228,7 @@ INFRA   |   Redis 분산 락 해제 (Lua CAS owner 검증)
 
 #### 에이전트 실행 루프
 ```text
-AGENT   | LangGraph 턴 상태 초기화
+AGENT   | LangGraph 턴 상태 초기화 (user_id, user_key, emp_code, employment_status 바인딩)
 
         | loop:
 AGENT   |   최근 8턴 윈도우 구성 (이전 RAG 장애 시 검색 도구 제외, 거절 후 도구 제외)
@@ -210,18 +236,19 @@ INFRA   |   LiteLLM(ops-chat) 호출
 
         |   if 도구 호출 없음 or 반복 상한 도달 or 이미 거절됨 or RAG 장애 후 검색 재호출:
 AGENT   |     미실행 도구 호출이 남았으면 제거 후 LiteLLM 도구 없이 폴백 생성
-ROUTER  |     SSE token 송신
+ROUTER  |     SSE token 송신 (sources는 4필드 투영)
 SERVICE |     DB 트랜잭션:
 REPO    |       DB 스레드 마스터 updated_at 단조 갱신 (소유자 일치 검증)
-        |       DB 어시스턴트 감사 로그 저장
+        |       DB 어시스턴트 감사 로그 저장 (8필드 AuditSourceSnapshot 지문 포함)
         |         갱신 · 저장 실패 → SSE error 송신 후 종료
 ROUTER  |     SSE done 송신 후 종료
 
         |   if 읽기 도구 있음:
         |     parallel (asyncio.gather):
-INFRA   |       retrieval-service 검색 호출
+INFRA   |       retrieval-service 검색 호출 (LLM 프롬프트는 UUID 대신 display_ref 노출)
         |         연결 실패 → RAG_SERVICE_UNAVAILABLE 기록 (Fail-Closed)
-INFRA   |       FastMCP 읽기 도구 호출
+AGENT   |       get_employee_profile 비직원 또는 퇴사자면 MCP 호출 생략 후 employee_profile_unavailable 반환
+INFRA   |       그 외 FastMCP 읽기 도구 호출
 AGENT   |     근거 문서 병합 · 반복 횟수 증가
         |     대기 쓰기 도구 없거나 반복 상한 도달 → continue
 
@@ -243,52 +270,52 @@ AGENT   |       남은 쓰기 도구 있고 반복 상한 미만 → 다음 쓰�
 SSE 이벤트: `status`(노드 전환) · `sources`(RAG 근거) · `token`(답변 조각) · `approval_required`(승인 대기) · `done`(완료) · `error`(오류)
 
 #### `GET /api/v1/chat/threads` — 최근 대화 스레드 목록 조회
-- 인증: `X-User-Id`
+- 인증: `X-User-Id` (`ACTIVE`)
 - 입력: `limit`
 - 응답: `200 ChatThreadListResponse`
 
 ```text
-ROUTER  | 사용자 ID 누락 → 401
-        | 사용자 ID 형식 오류 → 400
+ROUTER  | 단명 세션 사용자 조회 (형식 오류 400 · 미등록 401 · 비활성 403)
 SERVICE | DB 세션 팩토리 미초기화 → 503 service_unavailable
-REPO    | DB 본인 스레드 목록 조회 (updated_at DESC, thread_id DESC)
+REPO    | DB 본인 스레드 목록 조회 (user_id = current_user.id, updated_at DESC, id DESC)
 ROUTER  | 200 반환
 ```
 
 #### `GET /api/v1/chat/history/{thread_id}` — 대화 이력 조회
-- 인증: `X-User-Id`
-- 입력: `thread_id`
+- 인증: `X-User-Id` (`ACTIVE`)
+- 입력: `thread_id: UUID`
 - 응답: `200 ChatHistoryResponse`
 
 ```text
-ROUTER  | 사용자 ID 누락 → 401
-        | 사용자 ID 형식 오류 → 400
-REPO    | DB 스레드 소유자 조회 (미존재 시 감사 로그 폴백) · 체크포인트 존재 조회
+ROUTER  | 단명 세션 사용자 조회 (형식 오류 400 · 미등록 401 · 비활성 403)
+SERVICE | thread_id UUID 소문자 정규화
+REPO    | ops.chat_threads 소유자 조회 · 체크포인트 존재 조회
 SERVICE | 둘 다 없음 → 404
         | 소유자 불일치 → 403
-REPO    | DB 대화 감사 로그 목록 조회
+REPO    | DB 최근 500건 감사 로그 조회 (created_at DESC, id DESC)
+SERVICE | 시간순 + 동일 시각 user 우선 타이브레이킹 정렬
 ROUTER  | 200 반환
 ```
 
 ---
 
-### 1.4 `rag`
+### 1.5 `rag`
 
 #### `GET /api/v1/rag/sync-status` — RAG 동기화 상태 조회
 - 입력: `limit`
 - 응답: `200 RagSyncStatusResponse`
 
 ```text
-REPO    | DB 아웃박스 상태 집계 (조회 후 DB 커넥션 즉시 반환)
+REPO    | DB 아웃박스 2-분기 부분 인덱스 집계 (PENDING/PUBLISHING + DEAD_LETTER)
 INFRA   | httpx로 retrieval-service GET /v1/sync-status 호출
         |   연결 불가 → ops 집계 + knowledge_status="unavailable"로 200 반환
-SERVICE | ops 집계와 워커 동기화 상태 병합
+SERVICE | ops 집계와 worker_counts · serving_counts 병합
 ROUTER  | 200 반환
 ```
 
 ---
 
-### 1.5 `system`
+### 1.6 `system`
 
 #### `GET /` — 웹 콘솔 HTML 조회
 - 응답: `200 text/html`
@@ -322,28 +349,29 @@ ROUTER  | 격리 CollectorRegistry 지표 렌더링 후 200 반환
 
 ---
 
-### 1.6 `outbox-relay` (백그라운드 워커)
+### 1.7 `outbox-relay` (백그라운드 워커)
 
 #### 아웃박스 폴링 · 발행
 ```text
-# 1. 배치 선점
+# 1. 단일 CTE 배치 선점 · 만료 회수
 SERVICE | DB 트랜잭션:
-REPO    |   만료된 점유(리스) 회수
-        |   미발행 배치 선점 (DB 비관적 락 FOR UPDATE SKIP LOCKED)
+REPO    |   단일 CTE claim_outbox_batch 실행 (DB NOW 기준 available_at <= NOW, FOR UPDATE SKIP LOCKED)
+        |     만료 행 재선점(retry_count + 1) · 한도 초과 만료 행 DEAD_LETTER 동시 확정
+SERVICE |   만료 DEAD_LETTER 행 건별 에러 로그 기록
 
 # 2. 건별 발행 · 상태 확정
-        | for job in 배치:
+        | for job in 선점 배치:
         |   if 종료 시그널 수신:
-REPO    |     남은 배치 점유 반납 후 중단
+REPO    |     남은 배치 점유 반납 (available_at = NOW, lock_token = NULL) 후 중단
         |   if 페이로드 검증 실패 또는 크기 상한 초과:
 REPO    |     DB DEAD_LETTER 기록 → continue
 INFRA   |   RabbitMQ 발행 (UPSERT는 upsert Quorum 큐, DELETE는 delete Quorum 큐)
         |     if 브로커 장애:
 REPO    |       재시도 한도 초과 → DB DEAD_LETTER 기록
-        |       한도 미만 → 지수 백오프 재시도 예약
-        |       남은 배치 점유 반납
+        |       한도 미만 → DB NOW 기준 지수 백오프 available_at 예약
+        |       남은 배치 점유 즉시 반납 (독립 예외 격리 로깅)
 SERVICE |       배치 중단 후 백오프 대기
-REPO    |   DB 아웃박스 PUBLISHED 확정 · 페이로드 비움
+REPO    |   DB 아웃박스 PUBLISHED 확정 · 페이로드 비움 (lock_token = NULL)
 ```
 
 ---
@@ -368,28 +396,28 @@ SERVICE | 평가 모드 비활성 and mode != hybrid_rerank → 403
 # 2. 기본 검색 경로
         | if mode == hybrid_rerank:
         |   parallel (asyncio.gather):
-INFRA   |     LiteLLM/Infinity 질의 임베딩
+INFRA   |     LiteLLM/Infinity 질의 임베딩 (HalfVector 변환)
 DOMAIN  |     Kiwi 형태소 분석
-REPO    |   DB 3채널 RRF 조회 (벡터 HNSW · FTS · bigm)
+REPO    |   DB 3채널 RRF 조회 (rag_chunks halfvec HNSW · FTS · bigm) 후 최종 후보만 source_documents JOIN
         |     후보 없음 → 200 반환 (NO_RELEVANT_DOCUMENTS)
 SERVICE |   리랭킹 잔여 시간 부족 → 503 ml_service_unavailable
 INFRA   |   LiteLLM/Infinity Cross-Encoder 리랭킹 (재시도 0회)
         |     실패 → 503 ml_service_unavailable
-SERVICE |   점수 임계치 필터
+SERVICE |   점수 임계치 필터 (content_hash 포함 SearchItem 조립)
         |     통과 없음 → 200 반환 (NO_RELEVANT_DOCUMENTS)
 ROUTER  |   200 반환 (OK)
 
 # 3. 평가 모드 전용 경로
         | elif mode == vector:
-INFRA   |   LiteLLM/Infinity 질의 임베딩
-REPO    |   DB 벡터(HNSW) 조회
+INFRA   |   LiteLLM/Infinity 질의 임베딩 (HalfVector 변환)
+REPO    |   DB MATERIALIZED halfvec HNSW 조회 후 source_documents JOIN
 SERVICE |   유사도 임계치 필터
 ROUTER  |   200 반환
 
         | elif mode == lexical:
 DOMAIN  |   Kiwi 형태소 분석
         |     토큰 없음 → 200 반환 (NO_RELEVANT_DOCUMENTS)
-REPO    |   DB FTS · bigm RRF 조회
+REPO    |   DB FTS · bigm RRF 조회 후 source_documents JOIN
 ROUTER  |   200 반환
 ```
 
@@ -404,7 +432,7 @@ ROUTER  |   200 반환
 
 ```text
 ROUTER  | 내부 토큰 불일치 → 401
-REPO    | DB 동기화 상태 집계 · 최근 이력 조회
+REPO    | source_documents 명시 컬럼 3쿼리 조회 (raw_body 제외: worker_counts · serving_counts · recent_states)
 SERVICE | 오류 코드 표준 목록으로 정규화
 ROUTER  | 200 반환
 ```
@@ -437,12 +465,12 @@ ROUTER  | knowledge DB 상태 확인
 ```text
 # 1. 메시지 수신 · 사전 필터
 INFRA   | RabbitMQ upsert Quorum 큐 수신
-SERVICE | 페이로드 검증
+SERVICE | 페이로드 검증 (BOARD_POST department_name·category 누락 포함)
         |   if 누락 또는 형식 오류:
-REPO    |     DB DEAD_LETTER 기록
+REPO    |     단일 앵커 행 락 획득 후 DB DEAD_LETTER 기록
 INFRA   |     RabbitMQ DLQ 이관 · ACK 후 종료
-REPO    | 마지막 반영 버전(워터마크) 조회
-        |   if 이벤트 버전 <= 워터마크:
+REPO    | 서빙 워터마크 조회 (serving_version, serving_op_rank)
+        |   if 이벤트 버전 <= 서빙 워터마크:
 INFRA   |     임베딩 생략 · RabbitMQ ACK 후 종료
 
 # 2. 전처리 · 임베딩 (트랜잭션 밖)
@@ -451,17 +479,16 @@ INFRA   |   종료 시그널 → RabbitMQ requeue
 INFRA   | LiteLLM/Infinity 마이크로 배치 임베딩
         |   종료 시그널 → RabbitMQ requeue
         |   if 실패:
-REPO    |     DB FAILED 기록 (기존 SYNCED 워터마크 유지)
+REPO    |     단일 앵커 행 락 획득 후 시도 축 FAILED 기록 (DEAD_LETTER 강등 금지 · 서빙 축 유지)
 INFRA   |     RabbitMQ retry 큐 이관 후 종료
 
 # 3. DB 직렬 반영 · 완료
 SERVICE | DB 직렬 트랜잭션:
-REPO    |   문서 단위 DB 비관적 락 (advisory lock)
-        |   워터마크 재확인
+REPO    |   source_documents Fast-Path 단일 앵커 행 락 (SELECT FOR UPDATE, 0건 시 INSERT ON CONFLICT DO NOTHING 후 재조회)
+        |   서빙 워터마크 재확인
         |     구버전 → 트랜잭션 종료 (반영 생략)
-        |   기존 활성 청크 비활성화
-        |   새 청크 배치 UPSERT
-        |   동기화 상태 SYNCED 갱신
+        |   기존 rag_chunks 물리 DELETE 후 새 halfvec(1024) 청크 배치 INSERT
+        |   source_documents 서빙 축 ACTIVE · raw_body 갱신 (시도 축은 최신 이상일 때만 조건부 SYNCED)
 INFRA   | RabbitMQ ACK
 ```
 
@@ -470,11 +497,11 @@ INFRA   | RabbitMQ ACK
 INFRA   | RabbitMQ delete Quorum 큐 수신 (ML 호출 없음)
 
 SERVICE | DB 직렬 트랜잭션:
-REPO    |   문서 단위 DB 비관적 락 (advisory lock)
-        |   워터마크 재확인
+REPO    |   source_documents Fast-Path 단일 앵커 행 락 (SELECT FOR UPDATE, 0건 시 INSERT ON CONFLICT DO NOTHING 후 재조회)
+        |   서빙 워터마크 재확인
         |     구버전 → 트랜잭션 종료 (반영 생략)
-        |   기존 활성 청크 비활성화
-        |   삭제 기록(툼스톤)으로 동기화 상태 갱신
+        |   기존 rag_chunks 물리 DELETE
+        |   source_documents 서빙 축 DELETED · raw_body NULL 파기 (시도 축은 최신 이상일 때만 조건부 SYNCED)
 
 INFRA   | RabbitMQ ACK
 ```
@@ -487,12 +514,12 @@ INFRA   | RabbitMQ ACK
 
 #### `get_employee_profile` — 직원 프로필 조회
 - 인증: `Bearer MCP_API_TOKEN`
-- 입력: 없음 (호출 측 에이전트가 요청자 `user_id`를 사번으로 강제 주입)
+- 입력: 없음 (호출 측 에이전트가 요청자 활성 직원의 `emp_code`를 강제 주입)
 - 응답: 프로필 객체
 
 ```text
 ROUTER  | 토큰 불일치 → 401
-REPO    | 읽기 전용 DB VIEW(mcp_readonly)에서 본인 직원 프로필 조회
+REPO    | 읽기 전용 DB VIEW(mcp_readonly, ACTIVE 직원 allowlist)에서 본인 직원 프로필 조회
         |   없음 → EMPLOYEE_NOT_FOUND 반환
 ROUTER  | 프로필 반환
 ```

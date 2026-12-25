@@ -240,7 +240,6 @@ class TestMarkdownClauseChunker:
         base_event = KnowledgeSyncEvent(
             source_type="POLICY_DOC",
             source_key="POL-LARGE",
-            source_record_id=1,
             source_version=1,
             op_type="UPSERT",
             op_rank=0,

@@ -60,22 +60,24 @@ make setup
 make prepare-onnx
 
 # 3. 스택 기동, 준비 확인, 초기 데이터 25건 적재와 색인 대기
+# (기존 볼륨이 있다면 클린 0001 베이스라인 적용을 위해 먼저 docker compose down -v 실행)
 make up
 curl -s http://127.0.0.1:8000/ready   # 200 응답 확인 후 다음 단계 실행
 make seed
 ```
 
+- 기존 `BIGSERIAL` 로컬 볼륨은 인플레이스 업그레이드를 지원하지 않으므로, 최초 갱신 시 `docker compose down -v && docker compose up -d --build`로 클린 리셋한 뒤 `make seed`를 실행하세요.
 - `GEMINI_API_KEY`가 비어 있어도 `make up`, `/ready`, `make seed`까지는 통과하고 첫 채팅 요청에서 오류가 납니다. 실행 전에 `.env`에 키를 채워 두세요.
 - `make prepare-onnx`는 `BAAI/bge-m3`와 `BAAI/bge-reranker-v2-m3`를 현재 CPU 아키텍처에 맞게 양자화해 `.cache/infinity_onnx/`에 저장합니다. 한 번 만들어 두면 다음부터는 오프라인으로 재사용합니다.
 - `make seed`가 끝나면 브라우저에서 `http://127.0.0.1:8000`을 열면 됩니다. OpenAPI 문서는 `http://127.0.0.1:8000/docs`에 있습니다.
 
 ### 동작 확인 시나리오
 
-로컬에서 바로 테스트할 수 있게 일반 사용자는 콘솔 우상단 프로필 메뉴에서 사번을 골라 전환하고, 게시글과 규정 쓰기 API만 `X-Admin-Key`로 보호합니다. 서버는 고른 `user_id` 기준으로 스레드 소유권과 쓰기 승인, 사번 주입을 검사합니다.
+로컬에서 바로 테스트할 수 있게 콘솔 우상단 **사용자 계정 전환** 메뉴에서 `ops.users` 계정을 골라 전환할 수 있습니다. 서버는 선택한 `X-User-Id` 기준으로 스레드 소유권, 쓰기 승인, 사번 주입, 그리고 게시글·규정 쓰기 권한(`OPERATOR` 역할)을 검사합니다.
 
-1. **MCP와 하이브리드 RAG 동시 질의**: 기본 사용자 김민수 `EMP-001`로 `"내 남은 연차 확인하고, POL-LEAVE 연차 이월 규정과 연말 집중 휴가 기간 안내를 함께 알려줘."`를 입력하면 잔여 연차 12.5일과 근거 문서 2건이 나옵니다.
+1. **MCP와 하이브리드 RAG 동시 질의**: 기본 사용자 김민수 `EMP-001`(`MEMBER`)으로 `"내 남은 연차 확인하고, POL-LEAVE 연차 이월 규정과 연말 집중 휴가 기간 안내를 함께 알려줘."`를 입력하면 잔여 연차 12.5일과 근거 문서 2건이 나옵니다.
 2. **사람 승인 쓰기 흐름**: `"총무팀 general_affairs 채널로 연말 집중 휴가 기간 안내 웹훅 알림 보내줘."`를 입력합니다. 승인 카드가 뜨면 승인이나 거절을 눌러 재개 동작을 확인합니다. 채널 URL이 비어 있는 기본 로컬 설정에서는 외부 요청을 보내지 않고 `mock_sent`를 돌려줍니다.
-3. **관리자 CRUD와 비동기 색인**: 우상단 `읽기 전용` 버튼을 눌러 로컬 `ADMIN_API_KEY` 기본값 `dev-admin-key`를 입력합니다. 게시글이나 규정을 저장한 뒤 **동기화 상태** 탭에서 색인이 끝나는지 확인합니다.
+3. **운영자 CRUD와 비동기 색인**: 우상단 계정 전환 메뉴에서 운영자(`OPERATOR`) 계정인 이서연 `EMP-002` 또는 `ops-console`로 전환합니다. 게시글이나 규정을 저장한 뒤 **동기화 상태** 탭에서 색인이 끝나는지 확인합니다.
 
 ### 로컬 엔드포인트, 설정, 종료
 
@@ -202,7 +204,7 @@ flowchart TB
 - **Fail-Closed 장애 격리와 정상 종료**: 검색이나 로컬 ML에 장애가 나면 추측해서 답하지 않고 오류를 돌려줍니다. Langfuse가 죽어도 채팅 응답은 그대로 나가고, `SIGTERM`을 받으면 새 채팅만 막은 채 열려 있는 SSE 연결이 끝날 때까지 기다렸다 종료합니다.
 - **운영 기동 차단**: `APP_ENV=production`에서 기본 시크릿, 평문 무인증 Redis, 값이 들어 있는 `DEFAULT_USER_ID`, `ALLOW_EVAL_SEARCH_MODE=true`, HTTPS가 아닌 웹훅 설정이 남아 있으면 서비스가 뜨지 않고 바로 종료됩니다.
 
-ADR 5건의 상세 근거와 장애 모드별 복구 표는 [docs/architecture.md](docs/architecture.md)에, 전체 라우트와 도구 실행 흐름은 [docs/flows.md](docs/flows.md)에 정리했습니다.
+ADR 6건의 상세 근거와 장애 모드별 복구 표는 [docs/architecture.md](docs/architecture.md)에, 전체 라우트와 도구 실행 흐름은 [docs/flows.md](docs/flows.md)에 정리했습니다.
 
 ## 테스트와 RAG 품질 평가
 
@@ -231,7 +233,7 @@ uv run python scripts/eval_benchmark.py
 
 | 문서 | 다루는 내용 |
 | :--- | :--- |
-| [docs/architecture.md](docs/architecture.md) | 5개 서비스 구성, 3-Role 스키마 경계, ADR 5건, 보안과 장애 격리 기준 |
+| [docs/architecture.md](docs/architecture.md) | 5개 서비스 구성, 3-Role 스키마 경계, ADR 6건, 보안과 장애 격리 기준 |
 | [docs/flows.md](docs/flows.md) | 전체 API 라우트, 백그라운드 워커, MCP 도구 5종의 단계별 실행 흐름 |
 | [docs/package-structure.md](docs/package-structure.md) | 도메인과 프로세스 격리 원칙, 표준 파일별 책임, 새 기능 추가 절차 |
 | [docs/coding-conventions.md](docs/coding-conventions.md) | 트랜잭션 소유권, Fail-Closed와 무재시도, 구조화 로깅, 타입과 CSP 규칙 |
