@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -16,7 +17,10 @@ from app.knowledge.api.search.service import (
     RetrievalResult,
     RetrievedChunk,
     apply_rerank_cutoff,
+    filter_vector_candidates,
+    row_to_retrieved_chunk,
 )
+from app.knowledge.api.sync.service import build_sync_status_response, sanitize_sync_error_code
 from app.knowledge.common.config import RetrievalSettings
 from app.knowledge.common.ml_client import (
     EMBEDDING_DIMENSION,
@@ -26,7 +30,7 @@ from app.knowledge.common.ml_client import (
     RerankerProtocol,
     _extract_indexed_items,
 )
-from app.shared.contracts.enums import SearchMode
+from app.shared.contracts.enums import SearchMode, ServingStatus, SyncErrorCode, SyncStatus
 from app.shared.runtime.logging import trace_id_var
 
 
@@ -190,6 +194,193 @@ class TestRerankCutoffAndAbstention:
         )
         assert all_nan_kept == []
         assert all_nan_abstained is True
+
+
+class TestVectorCutoffRowConversionAndSyncStatusAggregation:
+    def test_row_to_retrieved_chunk_handles_policy_post_fallbacks_and_non_dict_metadata(self) -> None:
+        policy_chunk = row_to_retrieved_chunk(
+            {
+                "id": str(_chunk_uuid(10)),
+                "source_type": "POLICY_DOC",
+                "source_key": "POL-EXPENSE",
+                "source_version": 2,
+                "chunk_index": 1,
+                "doc_title": None,
+                "section_title": "제2조 한도",
+                "content": "월 5만원",
+                "content_hash": "a" * 64,
+                "metadata": {"doc_code": "POL-EXPENSE-ALT"},
+                "dense_rank": 1,
+                "fts_rank": 3,
+                "bigm_rank": None,
+            },
+            score=0.88,
+            rrf_score=0.042,
+        )
+        assert policy_chunk.chunk_id == _chunk_uuid(10)
+        assert policy_chunk.source_id == "policy:POL-EXPENSE-ALT:v2#c1"
+        assert policy_chunk.doc_key == "policy:POL-EXPENSE-ALT"
+        assert policy_chunk.title == "제2조 한도"
+        assert policy_chunk.channel_ranks == {"dense": 1, "fts": 3}
+
+        # Non-dict metadata safely collapses to {} and post title falls back to post:<source_key>
+        post_chunk = row_to_retrieved_chunk(
+            {
+                "id": _chunk_uuid(11),
+                "source_type": "BOARD_POST",
+                "source_key": "post-key-1",
+                "source_version": 1,
+                "chunk_index": 0,
+                "doc_title": None,
+                "section_title": "",
+                "content": "공지 내용",
+                "content_hash": "b" * 64,
+                "metadata": ["unexpected-list"],
+            },
+            score=0.5,
+        )
+        assert post_chunk.source_id == "post:post-key-1:v1#c0"
+        assert post_chunk.doc_key == "post:post-key-1"
+        assert post_chunk.title == "post:post-key-1"
+        assert post_chunk.metadata == {}
+        assert post_chunk.channel_ranks == {}
+
+    def test_filter_vector_candidates_applies_threshold_skips_non_finite_preserves_dense_rank_and_guards_top_k(
+        self,
+    ) -> None:
+        raw_rows = [
+            {
+                "id": _chunk_uuid(1),
+                "source_type": "POLICY_DOC",
+                "source_key": "POL-1",
+                "source_version": 1,
+                "chunk_index": 0,
+                "doc_title": "규정 1",
+                "section_title": "",
+                "content": "내용 1",
+                "content_hash": "1" * 64,
+                "metadata": {},
+                "cosine_sim": float("nan"),
+            },
+            {
+                "id": _chunk_uuid(2),
+                "source_type": "POLICY_DOC",
+                "source_key": "POL-2",
+                "source_version": 1,
+                "chunk_index": 0,
+                "doc_title": "규정 2",
+                "section_title": "",
+                "content": "내용 2",
+                "content_hash": "2" * 64,
+                "metadata": {},
+                "cosine_sim": 0.3499,
+            },
+            {
+                "id": _chunk_uuid(3),
+                "source_type": "POLICY_DOC",
+                "source_key": "POL-3",
+                "source_version": 1,
+                "chunk_index": 0,
+                "doc_title": "규정 3",
+                "section_title": "",
+                "content": "내용 3",
+                "content_hash": "3" * 64,
+                "metadata": {},
+                "cosine_sim": 0.35,
+            },
+            {
+                "id": _chunk_uuid(4),
+                "source_type": "POLICY_DOC",
+                "source_key": "POL-4",
+                "source_version": 1,
+                "chunk_index": 0,
+                "doc_title": "규정 4",
+                "section_title": "",
+                "content": "내용 4",
+                "content_hash": "4" * 64,
+                "metadata": {},
+                "cosine_sim": float("inf"),
+            },
+            {
+                "id": _chunk_uuid(5),
+                "source_type": "POLICY_DOC",
+                "source_key": "POL-5",
+                "source_version": 1,
+                "chunk_index": 0,
+                "doc_title": "규정 5",
+                "section_title": "",
+                "content": "내용 5",
+                "content_hash": "5" * 64,
+                "metadata": {},
+                "cosine_sim": 0.72,
+            },
+            {
+                "id": _chunk_uuid(6),
+                "source_type": "POLICY_DOC",
+                "source_key": "POL-6",
+                "source_version": 1,
+                "chunk_index": 0,
+                "doc_title": "규정 6",
+                "section_title": "",
+                "content": "내용 6",
+                "content_hash": "6" * 64,
+                "metadata": {},
+                "cosine_sim": 0.65,
+            },
+        ]
+
+        assert filter_vector_candidates(raw_rows, threshold=0.35, top_k=0) == []
+        assert filter_vector_candidates(raw_rows, threshold=0.35, top_k=-2) == []
+        assert filter_vector_candidates([], threshold=0.35, top_k=5) == []
+
+        kept = filter_vector_candidates(raw_rows, threshold=0.35, top_k=2)
+        assert [item.chunk_id for item in kept] == [_chunk_uuid(3), _chunk_uuid(5)]
+        assert [item.channel_ranks for item in kept] == [{"dense": 3}, {"dense": 5}]
+        assert [item.score for item in kept] == [0.35, 0.72]
+        assert all("dense_rank" not in row for row in raw_rows)
+
+    def test_sanitize_sync_error_code_and_build_sync_status_response(self) -> None:
+        assert sanitize_sync_error_code(None) is None
+        assert sanitize_sync_error_code("   ") is None
+        assert sanitize_sync_error_code("  db_error ") == SyncErrorCode.DB_ERROR
+        assert sanitize_sync_error_code("DB_ERROR") == SyncErrorCode.WORKER_ERROR
+        assert sanitize_sync_error_code("UNEXPECTED_INTERNAL_CODE") == SyncErrorCode.WORKER_ERROR
+
+        updated_at = datetime(2026, 2, 1, 12, 0, 0, tzinfo=UTC)
+        resp = build_sync_status_response(
+            worker_count_rows=[
+                {"last_attempt_status": SyncStatus.SYNCED, "cnt": 10},
+                {"last_attempt_status": SyncStatus.DEAD_LETTER, "cnt": 2},
+            ],
+            serving_count_rows=[
+                {"serving_status": ServingStatus.ACTIVE, "cnt": 9},
+                {"serving_status": ServingStatus.DELETED, "cnt": 1},
+            ],
+            recent_rows=[
+                {
+                    "source_type": "POLICY_DOC",
+                    "source_key": "POL-EXPENSE",
+                    "title": "경비 규정",
+                    "serving_status": ServingStatus.ACTIVE,
+                    "serving_version": 2,
+                    "serving_op_rank": 0,
+                    "last_attempt_version": 3,
+                    "last_attempt_op_rank": 0,
+                    "last_attempt_status": SyncStatus.FAILED,
+                    "last_error_code": "UNKNOWN_RAW_ERR",
+                    "retry_count": 2,
+                    "updated_at": updated_at,
+                }
+            ],
+        )
+        assert resp.worker_counts.synced == 10
+        assert resp.worker_counts.failed == 0
+        assert resp.worker_counts.dead_letter == 2
+        assert resp.serving_counts.active == 9
+        assert resp.serving_counts.deleted == 1
+        assert resp.serving_counts.none == 0
+        assert len(resp.recent_states) == 1
+        assert resp.recent_states[0].last_error_code == SyncErrorCode.WORKER_ERROR
 
 
 class TestLiteLLMReranker:

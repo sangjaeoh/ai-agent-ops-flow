@@ -47,6 +47,39 @@ def trim_conversation_window(
     return [*leading_system, *msg_list[cut_idx:]]
 
 
+def decide_next_node_after_reasoner(
+    *,
+    turn_messages: Sequence[AnyMessage],
+    iteration_count: int,
+    max_iterations: int,
+    stop_reason: StopReason | None,
+) -> Literal["execute_read_tools", "execute_write_tool", "finalize_turn"]:
+    last_ai = get_last_ai_turn_message(turn_messages)
+    tool_calls = list(getattr(last_ai, "tool_calls", None) or []) if last_ai is not None else []
+
+    if not tool_calls:
+        return "finalize_turn"
+
+    if iteration_count >= max_iterations:
+        return "finalize_turn"
+
+    if stop_reason == "hitl_rejected":
+        return "finalize_turn"
+
+    # 같은 턴에서 RAG_SERVICE_UNAVAILABLE을 이미 받았다면 모델이 재호출을 요청해도 검색 루프를 다시 돌지 않는다.
+    if has_rag_unavailable_signal(turn_messages) and any(
+        str(tc.get("name", "")) == SEARCH_TOOL_NAME for tc in tool_calls
+    ):
+        return "finalize_turn"
+
+    read_calls, write_calls = split_tool_calls(tool_calls)
+    if read_calls:
+        return "execute_read_tools"
+    if write_calls:
+        return "execute_write_tool"
+    return "finalize_turn"
+
+
 def _select_fallback_policy(
     *,
     rag_unavailable: bool,
@@ -127,32 +160,12 @@ class ReasoningNodes:
         runtime: Runtime[AgentContext],
     ) -> Literal["execute_read_tools", "execute_write_tool", "finalize_turn"]:
         ctx = get_context(runtime)
-        turn_messages = list(state.get("turn_messages") or [])
-        last_ai = get_last_ai_turn_message(turn_messages)
-        tool_calls = list(getattr(last_ai, "tool_calls", None) or []) if last_ai is not None else []
-
-        if not tool_calls:
-            return "finalize_turn"
-
-        iteration_count = int(state.get("iteration_count") or 0)
-        if iteration_count >= ctx.max_iterations:
-            return "finalize_turn"
-
-        if state.get("stop_reason") == "hitl_rejected":
-            return "finalize_turn"
-
-        # 같은 턴에서 RAG_SERVICE_UNAVAILABLE을 이미 받았다면 모델이 재호출을 요청해도 검색 루프를 다시 돌지 않는다.
-        if has_rag_unavailable_signal(turn_messages) and any(
-            str(tc.get("name", "")) == SEARCH_TOOL_NAME for tc in tool_calls
-        ):
-            return "finalize_turn"
-
-        read_calls, write_calls = split_tool_calls(tool_calls)
-        if read_calls:
-            return "execute_read_tools"
-        if write_calls:
-            return "execute_write_tool"
-        return "finalize_turn"
+        return decide_next_node_after_reasoner(
+            turn_messages=list(state.get("turn_messages") or []),
+            iteration_count=int(state.get("iteration_count") or 0),
+            max_iterations=ctx.max_iterations,
+            stop_reason=state.get("stop_reason"),
+        )
 
     async def finalize_turn(
         self,
@@ -203,4 +216,4 @@ class ReasoningNodes:
         }
 
 
-__all__ = ["ReasoningNodes", "trim_conversation_window"]
+__all__ = ["ReasoningNodes", "decide_next_node_after_reasoner", "trim_conversation_window"]

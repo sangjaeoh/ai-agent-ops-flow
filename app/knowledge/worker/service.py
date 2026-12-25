@@ -19,6 +19,7 @@ from app.knowledge.worker.repository import (
     delete_document_chunks,
     fetch_sync_watermark,
     insert_rag_chunks,
+    is_stale_for_serving,
     lock_or_create_source_document,
     mark_source_document_deleted,
     mark_source_document_upserted,
@@ -31,11 +32,107 @@ from app.shared.broker.protocol import (
     RetryableConsumerError,
 )
 from app.shared.contracts.content import compute_content_hash, format_board_post_content
-from app.shared.contracts.enums import OpType, SourceType, SyncErrorCode, SyncStatus
+from app.shared.contracts.enums import OpType, SourceType, SyncErrorCode
 from app.shared.contracts.events import KnowledgeSyncEvent
 from app.shared.contracts.ids import new_uuidv7
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class IndexingErrorDecision:
+    error_code: str
+    non_retryable: bool
+    translated: Exception
+
+
+@dataclass(frozen=True, slots=True)
+class CanonicalDocument:
+    canonical_text: str
+    metadata: dict[str, Any]
+    content_hash: str
+
+
+def classify_indexing_error(exc: Exception) -> IndexingErrorDecision:
+    if isinstance(exc, RequeueMessageError):
+        raise exc
+    if isinstance(exc, NonRetryableConsumerError):
+        return IndexingErrorDecision(error_code=exc.error_code, non_retryable=True, translated=exc)
+    if isinstance(exc, RetryableConsumerError):
+        return IndexingErrorDecision(error_code=exc.error_code, non_retryable=False, translated=exc)
+    if isinstance(exc, MLServiceUnavailableError):
+        code = SyncErrorCode.ML_SERVICE_UNAVAILABLE
+        return IndexingErrorDecision(
+            error_code=code,
+            non_retryable=False,
+            translated=RetryableConsumerError(code, str(exc)),
+        )
+    if isinstance(exc, (SQLAlchemyError, PsycopgError)):
+        code = SyncErrorCode.DB_ERROR
+        return IndexingErrorDecision(
+            error_code=code,
+            non_retryable=False,
+            translated=RetryableConsumerError(code, str(exc)),
+        )
+    if isinstance(exc, ValueError):
+        code = SyncErrorCode.INVALID_EVENT_PAYLOAD
+        return IndexingErrorDecision(
+            error_code=code,
+            non_retryable=True,
+            translated=NonRetryableConsumerError(code, str(exc)),
+        )
+    code = SyncErrorCode.WORKER_ERROR
+    return IndexingErrorDecision(
+        error_code=code,
+        non_retryable=False,
+        translated=RetryableConsumerError(code, str(exc)),
+    )
+
+
+def build_canonical_document(event: KnowledgeSyncEvent) -> CanonicalDocument:
+    if event.payload is None:
+        raise NonRetryableConsumerError(SyncErrorCode.INVALID_EVENT_PAYLOAD, "UPSERT event is missing payload.")
+
+    meta = event.payload.metadata
+    if event.source_type == SourceType.BOARD_POST:
+        department_name = (meta.department_name or "").strip()
+        if not department_name:
+            raise NonRetryableConsumerError(
+                SyncErrorCode.INVALID_EVENT_PAYLOAD,
+                "BOARD_POST UPSERT event is missing metadata.department_name.",
+            )
+        dept_code = (meta.dept_code or "").strip() or None
+        category = (meta.category or "").strip()
+        if not category:
+            raise NonRetryableConsumerError(
+                SyncErrorCode.INVALID_EVENT_PAYLOAD,
+                "BOARD_POST UPSERT event is missing metadata.category.",
+            )
+        canonical = format_board_post_content(
+            title=event.payload.title,
+            department=department_name,
+            category=category,
+            content=event.payload.body,
+        )
+        doc_meta: dict[str, Any] = {
+            "dept_code": dept_code,
+            "department_name": department_name,
+            "category": category,
+        }
+    else:
+        doc_code = (meta.doc_code or event.source_key).strip() or event.source_key
+        canonical = event.payload.body
+        doc_meta = {
+            "doc_code": doc_code,
+            "effective_date": meta.effective_date,
+        }
+
+    content_hash = event.content_hash or compute_content_hash(canonical)
+    return CanonicalDocument(
+        canonical_text=canonical,
+        metadata=doc_meta,
+        content_hash=content_hash,
+    )
 
 
 @dataclass(frozen=True)
@@ -122,28 +219,14 @@ class KnowledgeIndexer:
         ctx: DeliveryContext,
         exc: Exception,
     ) -> Exception:
-        if isinstance(exc, NonRetryableConsumerError):
-            await self._record_failure_best_effort(event, ctx, error_code=exc.error_code, non_retryable=True)
-            return exc
-        if isinstance(exc, RetryableConsumerError):
-            await self._record_failure_best_effort(event, ctx, error_code=exc.error_code, non_retryable=False)
-            return exc
-        if isinstance(exc, MLServiceUnavailableError):
-            code = SyncErrorCode.ML_SERVICE_UNAVAILABLE
-            await self._record_failure_best_effort(event, ctx, error_code=code, non_retryable=False)
-            return RetryableConsumerError(code, str(exc))
-        if isinstance(exc, (SQLAlchemyError, PsycopgError)):
-            code = SyncErrorCode.DB_ERROR
-            await self._record_failure_best_effort(event, ctx, error_code=code, non_retryable=False)
-            return RetryableConsumerError(code, str(exc))
-        if isinstance(exc, ValueError):
-            code = SyncErrorCode.INVALID_EVENT_PAYLOAD
-            await self._record_failure_best_effort(event, ctx, error_code=code, non_retryable=True)
-            return NonRetryableConsumerError(code, str(exc))
-
-        code = SyncErrorCode.WORKER_ERROR
-        await self._record_failure_best_effort(event, ctx, error_code=code, non_retryable=False)
-        return RetryableConsumerError(code, str(exc))
+        decision = classify_indexing_error(exc)
+        await self._record_failure_best_effort(
+            event,
+            ctx,
+            error_code=decision.error_code,
+            non_retryable=decision.non_retryable,
+        )
+        return decision.translated
 
     async def _is_stale_pre_embed(self, event: KnowledgeSyncEvent) -> bool:
         # 커밋된 서빙 워터마크가 이벤트 버전 이상일 때만 임베딩 전에 건너뛴다.
@@ -153,50 +236,7 @@ class KnowledgeIndexer:
                 source_type=event.source_type,
                 source_key=event.source_key,
             )
-        if committed_order is None:
-            return False
-        event_order = (event.source_version, event.op_rank)
-        return event_order <= committed_order
-
-    def _build_canonical_and_metadata(self, event: KnowledgeSyncEvent) -> tuple[str, dict[str, Any]]:
-        if event.payload is None:
-            raise NonRetryableConsumerError(SyncErrorCode.INVALID_EVENT_PAYLOAD, "UPSERT event is missing payload.")
-
-        meta = event.payload.metadata
-        if event.source_type == SourceType.BOARD_POST:
-            department_name = (meta.department_name or "").strip()
-            if not department_name:
-                raise NonRetryableConsumerError(
-                    SyncErrorCode.INVALID_EVENT_PAYLOAD,
-                    "BOARD_POST UPSERT event is missing metadata.department_name.",
-                )
-            dept_code = (meta.dept_code or "").strip() or None
-            category = (meta.category or "").strip()
-            if not category:
-                raise NonRetryableConsumerError(
-                    SyncErrorCode.INVALID_EVENT_PAYLOAD,
-                    "BOARD_POST UPSERT event is missing metadata.category.",
-                )
-            canonical = format_board_post_content(
-                title=event.payload.title,
-                department=department_name,
-                category=category,
-                content=event.payload.body,
-            )
-            doc_meta: dict[str, Any] = {
-                "dept_code": dept_code,
-                "department_name": department_name,
-                "category": category,
-            }
-            return canonical, doc_meta
-
-        doc_code = (meta.doc_code or event.source_key).strip() or event.source_key
-        canonical = event.payload.body
-        doc_meta = {
-            "doc_code": doc_code,
-            "effective_date": meta.effective_date,
-        }
-        return canonical, doc_meta
+        return is_stale_for_serving((event.source_version, event.op_rank), committed_order)
 
     async def _embed_in_micro_batches(self, texts: list[str]) -> list[list[float]]:
         if not texts:
@@ -241,14 +281,13 @@ class KnowledgeIndexer:
 
         if self._shutdown_event is not None and self._shutdown_event.is_set():
             raise RequeueMessageError("Graceful shutdown signaled before CPU chunking/tokenization.")
-        canonical_text, doc_meta = self._build_canonical_and_metadata(event)
-        doc_hash = event.content_hash or compute_content_hash(canonical_text)
+        canonical_doc = build_canonical_document(event)
 
         loop = asyncio.get_running_loop()
         tokenized_chunks = await loop.run_in_executor(
             self._cpu_executor,
             lambda: _chunk_and_tokenize_sync(
-                canonical_text,
+                canonical_doc.canonical_text,
                 max_chunk_chars=self._max_chunk_chars,
                 chunk_overlap=self._chunk_overlap,
                 default_section_title=event.payload.title if event.payload is not None else "",
@@ -265,7 +304,7 @@ class KnowledgeIndexer:
                 source_key=event.source_key,
             )
             committed_order = (doc.serving_version, doc.serving_op_rank)
-            if (event.source_version, event.op_rank) <= committed_order:
+            if is_stale_for_serving((event.source_version, event.op_rank), committed_order):
                 logger.info(
                     "오래되었거나 중복된 UPSERT 트랜잭션 내 건너뜀: %s:%s v%d (커밋됨 v%d rank=%d)",
                     event.source_type,
@@ -304,10 +343,10 @@ class KnowledgeIndexer:
                 doc=doc,
                 title=event.payload.title,
                 raw_body=event.payload.body,
-                metadata=doc_meta,
+                metadata=canonical_doc.metadata,
                 source_version=event.source_version,
                 op_rank=event.op_rank,
-                content_hash=doc_hash,
+                content_hash=canonical_doc.content_hash,
                 event_id=event.event_id,
             )
 
@@ -335,7 +374,7 @@ class KnowledgeIndexer:
                 source_key=event.source_key,
             )
             committed_order = (doc.serving_version, doc.serving_op_rank)
-            if (event.source_version, event.op_rank) <= committed_order:
+            if is_stale_for_serving((event.source_version, event.op_rank), committed_order):
                 logger.info(
                     "오래되었거나 중복된 DELETE 트랜잭션 내 건너뜀: %s:%s v%d (커밋됨 v%d rank=%d)",
                     event.source_type,
@@ -386,9 +425,6 @@ class KnowledgeIndexer:
         non_retryable: bool,
     ) -> None:
         # 서빙 축은 유지한 채 시도 축(last_attempt_*)에만 FAILED 또는 DEAD_LETTER를 기록한다.
-        last_status = SyncStatus.DEAD_LETTER if (ctx.will_dead_letter or non_retryable) else SyncStatus.FAILED
-        next_retry_count = ctx.retry_count + 1
-
         with suppress(SQLAlchemyError, PsycopgError, OSError, TimeoutError):
             async with self._session_factory() as session, session.begin():
                 doc = await lock_or_create_source_document(
@@ -402,7 +438,8 @@ class KnowledgeIndexer:
                     source_version=event.source_version,
                     op_rank=event.op_rank,
                     event_id=event.event_id,
-                    last_status=last_status,
                     error_code=error_code,
-                    next_retry_count=next_retry_count,
+                    delivery_retry_count=ctx.retry_count,
+                    will_dead_letter=ctx.will_dead_letter,
+                    non_retryable=non_retryable,
                 )

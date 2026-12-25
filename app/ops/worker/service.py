@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from contextlib import suppress
+from dataclasses import dataclass
 from datetime import UTC
 from pathlib import Path
 
@@ -31,6 +33,98 @@ from app.shared.runtime.heartbeat import touch_heartbeat_file
 from app.shared.runtime.logging import trace_id_var
 
 logger = logging.getLogger(__name__)
+
+MAX_OUTBOX_ERROR_CHARS = 2000
+
+
+@dataclass(frozen=True, slots=True)
+class OutboxFailureDecision:
+    dead_letter: bool
+    next_retry_count: int
+    backoff_sec: float | None
+    truncated_error: str
+
+
+def compute_exponential_backoff(*, attempt_index: int, min_sec: float, max_sec: float) -> float:
+    if not (math.isfinite(min_sec) and math.isfinite(max_sec)):
+        raise ValueError("Backoff bounds must be finite numbers.")
+    if min_sec <= 0.0 or max_sec <= 0.0:
+        return 0.0
+    if min_sec >= max_sec:
+        return float(max_sec)
+    exponent = max(0, attempt_index)
+    try:
+        scaled = math.ldexp(min_sec, exponent)
+    except OverflowError:
+        return float(max_sec)
+    return float(min(max_sec, scaled))
+
+
+def decide_outbox_publish_failure(
+    *,
+    retry_count: int,
+    max_retries: int,
+    error_message: str,
+    backoff_min_sec: float,
+    backoff_max_sec: float,
+) -> OutboxFailureDecision:
+    next_retry = retry_count + 1
+    truncated_error = error_message.strip()[:MAX_OUTBOX_ERROR_CHARS]
+    if next_retry >= max_retries:
+        return OutboxFailureDecision(
+            dead_letter=True,
+            next_retry_count=next_retry,
+            backoff_sec=None,
+            truncated_error=truncated_error,
+        )
+    backoff_sec = compute_exponential_backoff(
+        attempt_index=retry_count,
+        min_sec=backoff_min_sec,
+        max_sec=backoff_max_sec,
+    )
+    return OutboxFailureDecision(
+        dead_letter=False,
+        next_retry_count=next_retry,
+        backoff_sec=backoff_sec,
+        truncated_error=truncated_error,
+    )
+
+
+def build_sync_event_from_outbox(job: ClaimedOutboxRow) -> KnowledgeSyncEvent:
+    occurred_at = (
+        job.created_at.astimezone(UTC) if job.created_at.tzinfo is not None else job.created_at.replace(tzinfo=UTC)
+    )
+    source_type = SourceType(job.source_type)
+    op_type = OpType(job.op_type)
+    if op_type == OpType.DELETE:
+        return KnowledgeSyncEvent(
+            event_id=job.id,
+            source_type=source_type,
+            source_key=job.source_key,
+            source_version=job.source_version,
+            op_type=OpType.DELETE,
+            op_rank=1,
+            content_hash=None,
+            trace_id=job.trace_id,
+            occurred_at=occurred_at,
+            payload=None,
+        )
+
+    if job.payload_json is None:
+        raise ValueError(f"UPSERT outbox row id={job.id} has NULL payload_json.")
+    payload = EventPayload.model_validate(job.payload_json)
+    return KnowledgeSyncEvent(
+        event_id=job.id,
+        source_type=source_type,
+        source_key=job.source_key,
+        source_version=job.source_version,
+        op_type=OpType.UPSERT,
+        op_rank=0,
+        content_hash=job.content_hash,
+        trace_id=job.trace_id,
+        occurred_at=occurred_at,
+        payload=payload,
+    )
 
 
 def _format_error_message(exc: Exception) -> str:
@@ -148,10 +242,11 @@ class OutboxRelay:
         logger.info("OutboxRelay 정상 종료", extra={"event": "relay_stopped"})
 
     def _compute_loop_backoff(self, consecutive_errors: int) -> float:
-        if self._backoff_min_sec <= 0:
-            return 0.0
-        exponent = max(0, consecutive_errors - 1)
-        return float(min(self._backoff_max_sec, self._backoff_min_sec * (2**exponent)))
+        return compute_exponential_backoff(
+            attempt_index=consecutive_errors - 1,
+            min_sec=self._backoff_min_sec,
+            max_sec=self._backoff_max_sec,
+        )
 
     async def drain_until_empty(self, *, max_batches: int = 100) -> int:
         total = 0
@@ -248,7 +343,7 @@ class OutboxRelay:
     ) -> bool:
         # 브로커 장애로 배치를 중단해야 하면 False를 반환한다.
         try:
-            event = self._build_event(job)
+            event = build_sync_event_from_outbox(job)
             serialize_event_checked(event)
         except (EventPayloadTooLargeError, ValidationError, ValueError) as payload_exc:
             err_msg = _format_error_message(payload_exc)
@@ -303,43 +398,6 @@ class OutboxRelay:
 
         return True
 
-    @staticmethod
-    def _build_event(job: ClaimedOutboxRow) -> KnowledgeSyncEvent:
-        occurred_at = (
-            job.created_at.astimezone(UTC) if job.created_at.tzinfo is not None else job.created_at.replace(tzinfo=UTC)
-        )
-        source_type = SourceType(job.source_type)
-        op_type = OpType(job.op_type)
-        if op_type == OpType.DELETE:
-            return KnowledgeSyncEvent(
-                event_id=job.id,
-                source_type=source_type,
-                source_key=job.source_key,
-                source_version=job.source_version,
-                op_type=OpType.DELETE,
-                op_rank=1,
-                content_hash=None,
-                trace_id=job.trace_id,
-                occurred_at=occurred_at,
-                payload=None,
-            )
-
-        if job.payload_json is None:
-            raise ValueError(f"UPSERT outbox row id={job.id} has NULL payload_json.")
-        payload = EventPayload.model_validate(job.payload_json)
-        return KnowledgeSyncEvent(
-            event_id=job.id,
-            source_type=source_type,
-            source_key=job.source_key,
-            source_version=job.source_version,
-            op_type=OpType.UPSERT,
-            op_rank=0,
-            content_hash=job.content_hash,
-            trace_id=job.trace_id,
-            occurred_at=occurred_at,
-            payload=payload,
-        )
-
     async def _claim_batch(self) -> tuple[list[ClaimedOutboxRow], list[DeadLetteredOutboxRow]]:
         async with self._session_factory() as session, session.begin():
             return await claim_outbox_batch(
@@ -364,7 +422,7 @@ class OutboxRelay:
             )
 
     async def _mark_dead_letter(self, job: ClaimedOutboxRow, error_message: str) -> None:
-        truncated_err = error_message[:2000]
+        truncated_err = error_message.strip()[:MAX_OUTBOX_ERROR_CHARS]
         async with self._session_factory() as session, session.begin():
             await mark_outbox_dead_letter(
                 session,
@@ -374,28 +432,29 @@ class OutboxRelay:
             )
 
     async def _record_publish_failure(self, job: ClaimedOutboxRow, error_message: str) -> None:
-        next_retry = job.retry_count + 1
-        truncated_err = error_message[:2000]
+        decision = decide_outbox_publish_failure(
+            retry_count=job.retry_count,
+            max_retries=job.max_retries,
+            error_message=error_message,
+            backoff_min_sec=self._backoff_min_sec,
+            backoff_max_sec=self._backoff_max_sec,
+        )
 
         async with self._session_factory() as session, session.begin():
-            if next_retry >= job.max_retries:
+            if decision.dead_letter:
                 await mark_outbox_dead_letter(
                     session,
                     outbox_id=job.id,
                     lock_token=job.lock_token,
-                    last_error=truncated_err,
-                    retry_count=next_retry,
+                    last_error=decision.truncated_error,
+                    retry_count=decision.next_retry_count,
                 )
             else:
-                backoff_secs = min(
-                    self._backoff_max_sec,
-                    self._backoff_min_sec * (2**job.retry_count),
-                )
                 await schedule_outbox_retry(
                     session,
                     outbox_id=job.id,
                     lock_token=job.lock_token,
-                    next_retry_count=next_retry,
-                    backoff_sec=backoff_secs,
-                    last_error=truncated_err,
+                    next_retry_count=decision.next_retry_count,
+                    backoff_sec=decision.backoff_sec if decision.backoff_sec is not None else 0.0,
+                    last_error=decision.truncated_error,
                 )

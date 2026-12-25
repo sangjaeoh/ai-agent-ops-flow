@@ -24,7 +24,7 @@ from app.ops.api.infra.retrieval_client import (
     RetrievalServiceUnavailableError,
 )
 from app.shared.contracts.enums import RetrievalSignal, SearchMode, SourceType
-from app.shared.contracts.retrieval import SearchItem
+from app.shared.contracts.retrieval import SearchItem, SearchResponse
 from app.shared.runtime.logging import trace_id_var
 
 logger = logging.getLogger(__name__)
@@ -234,6 +234,39 @@ def _format_display_ref(item: SearchItem) -> str:
     return item.title
 
 
+def format_search_tool_result(response: SearchResponse) -> tuple[str, dict[str, Any]]:
+    if response.abstained or response.signal == RetrievalSignal.NO_RELEVANT_DOCUMENTS or not response.items:
+        return (
+            f"{NO_RELEVANT_DOCUMENTS_SIGNAL}: 질의와 관련된 사내 규정 또는 공지 문서를 찾지 못했습니다.",
+            {"signal": NO_RELEVANT_DOCUMENTS_SIGNAL, "items": []},
+        )
+
+    formatted_chunks: list[str] = []
+    source_items: list[dict[str, Any]] = []
+    for idx, item in enumerate(response.items, start=1):
+        display_ref = _format_display_ref(item)
+        section_suffix = f" / {item.section_title}" if item.section_title else ""
+        formatted_chunks.append(
+            f"[{idx}] {display_ref} | type={item.source_type} | "
+            f"title={item.title}{section_suffix} | score={item.score:.4f}\n{item.content}"
+        )
+        source_items.append(
+            {
+                "source_id": item.source_id,
+                "source_type": str(item.source_type),
+                "source_key": item.source_key,
+                "source_version": int(item.source_version),
+                "chunk_index": int(item.chunk_index),
+                "title": item.title,
+                "score": round(float(item.score), 4),
+                "content_hash": item.content_hash,
+            }
+        )
+
+    wrapped_body = wrap_untrusted_retrieved_data("\n\n".join(formatted_chunks))
+    return wrapped_body, {"signal": RetrievalSignal.OK.value, "items": source_items}
+
+
 async def _invoke_raw_mcp_tool(raw_tool: BaseTool, args: dict[str, Any]) -> str:
     # status="error"가 ToolException으로 전파되도록 ToolCall 형식으로 호출한다.
     result = await raw_tool.ainvoke(
@@ -285,36 +318,7 @@ def create_search_workspace_knowledge_tool(
                 {"signal": RAG_SERVICE_UNAVAILABLE_SIGNAL, "items": []},
             )
 
-        if response.abstained or response.signal == RetrievalSignal.NO_RELEVANT_DOCUMENTS or not response.items:
-            return (
-                f"{NO_RELEVANT_DOCUMENTS_SIGNAL}: 질의와 관련된 사내 규정 또는 공지 문서를 찾지 못했습니다.",
-                {"signal": NO_RELEVANT_DOCUMENTS_SIGNAL, "items": []},
-            )
-
-        formatted_chunks: list[str] = []
-        source_items: list[dict[str, Any]] = []
-        for idx, item in enumerate(response.items, start=1):
-            display_ref = _format_display_ref(item)
-            section_suffix = f" / {item.section_title}" if item.section_title else ""
-            formatted_chunks.append(
-                f"[{idx}] {display_ref} | type={item.source_type} | "
-                f"title={item.title}{section_suffix} | score={item.score:.4f}\n{item.content}"
-            )
-            source_items.append(
-                {
-                    "source_id": item.source_id,
-                    "source_type": str(item.source_type),
-                    "source_key": item.source_key,
-                    "source_version": int(item.source_version),
-                    "chunk_index": int(item.chunk_index),
-                    "title": item.title,
-                    "score": round(float(item.score), 4),
-                    "content_hash": item.content_hash,
-                }
-            )
-
-        wrapped_body = wrap_untrusted_retrieved_data("\n\n".join(formatted_chunks))
-        return wrapped_body, {"signal": RetrievalSignal.OK.value, "items": source_items}
+        return format_search_tool_result(response)
 
     return StructuredTool(
         name=SEARCH_TOOL_NAME,

@@ -44,6 +44,16 @@ def make_approval_id(thread_id: str, tool_call_id: str) -> str:
     return f"{thread_id}:{digest}"
 
 
+def parse_resume_decision(resume_payload: Any) -> tuple[bool, str]:
+    if isinstance(resume_payload, dict):
+        decision = str(resume_payload.get("decision", "")).strip().lower()
+        comment = str(resume_payload.get("comment") or "").strip()
+    else:
+        decision = str(resume_payload).strip().lower()
+        comment = ""
+    return decision in ("approve", "approved"), comment
+
+
 def _sanitize_write_display_args(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
     cleaned = dict(args)
     if tool_name == SEND_WEBHOOK_TOOL_NAME:
@@ -60,6 +70,101 @@ def _build_skipped_write_messages(skipped_calls: Sequence[dict[str, Any]], conte
         )
         for skipped in skipped_calls
     ]
+
+
+def apply_max_iterations_write_limit(
+    pending_writes: Sequence[dict[str, Any]],
+    *,
+    new_iteration: int,
+    max_iterations: int,
+) -> tuple[list[dict[str, Any]], list[ToolMessage]]:
+    remaining = [dict(call) for call in pending_writes]
+    if remaining and new_iteration >= max_iterations:
+        return [], _build_skipped_write_messages(remaining, _MAX_ITERATIONS_WRITE_SKIP_TEXT)
+    return remaining, []
+
+
+def build_rejected_write_update(
+    *,
+    turn_messages: Sequence[AnyMessage],
+    tool_name: str,
+    tool_call_id: str,
+    remaining_calls: Sequence[dict[str, Any]],
+    comment: str,
+    new_iteration: int,
+) -> dict[str, Any]:
+    clean_comment = comment.strip()
+    reason_suffix = f" (사유: {clean_comment})" if clean_comment else ""
+    rejected_messages: list[AnyMessage] = [
+        ToolMessage(
+            content=(
+                f"REJECTED_BY_USER: 사용자가 '{tool_name}' 실행을 거절했습니다{reason_suffix}. "
+                "동일한 알림/쓰기 도구를 재시도하지 말고 종료하세요."
+            ),
+            tool_call_id=tool_call_id,
+            name=tool_name,
+        ),
+        # 같은 AIMessage의 남은 쓰기 호출에도 REJECTED_BY_USER ToolMessage를 채워
+        # tool_call_id 짝이 어긋나 LLM 400 오류가 나지 않게 유지한다.
+        *_build_skipped_write_messages(remaining_calls, _REJECTED_FOLLOWUP_WRITE_TEXT),
+    ]
+    return {
+        "turn_messages": [*turn_messages, *rejected_messages],
+        "pending_write_calls": [],
+        "iteration_count": new_iteration,
+        "stop_reason": "hitl_rejected",
+    }
+
+
+def normalize_read_tool_result(
+    result: Any,
+    *,
+    tool_name: str,
+    tool_call_id: str,
+) -> tuple[ToolMessage, list[dict[str, Any]]]:
+    extracted_sources: list[dict[str, Any]] = []
+    if isinstance(result, ToolMessage):
+        artifact = getattr(result, "artifact", None)
+        if isinstance(artifact, dict) and isinstance(artifact.get("items"), list):
+            extracted_sources.extend(artifact["items"])
+        content_str = normalize_tool_output_to_text(result.content)
+        status_val = getattr(result, "status", "success")
+        msg = ToolMessage(
+            content=content_str,
+            tool_call_id=tool_call_id,
+            name=tool_name,
+            status=status_val,
+        )
+    else:
+        msg = ToolMessage(
+            content=normalize_tool_output_to_text(result),
+            tool_call_id=tool_call_id,
+            name=tool_name,
+        )
+    return msg, extracted_sources
+
+
+def normalize_write_tool_result(
+    result: Any,
+    *,
+    tool_name: str,
+    tool_call_id: str,
+) -> ToolMessage:
+    content_str = (
+        normalize_tool_output_to_text(result.content)
+        if isinstance(result, ToolMessage)
+        else normalize_tool_output_to_text(result)
+    )
+    status_val = getattr(result, "status", "success") if isinstance(result, ToolMessage) else "success"
+    if status_val == "error" and "FAILED_NO_RETRY" not in content_str:
+        content_str = f"FAILED_NO_RETRY: {content_str}"
+
+    return ToolMessage(
+        content=content_str,
+        tool_call_id=tool_call_id,
+        name=tool_name,
+        status=status_val,
+    )
 
 
 def _build_write_failure_message(
@@ -144,27 +249,11 @@ async def _invoke_read_tool(
             [],
         )
 
-    extracted_sources: list[dict[str, Any]] = []
-    if isinstance(result, ToolMessage):
-        artifact = getattr(result, "artifact", None)
-        if isinstance(artifact, dict) and isinstance(artifact.get("items"), list):
-            extracted_sources.extend(artifact["items"])
-        content_str = normalize_tool_output_to_text(result.content)
-        status_val = getattr(result, "status", "success")
-        msg = ToolMessage(
-            content=content_str,
-            tool_call_id=tool_call_id,
-            name=tool_name,
-            status=status_val,
-        )
-    else:
-        msg = ToolMessage(
-            content=normalize_tool_output_to_text(result),
-            tool_call_id=tool_call_id,
-            name=tool_name,
-        )
-
-    return msg, extracted_sources
+    return normalize_read_tool_result(
+        result,
+        tool_name=tool_name,
+        tool_call_id=tool_call_id,
+    )
 
 
 async def _execute_approved_write_tool(
@@ -217,20 +306,10 @@ async def _execute_approved_write_tool(
                 detail=f"Write tool execution failed: {type(exc).__name__}",
             )
 
-    content_str = (
-        normalize_tool_output_to_text(result.content)
-        if isinstance(result, ToolMessage)
-        else normalize_tool_output_to_text(result)
-    )
-    status_val = getattr(result, "status", "success") if isinstance(result, ToolMessage) else "success"
-    if status_val == "error" and "FAILED_NO_RETRY" not in content_str:
-        content_str = f"FAILED_NO_RETRY: {content_str}"
-
-    return ToolMessage(
-        content=content_str,
+    return normalize_write_tool_result(
+        result,
+        tool_name=tool_name,
         tool_call_id=tool_call_id,
-        name=tool_name,
-        status=status_val,
     )
 
 
@@ -295,11 +374,12 @@ class ToolExecutionNodes:
 
         merged_sources = dedupe_sources(list(state.get("sources") or []), new_sources)
         new_iteration = int(state.get("iteration_count") or 0) + 1
-        pending_writes = list(write_calls)
-
-        if pending_writes and new_iteration >= ctx.max_iterations:
-            new_tool_messages.extend(_build_skipped_write_messages(pending_writes, _MAX_ITERATIONS_WRITE_SKIP_TEXT))
-            pending_writes = []
+        pending_writes, skipped_write_msgs = apply_max_iterations_write_limit(
+            write_calls,
+            new_iteration=new_iteration,
+            max_iterations=ctx.max_iterations,
+        )
+        new_tool_messages.extend(skipped_write_msgs)
 
         return {
             "turn_messages": [*turn_messages, *new_tool_messages],
@@ -328,45 +408,6 @@ class ToolExecutionNodes:
         _read_calls, fallback_queue = split_tool_calls(tool_calls)
         return fallback_queue
 
-    @staticmethod
-    def _parse_resume_payload(resume_payload: Any) -> tuple[str, str]:
-        if isinstance(resume_payload, dict):
-            decision = str(resume_payload.get("decision", "")).strip().lower()
-            comment = str(resume_payload.get("comment") or "").strip()
-            return decision, comment
-        return str(resume_payload).strip().lower(), ""
-
-    async def _handle_rejected_write(
-        self,
-        *,
-        turn_messages: list[AnyMessage],
-        tool_name: str,
-        tool_call_id: str,
-        remaining_calls: list[dict[str, Any]],
-        comment: str,
-        new_iteration: int,
-    ) -> dict[str, Any]:
-        reason_suffix = f" (사유: {comment})" if comment else ""
-        rejected_messages: list[AnyMessage] = [
-            ToolMessage(
-                content=(
-                    f"REJECTED_BY_USER: 사용자가 '{tool_name}' 실행을 거절했습니다{reason_suffix}. "
-                    "동일한 알림/쓰기 도구를 재시도하지 말고 종료하세요."
-                ),
-                tool_call_id=tool_call_id,
-                name=tool_name,
-            ),
-            # 같은 AIMessage의 남은 쓰기 호출에도 REJECTED_BY_USER ToolMessage를 채워
-            # tool_call_id 짝이 어긋나 LLM 400 오류가 나지 않게 유지한다.
-            *_build_skipped_write_messages(remaining_calls, _REJECTED_FOLLOWUP_WRITE_TEXT),
-        ]
-        return {
-            "turn_messages": [*turn_messages, *rejected_messages],
-            "pending_write_calls": [],
-            "iteration_count": new_iteration,
-            "stop_reason": "hitl_rejected",
-        }
-
     async def _handle_approved_write(
         self,
         *,
@@ -393,14 +434,16 @@ class ToolExecutionNodes:
             employment_status=ctx.employment_status,
         )
 
-        appended_messages: list[AnyMessage] = [tool_msg]
-        if remaining_calls and new_iteration >= ctx.max_iterations:
-            appended_messages.extend(_build_skipped_write_messages(remaining_calls, _MAX_ITERATIONS_WRITE_SKIP_TEXT))
-            remaining_calls = []
+        next_remaining, skipped_write_msgs = apply_max_iterations_write_limit(
+            remaining_calls,
+            new_iteration=new_iteration,
+            max_iterations=ctx.max_iterations,
+        )
+        appended_messages: list[AnyMessage] = [tool_msg, *skipped_write_msgs]
 
         return {
             "turn_messages": [*turn_messages, *appended_messages],
-            "pending_write_calls": remaining_calls,
+            "pending_write_calls": next_remaining,
             "iteration_count": new_iteration,
         }
 
@@ -434,11 +477,11 @@ class ToolExecutionNodes:
             }
         )
 
-        decision_raw, comment_raw = self._parse_resume_payload(resume_payload)
+        approved, comment_raw = parse_resume_decision(resume_payload)
         new_iteration = int(state.get("iteration_count") or 0) + 1
 
-        if decision_raw not in ("approve", "approved"):
-            return await self._handle_rejected_write(
+        if not approved:
+            return build_rejected_write_update(
                 turn_messages=turn_messages,
                 tool_name=tool_name,
                 tool_call_id=tool_call_id,

@@ -5,7 +5,7 @@ import logging
 import uuid
 from contextlib import suppress
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import ValidationError
 
@@ -42,6 +42,51 @@ _RETRY_QUEUE_MAP: dict[str, str] = {
     QUEUE_UPSERT: QUEUE_UPSERT_RETRY,
     QUEUE_DELETE: QUEUE_DELETE_RETRY,
 }
+
+
+@dataclass(frozen=True, slots=True)
+class ConsumerRequeueDecision:
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class ConsumerRouteDecision:
+    reason: Literal["non_retryable", "retryable", "unexpected"]
+    target_queue: str
+    error_code: str
+    detail: str
+
+
+ConsumerFailureDecision = ConsumerRequeueDecision | ConsumerRouteDecision
+
+
+def decide_consumer_failure_action(exc: Exception, ctx: DeliveryContext) -> ConsumerFailureDecision:
+    if isinstance(exc, RequeueMessageError):
+        return ConsumerRequeueDecision(detail=str(exc))
+    if isinstance(exc, NonRetryableConsumerError):
+        return ConsumerRouteDecision(
+            reason="non_retryable",
+            target_queue=QUEUE_DLQ,
+            error_code=exc.error_code,
+            detail=exc.message,
+        )
+    retry_queue = _RETRY_QUEUE_MAP.get(ctx.queue_name)
+    if retry_queue is None:
+        raise ValueError(f"Unsupported main consumption queue: {ctx.queue_name}")
+    target_queue = QUEUE_DLQ if ctx.will_dead_letter else retry_queue
+    if isinstance(exc, RetryableConsumerError):
+        return ConsumerRouteDecision(
+            reason="retryable",
+            target_queue=target_queue,
+            error_code=exc.error_code,
+            detail=exc.message,
+        )
+    return ConsumerRouteDecision(
+        reason="unexpected",
+        target_queue=target_queue,
+        error_code=SyncErrorCode.WORKER_ERROR.value,
+        detail=str(exc),
+    )
 
 
 def _load_aio_pika() -> Any:
@@ -396,97 +441,75 @@ class RabbitMQEventConsumer:
         )
         try:
             await handler(event, ctx)
-        except RequeueMessageError:
-            logger.info(
-                "정상 종료 중 메시지 재큐잉 (event_id=%s, queue=%s)",
-                event.event_id,
-                queue_name,
-                extra={"event": "broker_shutdown_requeue", "queue_name": queue_name},
-            )
-            # 종료 중인 컨슈머로 재전달되어 x-delivery-limit가 소진되지 않도록 먼저 구독을 취소한다.
-            await self._cancel_subscription(subscription)
-            await incoming.nack(requeue=True)
-            return
-        except NonRetryableConsumerError as non_retry_exc:
-            logger.error(
-                "재시도 불가 컨슈머 오류 (event_id=%s, queue=%s, code=%s): %s",
-                event.event_id,
-                queue_name,
-                non_retry_exc.error_code,
-                non_retry_exc.message,
-                extra={
-                    "event": "broker_route_dlq",
-                    "queue_name": queue_name,
-                    "error_code": non_retry_exc.error_code,
-                },
-            )
+        except Exception as exc:
+            decision = decide_consumer_failure_action(exc, ctx)
+            if isinstance(decision, ConsumerRequeueDecision):
+                logger.info(
+                    "정상 종료 중 메시지 재큐잉 (event_id=%s, queue=%s)",
+                    event.event_id,
+                    queue_name,
+                    extra={"event": "broker_shutdown_requeue", "queue_name": queue_name},
+                )
+                # 종료 중인 컨슈머로 재전달되어 x-delivery-limit가 소진되지 않도록 먼저 구독을 취소한다.
+                await self._cancel_subscription(subscription)
+                await incoming.nack(requeue=True)
+                return
+
+            if decision.reason == "non_retryable":
+                logger.error(
+                    "재시도 불가 컨슈머 오류 (event_id=%s, queue=%s, code=%s): %s",
+                    event.event_id,
+                    queue_name,
+                    decision.error_code,
+                    decision.detail,
+                    extra={
+                        "event": "broker_route_dlq",
+                        "queue_name": queue_name,
+                        "error_code": decision.error_code,
+                    },
+                )
+            elif decision.reason == "retryable":
+                logger.warning(
+                    "재시도 가능 컨슈머 오류 (event_id=%s, queue=%s, retry=%d/%d -> %s): %s",
+                    event.event_id,
+                    queue_name,
+                    retry_count,
+                    self._max_retries,
+                    decision.target_queue,
+                    decision.detail,
+                    extra={
+                        "event": "broker_route_retry" if decision.target_queue != QUEUE_DLQ else "broker_route_dlq",
+                        "queue_name": queue_name,
+                        "target_queue": decision.target_queue,
+                        "error_code": decision.error_code,
+                        "retry_count": retry_count + 1,
+                    },
+                )
+            else:
+                logger.exception(
+                    "예기치 않은 컨슈머 오류 (event_id=%s, queue=%s -> %s): %s",
+                    event.event_id,
+                    queue_name,
+                    decision.target_queue,
+                    exc,
+                    extra={
+                        "event": "broker_unexpected_error",
+                        "queue_name": queue_name,
+                        "target_queue": decision.target_queue,
+                        "error_code": decision.error_code,
+                    },
+                )
+
             await self._route_failure(
                 channel=subscription.channel,
                 incoming=incoming,
                 raw_body=raw_body,
                 retry_count=retry_count,
                 source_queue=source_queue,
-                target_queue=QUEUE_DLQ,
+                target_queue=decision.target_queue,
                 message_id=str(event.event_id),
                 trace_id=event.trace_id,
-                error_code=non_retry_exc.error_code,
-            )
-            return
-        except RetryableConsumerError as retry_exc:
-            target = QUEUE_DLQ if ctx.will_dead_letter else _RETRY_QUEUE_MAP[queue_name]
-            logger.warning(
-                "재시도 가능 컨슈머 오류 (event_id=%s, queue=%s, retry=%d/%d -> %s): %s",
-                event.event_id,
-                queue_name,
-                retry_count,
-                self._max_retries,
-                target,
-                retry_exc.message,
-                extra={
-                    "event": "broker_route_retry" if target != QUEUE_DLQ else "broker_route_dlq",
-                    "queue_name": queue_name,
-                    "target_queue": target,
-                    "error_code": retry_exc.error_code,
-                    "retry_count": retry_count + 1,
-                },
-            )
-            await self._route_failure(
-                channel=subscription.channel,
-                incoming=incoming,
-                raw_body=raw_body,
-                retry_count=retry_count,
-                source_queue=source_queue,
-                target_queue=target,
-                message_id=str(event.event_id),
-                trace_id=event.trace_id,
-                error_code=retry_exc.error_code,
-            )
-            return
-        except Exception as unexpected_exc:
-            target = QUEUE_DLQ if ctx.will_dead_letter else _RETRY_QUEUE_MAP[queue_name]
-            logger.exception(
-                "예기치 않은 컨슈머 오류 (event_id=%s, queue=%s -> %s): %s",
-                event.event_id,
-                queue_name,
-                target,
-                unexpected_exc,
-                extra={
-                    "event": "broker_unexpected_error",
-                    "queue_name": queue_name,
-                    "target_queue": target,
-                    "error_code": SyncErrorCode.WORKER_ERROR.value,
-                },
-            )
-            await self._route_failure(
-                channel=subscription.channel,
-                incoming=incoming,
-                raw_body=raw_body,
-                retry_count=retry_count,
-                source_queue=source_queue,
-                target_queue=target,
-                message_id=str(event.event_id),
-                trace_id=event.trace_id,
-                error_code=SyncErrorCode.WORKER_ERROR.value,
+                error_code=decision.error_code,
             )
             return
 

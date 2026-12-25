@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
@@ -121,6 +121,81 @@ def format_source_id_and_doc_key(
     return source_id, doc_key, title
 
 
+def row_to_retrieved_chunk(
+    row: Mapping[str, Any],
+    *,
+    score: float,
+    rrf_score: float = 0.0,
+) -> RetrievedChunk:
+    metadata = row.get("metadata") or {}
+    if not isinstance(metadata, dict):
+        metadata = {}
+    raw_id = row["id"]
+    chunk_id = raw_id if isinstance(raw_id, UUID) else UUID(str(raw_id))
+    source_type = str(row["source_type"])
+    source_key = str(row["source_key"])
+    source_version = int(row["source_version"])
+    chunk_index = int(row["chunk_index"])
+    raw_doc_title = row.get("doc_title")
+    doc_title = str(raw_doc_title) if raw_doc_title is not None else None
+    section_title = str(row.get("section_title") or "")
+    source_id, doc_key, title = format_source_id_and_doc_key(
+        source_type=source_type,
+        source_key=source_key,
+        source_version=source_version,
+        chunk_index=chunk_index,
+        metadata=metadata,
+        section_title=section_title,
+        doc_title=doc_title,
+    )
+
+    channel_ranks: dict[str, int] = {}
+    for key, col in (("dense", "dense_rank"), ("fts", "fts_rank"), ("bigm", "bigm_rank")):
+        val = row.get(col)
+        if val is not None:
+            channel_ranks[key] = int(val)
+
+    return RetrievedChunk(
+        chunk_id=chunk_id,
+        source_id=source_id,
+        doc_key=doc_key,
+        source_type=SourceType(source_type),
+        source_key=source_key,
+        source_version=source_version,
+        chunk_index=chunk_index,
+        title=title,
+        section_title=section_title,
+        content=str(row["content"]),
+        content_hash=str(row["content_hash"]),
+        score=float(score),
+        rrf_score=float(rrf_score),
+        channel_ranks=channel_ranks,
+        metadata=metadata,
+    )
+
+
+def filter_vector_candidates(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    threshold: float,
+    top_k: int,
+) -> list[RetrievedChunk]:
+    if top_k <= 0 or not rows:
+        return []
+
+    items: list[RetrievedChunk] = []
+    for idx, row in enumerate(rows, start=1):
+        sim = float(row["cosine_sim"])
+        if not (math.isfinite(sim) and sim >= threshold):
+            continue
+        row_with_rank = dict(row)
+        row_with_rank["dense_rank"] = idx
+        items.append(row_to_retrieved_chunk(row_with_rank, score=sim))
+        if len(items) >= top_k:
+            break
+    return items
+
+
 def _tokenize_query(query: str) -> tuple[str, list[str]]:
     return build_tsquery(query), extract_bigm_patterns(query)
 
@@ -164,53 +239,6 @@ class PostgresHybridRetriever:
         self._rerank_min_remaining_sec = rerank_min_remaining_sec
         self._db_statement_timeout_ms = max(1, int(db_statement_timeout_ms))
 
-    def _row_to_chunk(self, row: dict[str, Any], *, score: float, rrf_score: float = 0.0) -> RetrievedChunk:
-        metadata = row.get("metadata") or {}
-        if not isinstance(metadata, dict):
-            metadata = {}
-        raw_id = row["id"]
-        chunk_id = raw_id if isinstance(raw_id, UUID) else UUID(str(raw_id))
-        source_type = str(row["source_type"])
-        source_key = str(row["source_key"])
-        source_version = int(row["source_version"])
-        chunk_index = int(row["chunk_index"])
-        raw_doc_title = row.get("doc_title")
-        doc_title = str(raw_doc_title) if raw_doc_title is not None else None
-        section_title = str(row.get("section_title") or "")
-        source_id, doc_key, title = format_source_id_and_doc_key(
-            source_type=source_type,
-            source_key=source_key,
-            source_version=source_version,
-            chunk_index=chunk_index,
-            metadata=metadata,
-            section_title=section_title,
-            doc_title=doc_title,
-        )
-
-        channel_ranks: dict[str, int] = {}
-        for key, col in (("dense", "dense_rank"), ("fts", "fts_rank"), ("bigm", "bigm_rank")):
-            val = row.get(col)
-            if val is not None:
-                channel_ranks[key] = int(val)
-
-        return RetrievedChunk(
-            chunk_id=chunk_id,
-            source_id=source_id,
-            doc_key=doc_key,
-            source_type=SourceType(source_type),
-            source_key=source_key,
-            source_version=source_version,
-            chunk_index=chunk_index,
-            title=title,
-            section_title=section_title,
-            content=str(row["content"]),
-            content_hash=str(row["content_hash"]),
-            score=float(score),
-            rrf_score=float(rrf_score),
-            channel_ranks=channel_ranks,
-            metadata=metadata,
-        )
-
     async def search(
         self,
         query: str,
@@ -248,17 +276,11 @@ class PostgresHybridRetriever:
             statement_timeout_ms=self._db_statement_timeout_ms,
         )
 
-        items: list[RetrievedChunk] = []
-        for idx, row in enumerate(rows, start=1):
-            sim = float(row["cosine_sim"])
-            if not (math.isfinite(sim) and sim >= self._vector_score_threshold):
-                continue
-            row_with_rank = dict(row)
-            row_with_rank["dense_rank"] = idx
-            items.append(self._row_to_chunk(row_with_rank, score=sim))
-            if len(items) >= top_k:
-                break
-
+        items = filter_vector_candidates(
+            rows,
+            threshold=self._vector_score_threshold,
+            top_k=top_k,
+        )
         return RetrievalResult.from_items(query, SearchMode.VECTOR, items)
 
     async def _search_lexical(self, query: str, *, top_k: int) -> RetrievalResult:
@@ -277,7 +299,8 @@ class PostgresHybridRetriever:
         )
 
         items = [
-            self._row_to_chunk(row, score=float(row["rrf_score"]), rrf_score=float(row["rrf_score"])) for row in rows
+            row_to_retrieved_chunk(row, score=float(row["rrf_score"]), rrf_score=float(row["rrf_score"]))
+            for row in rows
         ]
         return RetrievalResult.from_items(query, SearchMode.LEXICAL, items)
 
@@ -310,7 +333,8 @@ class PostgresHybridRetriever:
             return RetrievalResult.abstained_empty(query, SearchMode.HYBRID_RERANK)
 
         candidates = [
-            self._row_to_chunk(row, score=float(row["rrf_score"]), rrf_score=float(row["rrf_score"])) for row in rows
+            row_to_retrieved_chunk(row, score=float(row["rrf_score"]), rrf_score=float(row["rrf_score"]))
+            for row in rows
         ]
 
         remaining_sec = deadline - asyncio.get_running_loop().time()

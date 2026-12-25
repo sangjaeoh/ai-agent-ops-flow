@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from psycopg_pool import AsyncConnectionPool
@@ -17,7 +18,7 @@ from app.shared.contracts.retrieval import (
 )
 
 
-def _sanitize_error_code(raw: str | None) -> SyncErrorCode | None:
+def sanitize_sync_error_code(raw: str | None) -> SyncErrorCode | None:
     # 외부 응답에는 표준 오류 코드만 노출한다.
     if raw is None:
         return None
@@ -30,19 +31,11 @@ def _sanitize_error_code(raw: str | None) -> SyncErrorCode | None:
         return SyncErrorCode.WORKER_ERROR
 
 
-async def get_knowledge_sync_status(
-    pool: AsyncConnectionPool[Any],
-    *,
-    limit: int = 20,
-    statement_timeout_ms: int = DEFAULT_DB_STATEMENT_TIMEOUT_MS,
+def build_sync_status_response(
+    worker_count_rows: Sequence[Mapping[str, Any]],
+    serving_count_rows: Sequence[Mapping[str, Any]],
+    recent_rows: Sequence[Mapping[str, Any]],
 ) -> KnowledgeSyncStatusResponse:
-    capped_limit = max(1, min(100, limit))
-    worker_count_rows, serving_count_rows, recent_rows = await fetch_sync_status_snapshot(
-        pool,
-        limit=capped_limit,
-        statement_timeout_ms=statement_timeout_ms,
-    )
-
     worker_map = {str(row["last_attempt_status"]): int(row["cnt"]) for row in worker_count_rows}
     worker_counts = WorkerSyncCounts(
         synced=worker_map.get(SyncStatus.SYNCED, 0),
@@ -68,7 +61,7 @@ async def get_knowledge_sync_status(
             last_attempt_version=int(row["last_attempt_version"]),
             last_attempt_op_rank=int(row["last_attempt_op_rank"]),
             last_attempt_status=SyncStatus(str(row["last_attempt_status"])),
-            last_error_code=_sanitize_error_code(row["last_error_code"]),
+            last_error_code=sanitize_sync_error_code(row["last_error_code"]),
             retry_count=int(row["retry_count"]),
             updated_at=row["updated_at"],
         )
@@ -79,3 +72,18 @@ async def get_knowledge_sync_status(
         serving_counts=serving_counts,
         recent_states=recent_states,
     )
+
+
+async def get_knowledge_sync_status(
+    pool: AsyncConnectionPool[Any],
+    *,
+    limit: int = 20,
+    statement_timeout_ms: int = DEFAULT_DB_STATEMENT_TIMEOUT_MS,
+) -> KnowledgeSyncStatusResponse:
+    capped_limit = max(1, min(100, limit))
+    worker_count_rows, serving_count_rows, recent_rows = await fetch_sync_status_snapshot(
+        pool,
+        limit=capped_limit,
+        statement_timeout_ms=statement_timeout_ms,
+    )
+    return build_sync_status_response(worker_count_rows, serving_count_rows, recent_rows)

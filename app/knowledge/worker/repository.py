@@ -14,6 +14,65 @@ from app.shared.contracts.ids import new_uuidv7
 
 UPSERT_CHUNK_BATCH_SIZE = 32
 
+SyncOrder = tuple[int, int]
+
+
+@dataclass(frozen=True, slots=True)
+class FailureAttemptUpdate:
+    effective_status: SyncStatus
+    retry_count: int
+    preserve_max_retry: bool
+
+
+def is_stale_for_serving(incoming: SyncOrder, committed_serving: SyncOrder | None) -> bool:
+    if committed_serving is None:
+        return False
+    return incoming <= committed_serving
+
+
+def decide_failure_attempt_update(
+    *,
+    incoming: SyncOrder,
+    serving: SyncOrder,
+    last_attempt: SyncOrder,
+    current_attempt_status: str | None,
+    current_retry_count: int,
+    delivery_retry_count: int,
+    will_dead_letter: bool,
+    non_retryable: bool,
+) -> FailureAttemptUpdate | None:
+    if is_stale_for_serving(incoming, serving):
+        return None
+    if incoming < last_attempt:
+        return None
+
+    candidate_status = SyncStatus.DEAD_LETTER if (will_dead_letter or non_retryable) else SyncStatus.FAILED
+    same_attempt = incoming == last_attempt
+    effective_status = (
+        SyncStatus.DEAD_LETTER
+        if same_attempt and current_attempt_status == SyncStatus.DEAD_LETTER and candidate_status == SyncStatus.FAILED
+        else candidate_status
+    )
+    candidate_retry_count = max(0, delivery_retry_count) + 1
+    effective_retry_count = max(current_retry_count, candidate_retry_count) if same_attempt else candidate_retry_count
+    return FailureAttemptUpdate(
+        effective_status=effective_status,
+        retry_count=effective_retry_count,
+        preserve_max_retry=same_attempt,
+    )
+
+
+def _synced_attempt_values(*, source_version: int, op_rank: int, event_id: UUID) -> dict[str, Any]:
+    return {
+        "last_attempt_version": source_version,
+        "last_attempt_op_rank": op_rank,
+        "last_attempt_event_id": event_id,
+        "last_attempt_status": SyncStatus.SYNCED,
+        "last_error_code": None,
+        "retry_count": 0,
+        "last_attempted_at": func.now(),
+    }
+
 
 @dataclass(frozen=True, slots=True)
 class LockedSourceDocument:
@@ -154,17 +213,7 @@ async def mark_source_document_upserted(
     }
     # INVARIANT: 지연된 구버전 성공이 이미 확정된 최신 버전 FAILED/DEAD_LETTER 시도를 덮어쓰지 않도록 조건부 갱신한다.
     if (source_version, op_rank) >= (doc.last_attempt_version, doc.last_attempt_op_rank):
-        values.update(
-            {
-                "last_attempt_version": source_version,
-                "last_attempt_op_rank": op_rank,
-                "last_attempt_event_id": event_id,
-                "last_attempt_status": SyncStatus.SYNCED,
-                "last_error_code": None,
-                "retry_count": 0,
-                "last_attempted_at": func.now(),
-            }
-        )
+        values.update(_synced_attempt_values(source_version=source_version, op_rank=op_rank, event_id=event_id))
     await session.execute(update(SourceDocument).where(SourceDocument.id == doc.id).values(**values))
 
 
@@ -187,17 +236,7 @@ async def mark_source_document_deleted(
         "updated_at": func.now(),
     }
     if (source_version, op_rank) >= (doc.last_attempt_version, doc.last_attempt_op_rank):
-        values.update(
-            {
-                "last_attempt_version": source_version,
-                "last_attempt_op_rank": op_rank,
-                "last_attempt_event_id": event_id,
-                "last_attempt_status": SyncStatus.SYNCED,
-                "last_error_code": None,
-                "retry_count": 0,
-                "last_attempted_at": func.now(),
-            }
-        )
+        values.update(_synced_attempt_values(source_version=source_version, op_rank=op_rank, event_id=event_id))
     await session.execute(update(SourceDocument).where(SourceDocument.id == doc.id).values(**values))
 
 
@@ -208,23 +247,29 @@ async def record_source_document_failure(
     source_version: int,
     op_rank: int,
     event_id: UUID,
-    last_status: str,
     error_code: str,
-    next_retry_count: int,
+    delivery_retry_count: int,
+    will_dead_letter: bool,
+    non_retryable: bool,
 ) -> None:
-    incoming = (source_version, op_rank)
-    if incoming <= (doc.serving_version, doc.serving_op_rank):
-        return
-    if incoming < (doc.last_attempt_version, doc.last_attempt_op_rank):
+    decision = decide_failure_attempt_update(
+        incoming=(source_version, op_rank),
+        serving=(doc.serving_version, doc.serving_op_rank),
+        last_attempt=(doc.last_attempt_version, doc.last_attempt_op_rank),
+        current_attempt_status=doc.last_attempt_status,
+        current_retry_count=doc.retry_count,
+        delivery_retry_count=delivery_retry_count,
+        will_dead_letter=will_dead_letter,
+        non_retryable=non_retryable,
+    )
+    if decision is None:
         return
 
-    same_attempt = incoming == (doc.last_attempt_version, doc.last_attempt_op_rank)
-    effective_status = (
-        SyncStatus.DEAD_LETTER
-        if same_attempt and doc.last_attempt_status == SyncStatus.DEAD_LETTER and last_status == SyncStatus.FAILED
-        else last_status
+    retry_expr: Any = (
+        func.greatest(SourceDocument.retry_count, decision.retry_count)
+        if decision.preserve_max_retry
+        else decision.retry_count
     )
-    retry_expr: Any = func.greatest(SourceDocument.retry_count, next_retry_count) if same_attempt else next_retry_count
 
     await session.execute(
         update(SourceDocument)
@@ -233,7 +278,7 @@ async def record_source_document_failure(
             last_attempt_version=source_version,
             last_attempt_op_rank=op_rank,
             last_attempt_event_id=event_id,
-            last_attempt_status=effective_status,
+            last_attempt_status=decision.effective_status,
             last_error_code=error_code,
             retry_count=retry_expr,
             last_attempted_at=func.now(),
