@@ -5,13 +5,12 @@ from functools import lru_cache
 from shared.runtime.config import (
     AMQP_DSN_SCHEMES,
     PG_DSN_SCHEMES,
+    REDIS_DSN_SCHEMES,
     BaseServiceSettings,
     require_non_negative_finite,
     require_positive_finite,
+    validate_connection_url,
     validate_http_url,
-    validate_production_dsn,
-    validate_production_redis_url,
-    validate_production_secret,
 )
 
 # WHY: stop_grace_period 예산에서 고정 정리 시간(Uvicorn SSE 버퍼 + Langfuse 종료 + DB/리소스 정리)을 예약한다.
@@ -22,8 +21,9 @@ _SHUTDOWN_TOTAL_BUDGET_CAP_SEC = 85
 class BaseOpsSettings(BaseServiceSettings):
     ops_db_dsn: str = "postgresql://ops_api_rw:ops_rw_pass@postgres:5432/ops_flow"
 
-    def validate_production_startup(self) -> None:
-        validate_production_dsn("OPS_DB_DSN", self.ops_db_dsn, allowed_schemes=PG_DSN_SCHEMES)
+    def validate_startup(self) -> None:
+        super().validate_startup()
+        validate_connection_url("OPS_DB_DSN", self.ops_db_dsn, allowed_schemes=PG_DSN_SCHEMES)
 
 
 class OpsSettings(BaseOpsSettings):
@@ -42,7 +42,7 @@ class OpsSettings(BaseOpsSettings):
     llm_read_timeout_sec: float = 45.0
 
     retrieval_service_url: str = "http://knowledge-api:8002"
-    internal_api_token: str = "dev-internal-token"  # noqa: S105 - local-dev default; rejected in production
+    internal_api_token: str = "dev-internal-token"  # noqa: S105 - 기본 개발용 내부 토큰
     cursor_signing_secret: str = ""
     retrieval_connect_timeout_sec: float = 2.0
     retrieval_read_timeout_sec: float = 16.0
@@ -58,7 +58,7 @@ class OpsSettings(BaseOpsSettings):
 
     mcp_enabled: bool = False
     mcp_server_url: str = "http://ops-mcp:8001/mcp"
-    mcp_api_token: str = "dev-mcp-secret"  # noqa: S105 - local-dev default; rejected in production
+    mcp_api_token: str = "dev-mcp-secret"  # noqa: S105 - 기본 개발용 MCP 토큰
     mcp_connect_timeout_sec: float = 2.0
     mcp_read_timeout_sec: float = 10.0
     mcp_write_timeout_sec: float = 10.0
@@ -111,7 +111,8 @@ class OpsSettings(BaseOpsSettings):
                 f"{_SHUTDOWN_TOTAL_BUDGET_CAP_SEC}s cap within 90s stop_grace_period."
             )
 
-    def validate_common_startup(self) -> None:
+    def validate_startup(self) -> None:
+        super().validate_startup()
         if self.ops_db_pool_size < 1:
             raise RuntimeError("OPS_DB_POOL_SIZE must be at least 1.")
         if self.ops_db_max_overflow < 0:
@@ -124,26 +125,15 @@ class OpsSettings(BaseOpsSettings):
             raise RuntimeError("CHAT_HISTORY_WINDOW_TURNS must be at least 1.")
         if self.lock_ttl_ms <= 0:
             raise RuntimeError("LOCK_TTL_MS must be positive.")
+        if not self.internal_api_token.strip():
+            raise RuntimeError("INTERNAL_API_TOKEN must not be blank.")
+        if self.mcp_enabled and not self.mcp_api_token.strip():
+            raise RuntimeError("MCP_API_TOKEN must not be blank when MCP_ENABLED=true.")
+        validate_connection_url("REDIS_LOCK_URL", self.redis_lock_url, allowed_schemes=REDIS_DSN_SCHEMES)
 
         self._validate_service_urls()
         self._validate_client_timeouts()
         self._validate_shutdown_budget()
-
-    def validate_production_startup(self) -> None:
-        if self.default_user_id.strip():
-            raise RuntimeError(
-                "APP_ENV=production forbids DEFAULT_USER_ID fallback. "
-                "Clear DEFAULT_USER_ID or replace ops_api.core.auth.get_current_user with OIDC/JWT auth."
-            )
-
-        validate_production_secret("INTERNAL_API_TOKEN", self.internal_api_token)
-        if self.cursor_signing_secret.strip():
-            validate_production_secret("CURSOR_SIGNING_SECRET", self.cursor_signing_secret)
-        if self.mcp_enabled:
-            validate_production_secret("MCP_API_TOKEN", self.mcp_api_token)
-        validate_production_secret("LITELLM_MASTER_KEY", self.litellm_master_key)
-        super().validate_production_startup()
-        validate_production_redis_url("REDIS_LOCK_URL", self.redis_lock_url)
 
 
 class RelaySettings(BaseOpsSettings):
@@ -162,7 +152,8 @@ class RelaySettings(BaseOpsSettings):
     backoff_max_sec: float = 15.0
     heartbeat_path: str = "/tmp/relay.heartbeat"
 
-    def validate_common_startup(self) -> None:
+    def validate_startup(self) -> None:
+        super().validate_startup()
         if self.relay_db_pool_size < 1:
             raise RuntimeError("RELAY_DB_POOL_SIZE must be at least 1.")
         if self.relay_db_max_overflow < 0:
@@ -176,10 +167,7 @@ class RelaySettings(BaseOpsSettings):
         require_positive_finite("BACKOFF_MAX_SEC", self.backoff_max_sec)
         if self.backoff_max_sec < self.backoff_min_sec:
             raise RuntimeError("BACKOFF_MIN_SEC must be <= BACKOFF_MAX_SEC.")
-
-    def validate_production_startup(self) -> None:
-        super().validate_production_startup()
-        validate_production_dsn("RABBITMQ_URL", self.rabbitmq_url, allowed_schemes=AMQP_DSN_SCHEMES)
+        validate_connection_url("RABBITMQ_URL", self.rabbitmq_url, allowed_schemes=AMQP_DSN_SCHEMES)
 
 
 def validate_relay_settings(settings: RelaySettings) -> None:

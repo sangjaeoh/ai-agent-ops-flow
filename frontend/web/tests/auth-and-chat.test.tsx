@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { ConsoleShell } from "@/components/patterns/console-shell";
 import { ChatWorkspace } from "@/features/chat/chat-workspace";
 import { useDraftPersistence } from "@/hooks/use-draft-persistence";
 import { queryKeys } from "@/lib/api/queries";
@@ -111,7 +112,6 @@ describe("Session bootstrap, account switching, chat SSE/HITL, and draft optimis
             has_employee_profile: true,
             department_name: "총무팀",
             dept_code: "GA",
-            switching_enabled: true,
           });
         }
         if (url === "/api/v1/departments") {
@@ -181,7 +181,6 @@ describe("Session bootstrap, account switching, chat SSE/HITL, and draft optimis
               has_employee_profile: true,
               department_name: "운영팀",
               dept_code: "OPS",
-              switching_enabled: true,
             });
           }
           return jsonResponse({
@@ -191,7 +190,6 @@ describe("Session bootstrap, account switching, chat SSE/HITL, and draft optimis
             has_employee_profile: true,
             department_name: "총무팀",
             dept_code: "GA",
-            switching_enabled: true,
           });
         }
         if (url === "/api/v1/departments") return jsonResponse({ items: [] });
@@ -248,7 +246,6 @@ describe("Session bootstrap, account switching, chat SSE/HITL, and draft optimis
             display_name: "김일반",
             actor_role: "MEMBER",
             has_employee_profile: true,
-            switching_enabled: true,
           });
         }
         return jsonResponse({ items: [] });
@@ -280,7 +277,6 @@ describe("Session bootstrap, account switching, chat SSE/HITL, and draft optimis
             display_name: "김일반",
             actor_role: "MEMBER",
             has_employee_profile: true,
-            switching_enabled: true,
           });
         }
         if (url === "/api/v1/chat/stream") {
@@ -414,7 +410,6 @@ describe("Session bootstrap, account switching, chat SSE/HITL, and draft optimis
             display_name: "김일반",
             actor_role: "MEMBER",
             has_employee_profile: true,
-            switching_enabled: true,
           });
         }
         if (url === `/api/v1/chat/history/${threadId}`) {
@@ -488,7 +483,6 @@ describe("Session bootstrap, account switching, chat SSE/HITL, and draft optimis
             display_name: "김일반",
             actor_role: "MEMBER",
             has_employee_profile: true,
-            switching_enabled: true,
           });
         }
         if (url === `/api/v1/chat/history/${threadA}` || url === `/api/v1/chat/history/${threadB}`) {
@@ -562,7 +556,6 @@ describe("Session bootstrap, account switching, chat SSE/HITL, and draft optimis
             display_name: "김일반",
             actor_role: "MEMBER",
             has_employee_profile: true,
-            switching_enabled: true,
           });
         }
         if (url === "/api/v1/chat/stream") {
@@ -622,7 +615,6 @@ describe("Session bootstrap, account switching, chat SSE/HITL, and draft optimis
             display_name: "김일반",
             actor_role: "MEMBER",
             has_employee_profile: true,
-            switching_enabled: true,
           });
         }
         if (url === "/api/v1/chat/stream") {
@@ -801,7 +793,6 @@ describe("Session bootstrap, account switching, chat SSE/HITL, and draft optimis
             display_name: "김일반",
             actor_role: "MEMBER",
             has_employee_profile: true,
-            switching_enabled: true,
           });
         }
         if (url === `/api/v1/chat/history/${thread1}`) {
@@ -913,7 +904,6 @@ describe("Session bootstrap, account switching, chat SSE/HITL, and draft optimis
             display_name: "김일반",
             actor_role: "MEMBER",
             has_employee_profile: true,
-            switching_enabled: true,
           });
         }
         if (url === "/api/v1/chat/stream") {
@@ -1033,7 +1023,6 @@ describe("Session bootstrap, account switching, chat SSE/HITL, and draft optimis
             display_name: "김일반",
             actor_role: "MEMBER",
             has_employee_profile: true,
-            switching_enabled: true,
           });
         }
         if (url === `/api/v1/chat/history/${thread1}`) {
@@ -1141,7 +1130,6 @@ describe("Session bootstrap, account switching, chat SSE/HITL, and draft optimis
             display_name: "김일반",
             actor_role: "MEMBER",
             has_employee_profile: true,
-            switching_enabled: true,
           });
         }
         if (url === `/api/v1/chat/history/${thread1}`) {
@@ -1238,5 +1226,124 @@ describe("Session bootstrap, account switching, chat SSE/HITL, and draft optimis
     expect(
       screen.getByText("위 요청을 승인하거나 거절하면 대화를 이어갈 수 있습니다."),
     ).toBeInTheDocument();
+  });
+
+  it("keeps ConsoleShell account switcher always enabled without switching_enabled and disables trigger while streaming", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const { url, userHeader } = parseMockCall(input, init);
+
+        if (url === "/api/v1/users/me") {
+          if (userHeader === "EMP-002") {
+            return jsonResponse({
+              user_key: "EMP-002",
+              display_name: "이서연",
+              actor_role: "OPERATOR",
+              has_employee_profile: true,
+              department_name: "총무팀",
+              dept_code: "GA",
+            });
+          }
+          return jsonResponse({
+            user_key: "EMP-001",
+            display_name: "김민수",
+            actor_role: "MEMBER",
+            has_employee_profile: true,
+            department_name: "백엔드팀",
+            dept_code: "BACKEND",
+          });
+        }
+        if (url === "/api/v1/users") {
+          return jsonResponse({
+            items: [
+              {
+                user_key: "EMP-001",
+                display_name: "김민수",
+                actor_role: "MEMBER",
+                has_employee_profile: true,
+                department_name: "백엔드팀",
+                dept_code: "BACKEND",
+              },
+              {
+                user_key: "EMP-002",
+                display_name: "이서연",
+                actor_role: "OPERATOR",
+                has_employee_profile: true,
+                department_name: "총무팀",
+                dept_code: "GA",
+              },
+            ],
+          });
+        }
+        if (url === "/api/v1/departments") {
+          return jsonResponse({ items: [{ dept_code: "GA", name: "총무팀" }] });
+        }
+        if (url === "/api/v1/chat/threads") {
+          return jsonResponse({ items: [], next_cursor: null, has_more: false });
+        }
+        if (url === "/api/v1/rag/sync-status") {
+          return jsonResponse({
+            outbox_pending: 0,
+            outbox_publishing: 0,
+            outbox_dead_letter: 0,
+            knowledge_status: "ok",
+            worker_counts: { queued: 0, indexed: 1, failed: 0, dead_letter: 0 },
+            serving_counts: { active_documents: 1, active_chunks: 1 },
+            items: [],
+            page: 1,
+            size: 1,
+            total_items: 0,
+            total_pages: 0,
+            has_next: false,
+            has_prev: false,
+          });
+        }
+        return jsonResponse({}, 404);
+      }),
+    );
+
+    let setStreamingFn: ((streaming: boolean) => void) | undefined;
+    function StreamController() {
+      const { setIsStreaming } = useConsoleSession();
+      setStreamingFn = setIsStreaming;
+      return <div data-testid="shell-child">본문</div>;
+    }
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <ConsoleShell>
+        <StreamController />
+      </ConsoleShell>,
+      { wrapper: makeWrapper(queryClient) },
+    );
+
+    const trigger = screen.getByRole("button", { name: "사용자 계정 전환" });
+    await waitFor(() => {
+      expect(trigger).toHaveTextContent("김민수");
+      expect(trigger).not.toBeDisabled();
+      expect(trigger).toHaveAttribute("title", "사용자 계정 전환");
+    });
+
+    // Clicking the trigger opens the popover showing active users and the custom user key form
+    fireEvent.click(trigger);
+    const popover = screen.getByLabelText("사용자 계정 선택");
+    expect(popover).not.toHaveAttribute("hidden");
+    const operatorOption = await within(popover).findByRole("button", { name: /이서연/ });
+    expect(within(popover).getByLabelText("사용자 키 입력")).toBeInTheDocument();
+
+    // Switching account via popover updates the active user in the header and closes popover
+    fireEvent.click(operatorOption);
+    await waitFor(() => {
+      expect(trigger).toHaveTextContent("이서연");
+      expect(trigger).toHaveTextContent("운영자");
+    });
+
+    // While streaming, the switcher trigger is disabled with the streaming tooltip
+    act(() => {
+      setStreamingFn!(true);
+    });
+    expect(trigger).toBeDisabled();
+    expect(trigger).toHaveAttribute("title", "답변을 생성하는 중에는 계정을 바꿀 수 없습니다.");
   });
 });

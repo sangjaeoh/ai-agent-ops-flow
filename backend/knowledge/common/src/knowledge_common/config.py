@@ -14,9 +14,8 @@ from shared.runtime.config import (
     BaseServiceSettings,
     require_non_negative_finite,
     require_positive_finite,
+    validate_connection_url,
     validate_http_url,
-    validate_production_dsn,
-    validate_production_secret,
 )
 
 
@@ -31,15 +30,13 @@ class BaseKnowledgeSettings(BaseServiceSettings):
     embed_query_timeout_sec: float = 4.0
     embed_batch_timeout_sec: float = 30.0
 
-    def validate_common_startup(self) -> None:
+    def validate_startup(self) -> None:
+        super().validate_startup()
+        validate_connection_url("KNOWLEDGE_DB_DSN", self.knowledge_db_dsn, allowed_schemes=PG_DSN_SCHEMES)
         validate_http_url("LITELLM_ML_BASE_URL", self.litellm_ml_base_url)
         require_positive_finite("ML_CONNECT_TIMEOUT_SEC", self.ml_connect_timeout_sec)
         require_positive_finite("EMBED_QUERY_TIMEOUT_SEC", self.embed_query_timeout_sec)
         require_positive_finite("EMBED_BATCH_TIMEOUT_SEC", self.embed_batch_timeout_sec)
-
-    def validate_production_startup(self) -> None:
-        validate_production_secret("LITELLM_MASTER_KEY", self.litellm_master_key)
-        validate_production_dsn("KNOWLEDGE_DB_DSN", self.knowledge_db_dsn, allowed_schemes=PG_DSN_SCHEMES)
 
 
 class KnowledgeWorkerSettings(BaseKnowledgeSettings):
@@ -58,8 +55,8 @@ class KnowledgeWorkerSettings(BaseKnowledgeSettings):
     worker_drain_timeout_sec: float = 33.0
     broker_max_retries: int = DEFAULT_MAX_RETRIES
 
-    def validate_common_startup(self) -> None:
-        super().validate_common_startup()
+    def validate_startup(self) -> None:
+        super().validate_startup()
         if self.knowledge_db_pool_size < 1:
             raise RuntimeError("KNOWLEDGE_DB_POOL_SIZE must be at least 1.")
         if self.knowledge_db_max_overflow < 0:
@@ -75,10 +72,7 @@ class KnowledgeWorkerSettings(BaseKnowledgeSettings):
         require_positive_finite("WORKER_DRAIN_TIMEOUT_SEC", self.worker_drain_timeout_sec)
         if self.broker_max_retries < 0:
             raise RuntimeError("BROKER_MAX_RETRIES must be non-negative.")
-
-    def validate_production_startup(self) -> None:
-        super().validate_production_startup()
-        validate_production_dsn("RABBITMQ_URL", self.rabbitmq_url, allowed_schemes=AMQP_DSN_SCHEMES)
+        validate_connection_url("RABBITMQ_URL", self.rabbitmq_url, allowed_schemes=AMQP_DSN_SCHEMES)
 
 
 class RetrievalSettings(BaseKnowledgeSettings):
@@ -98,11 +92,11 @@ class RetrievalSettings(BaseKnowledgeSettings):
     rerank_min_remaining_sec: float = 1.0
     db_statement_timeout_ms: int = 3000
 
-    internal_api_token: str = "dev-internal-token"  # noqa: S105  # local dev fallback; validated in production
+    internal_api_token: str = "dev-internal-token"  # noqa: S105 - 기본 개발용 내부 토큰
     allow_eval_search_mode: bool = False
 
-    def validate_common_startup(self) -> None:
-        super().validate_common_startup()
+    def validate_startup(self) -> None:
+        super().validate_startup()
         if self.knowledge_pool_max_size < 1:
             raise RuntimeError("KNOWLEDGE_POOL_MAX_SIZE must be at least 1.")
         if self.rrf_k < 1:
@@ -120,14 +114,8 @@ class RetrievalSettings(BaseKnowledgeSettings):
         require_non_negative_finite("RERANK_MIN_REMAINING_SEC", self.rerank_min_remaining_sec)
         if self.db_statement_timeout_ms < 100:
             raise RuntimeError("DB_STATEMENT_TIMEOUT_MS must be at least 100.")
-
-    def validate_production_startup(self) -> None:
-        if self.allow_eval_search_mode:
-            raise RuntimeError(
-                "APP_ENV=production forbids ALLOW_EVAL_SEARCH_MODE=true. Disable evaluation search modes in production."
-            )
-        validate_production_secret("INTERNAL_API_TOKEN", self.internal_api_token)
-        super().validate_production_startup()
+        if not self.internal_api_token.strip():
+            raise RuntimeError("INTERNAL_API_TOKEN must not be blank.")
 
 
 def validate_worker_settings(settings: KnowledgeWorkerSettings) -> None:

@@ -15,6 +15,8 @@ from psycopg import Error as PsycopgError
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
+from shared.runtime.config import to_psycopg_dsn
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_POOL_TIMEOUT_SEC = 5.0
@@ -37,7 +39,7 @@ def create_ops_pool(
     timeout: float = DEFAULT_POOL_TIMEOUT_SEC,
 ) -> AsyncConnectionPool[Any]:
     return AsyncConnectionPool(
-        conninfo=dsn,
+        conninfo=to_psycopg_dsn(dsn),
         min_size=min_size,
         max_size=max_size,
         timeout=timeout,
@@ -60,7 +62,7 @@ def create_langgraph_pool(
     timeout: float = DEFAULT_POOL_TIMEOUT_SEC,
 ) -> AsyncConnectionPool[Any]:
     return AsyncConnectionPool(
-        conninfo=dsn,
+        conninfo=to_psycopg_dsn(dsn),
         min_size=min_size,
         max_size=max_size,
         timeout=timeout,
@@ -84,7 +86,7 @@ def create_knowledge_pool(
     timeout: float = DEFAULT_POOL_TIMEOUT_SEC,
 ) -> AsyncConnectionPool[Any]:
     return AsyncConnectionPool(
-        conninfo=dsn,
+        conninfo=to_psycopg_dsn(dsn),
         min_size=min_size,
         max_size=max_size,
         timeout=timeout,

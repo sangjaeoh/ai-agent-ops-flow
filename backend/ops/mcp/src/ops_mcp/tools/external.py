@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
+import re
+import unicodedata
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -16,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_NAGER_BASE_URL = "https://date.nager.at/api/v3"
 _HOLIDAYS_FILENAME = "kr_holidays_2025_2027.json"
+_IPV4_STYLE_HOST_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$")
 
 
 def _resolve_default_holidays_path() -> Path:
@@ -53,6 +57,39 @@ def load_local_kr_holidays(path: Path = LOCAL_HOLIDAYS_PATH) -> dict[int, dict[s
         year_int = int(year_str)
         parsed[year_int] = {str(item["date"]): str(item["name"]) for item in entries}
     return parsed
+
+
+def _is_valid_ip_literal(hostport: str, hostname: str) -> bool:
+    if hostport.startswith("["):
+        try:
+            ipaddress.IPv6Address(hostname)
+        except ValueError:
+            return False
+    elif _IPV4_STYLE_HOST_RE.match(hostname):
+        try:
+            ipaddress.IPv4Address(hostname)
+        except ValueError:
+            return False
+    return True
+
+
+def is_valid_url(raw: str, *, allowed_schemes: Collection[str]) -> bool:
+    if not raw or "#" in raw or any(ch.isspace() or unicodedata.category(ch) in ("Cc", "Cf") for ch in raw):
+        return False
+    try:
+        parsed = urlparse(raw)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return False
+    if parsed.scheme not in allowed_schemes or not raw.startswith(f"{parsed.scheme}://") or not hostname:
+        return False
+    if parsed.netloc.count("@") > 1 or "\\" in parsed.netloc:
+        return False
+    hostport = parsed.netloc.rpartition("@")[2]
+    if hostport.endswith(":") or not _is_valid_ip_literal(hostport, hostname):
+        return False
+    return port is None or 1 <= port <= 65535
 
 
 def parse_webhook_channels(raw_json: str) -> dict[str, str]:
@@ -226,8 +263,7 @@ def prepare_webhook_request(
             body={},
         )
 
-    parsed_url = urlparse(target_url)
-    if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
+    if not is_valid_url(target_url, allowed_schemes=("http", "https")):
         raise ValueError(f"Configured webhook URL for channel '{key}' is invalid.")
 
     headers: dict[str, str] = {
@@ -311,7 +347,7 @@ async def get_kr_holidays_and_workdays_impl(
             )
             used_nager = True
             holiday_map.update(year_holidays)
-        except (httpx.HTTPError, ValueError, OSError) as exc:
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError, OSError) as exc:
             logger.warning(
                 "Nager.Date 공휴일 조회 실패 (year=%d); 로컬 한국 공휴일 테이블로 폴백: %s",
                 year,
@@ -415,7 +451,7 @@ async def send_team_webhook_impl(
             headers=prepared.headers,
             http_client=http_client,
         )
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
         logger.warning(
             "Webhook 전송 실패 (channel='%s'): %s",
             prepared.channel_key,

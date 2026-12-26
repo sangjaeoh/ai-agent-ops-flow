@@ -3,7 +3,6 @@ set -euo pipefail
 
 # 주의: /docker-entrypoint-initdb.d/ 스크립트는 빈 pg_data 볼륨 최초 기동 시에만 실행된다.
 # 기존 볼륨에서 역할 비밀번호를 로테이션할 때는 `ALTER ROLE <role> WITH PASSWORD '...'`를 별도 실행해야 한다.
-APP_ENV_LOWER="$(printf '%s' "${APP_ENV:-local}" | tr '[:upper:]' '[:lower:]')"
 PG_SUPERUSER="${POSTGRES_USER:-postgres}"
 PRIMARY_DB="${POSTGRES_DB:-ops_flow}"
 TEST_DB="ops_flow_test"
@@ -46,7 +45,7 @@ ALTER ROLE mcp_readonly SET idle_in_transaction_session_timeout = '30s';
 EOSQL
 
 TARGET_DBS=("$PRIMARY_DB")
-if [ "$APP_ENV_LOWER" = "local" ]; then
+if [ "$PRIMARY_DB" != "$TEST_DB" ]; then
     if [ "$(psql -tAc "SELECT 1 FROM pg_database WHERE datname = '${TEST_DB}'" --username "$PG_SUPERUSER" --dbname "$PRIMARY_DB")" != "1" ]; then
         psql -v ON_ERROR_STOP=1 --username "$PG_SUPERUSER" --dbname "$PRIMARY_DB" -v test_db="$TEST_DB" <<-'EOSQL'
 SELECT format('CREATE DATABASE %I', :'test_db') \gexec

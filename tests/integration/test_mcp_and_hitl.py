@@ -326,24 +326,42 @@ async def test_mcp_server_bearer_auth_health_bypass_and_prod_token_guard(
         )
         assert bad_auth.status_code == 401
 
-    # 3. APP_ENV=production fails closed when MCP_API_TOKEN is blank or dev- prefixed
-    for bad_token in ("", "   ", "dev-mcp-secret", "DEV-upper"):
+    # 3. MCP_API_TOKEN rejects blank values regardless of APP_ENV, while dev- tokens pass in production
+    minimal_env = {k: os.environ[k] for k in ("PATH", "HOME", "SYSTEMROOT") if k in os.environ}
+    for bad_token in ("", "   "):
         probe = await asyncio.to_thread(
             subprocess.run,
             [
                 str(MCP_PYTHON),
                 "-c",
                 "from ops_mcp.core.config import McpServerSettings, validate_mcp_settings; "
-                "validate_mcp_settings(McpServerSettings())",
+                "validate_mcp_settings(McpServerSettings(_env_file=None))",
             ],
             cwd=str(ROOT_DIR),
-            env={**os.environ, "APP_ENV": "production", "MCP_API_TOKEN": bad_token},
+            env={**minimal_env, "APP_ENV": "production", "MCP_API_TOKEN": bad_token},
             capture_output=True,
             text=True,
             check=False,
         )
         assert probe.returncode != 0
         assert "RuntimeError" in probe.stderr
+
+    for allowed_token in ("dev-mcp-secret", "DEV-upper"):
+        probe_ok = await asyncio.to_thread(
+            subprocess.run,
+            [
+                str(MCP_PYTHON),
+                "-c",
+                "from ops_mcp.core.config import McpServerSettings, validate_mcp_settings; "
+                "validate_mcp_settings(McpServerSettings(_env_file=None))",
+            ],
+            cwd=str(ROOT_DIR),
+            env={**minimal_env, "APP_ENV": "production", "MCP_API_TOKEN": allowed_token},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert probe_ok.returncode == 0, probe_ok.stderr
 
 
 @pytest.mark.asyncio

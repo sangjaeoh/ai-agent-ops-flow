@@ -1087,9 +1087,12 @@ async def test_relay_daemon_startup_retry_signal_race_and_bounded_drain(
     tmp_path: Path,
 ) -> None:
     del migrated_test_db
-    with pytest.raises(RuntimeError):
+    validate_worker_settings(
+        KnowledgeWorkerSettings(_env_file=None, app_env="production", litellm_master_key="dev-litellm-master-key")
+    )
+    with pytest.raises(RuntimeError, match="RABBITMQ_URL"):
         validate_worker_settings(
-            KnowledgeWorkerSettings(app_env="production", litellm_master_key="dev-litellm-master-key")
+            KnowledgeWorkerSettings(_env_file=None, app_env="production", rabbitmq_url="http://bad-broker")
         )
 
     hb_file = tmp_path / "relay.heartbeat"

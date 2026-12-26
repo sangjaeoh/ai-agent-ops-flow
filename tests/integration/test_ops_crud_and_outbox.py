@@ -83,11 +83,11 @@ async def test_directory_rbac_departments_policies_concurrency_and_outbox_cte(
             assert dept_codes == ["BACKEND", "GA", "NEW_BIZ"]
             assert "LEGACY" not in dept_codes
 
-            # GET /api/v1/users/me + GET /api/v1/users (local): switching_enabled=True, non-employee & terminated unified
+            # GET /api/v1/users/me + GET /api/v1/users: no switching_enabled field, non-employee & terminated unified
             me_resp = await client.get("/api/v1/users/me", headers=MEMBER_HEADERS)
             assert me_resp.status_code == 200
             me_body = me_resp.json()
-            assert me_body["switching_enabled"] is True
+            assert "switching_enabled" not in me_body
             assert me_body["user_key"] == "EMP-001"
             assert me_body["actor_role"] == "MEMBER"
             assert me_body["has_employee_profile"] is True
@@ -272,30 +272,38 @@ async def test_directory_rbac_departments_policies_concurrency_and_outbox_cte(
             assert pol_race["version"] == 3
             assert pol_race["title"] == "재활성화 v3"
 
-    # 3. Production mode directory & fail-closed X-User-Id boundary
-    prod_settings = make_ops_settings(
-        ops_test_db_dsn,
-        app_env="production",
-        default_user_id="",
-    ).model_copy(
-        update={
-            "internal_api_token": "prod-internal-secret-value",
-            "litellm_master_key": "prod-litellm-secret-value",
-            "ops_db_dsn": ops_test_db_dsn,
-            "redis_lock_url": "redis://:ProdRedisPass99@redis.prod.internal:6379/0",
-        }
-    )
-    # Bypass host/password check for localhost test DSN via direct unit/prod test; test directory behavior with prod settings
-    prod_app = create_app(
-        settings=make_ops_settings(ops_test_db_dsn, app_env="local", default_user_id=""),
+    # 3. APP_ENV=production starts cleanly with local PG/dev settings and mirrors local auth & directory behavior
+    prod_fallback_app = create_app(
+        settings=make_ops_settings(ops_test_db_dsn, app_env="production", default_user_id="EMP-001"),
         open_db_pool=True,
         open_redis=False,
     )
-    async with prod_app.router.lifespan_context(prod_app):
-        # Flip runtime settings to production after startup to test runtime production behavior against local PG
-        prod_app.state.runtime.settings = prod_settings
+    async with prod_fallback_app.router.lifespan_context(prod_fallback_app):
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=prod_app),
+            transport=httpx.ASGITransport(app=prod_fallback_app),
+            base_url="http://ops-prod-fallback-test",
+        ) as prod_fallback_client:
+            fallback_me = await prod_fallback_client.get("/api/v1/users/me")
+            assert fallback_me.status_code == 200
+            fallback_me_body = fallback_me.json()
+            assert "switching_enabled" not in fallback_me_body
+            assert fallback_me_body["user_key"] == "EMP-001"
+            assert fallback_me_body["actor_role"] == "MEMBER"
+
+            fallback_users = await prod_fallback_client.get("/api/v1/users")
+            assert fallback_users.status_code == 200
+            fallback_user_keys = {item["user_key"] for item in fallback_users.json()["items"]}
+            assert {"EMP-001", "EMP-002", "ops-console", "EMP-TERM"}.issubset(fallback_user_keys)
+            assert "EMP-INACTIVE" not in fallback_user_keys
+
+    prod_no_fallback_app = create_app(
+        settings=make_ops_settings(ops_test_db_dsn, app_env="production", default_user_id=""),
+        open_db_pool=True,
+        open_redis=False,
+    )
+    async with prod_no_fallback_app.router.lifespan_context(prod_no_fallback_app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=prod_no_fallback_app),
             base_url="http://ops-prod-test",
         ) as prod_client:
             assert (await prod_client.get("/api/v1/users/me")).status_code == 401
@@ -305,13 +313,15 @@ async def test_directory_rbac_departments_policies_concurrency_and_outbox_cte(
             prod_me = await prod_client.get("/api/v1/users/me", headers=MEMBER_HEADERS)
             assert prod_me.status_code == 200
             prod_me_body = prod_me.json()
-            assert prod_me_body["switching_enabled"] is False
+            assert "switching_enabled" not in prod_me_body
             assert prod_me_body["user_key"] == "EMP-001"
             assert prod_me_body["actor_role"] == "MEMBER"
 
             prod_users = await prod_client.get("/api/v1/users", headers=MEMBER_HEADERS)
             assert prod_users.status_code == 200
-            assert prod_users.json() == {"items": []}
+            prod_user_keys = {item["user_key"] for item in prod_users.json()["items"]}
+            assert {"EMP-001", "EMP-002", "ops-console", "EMP-TERM"}.issubset(prod_user_keys)
+            assert "EMP-INACTIVE" not in prod_user_keys
 
     # 4. Single-CTE claim_outbox_batch (PENDING + expired reclaim + expired DEAD_LETTER) & release_claimed_rows
     engine = create_async_pg_engine(ops_test_db_dsn, pool_size=1, max_overflow=1)
@@ -779,30 +789,30 @@ async def test_payload_413_retrieval_401_403_503_bff_partial_failure_and_db_pool
 ) -> None:
     del migrated_test_db
     await seed_standard_identities(ops_test_db_dsn)
-    for bad_settings in (
-        RetrievalSettings(
+    prod_ok_app = create_retrieval_app(
+        settings=RetrievalSettings(
+            _env_file=None,
             app_env="production",
             allow_eval_search_mode=True,
-            internal_api_token="prod-secret-token",
-            litellm_master_key="prod-master-key",
-        ),
-        RetrievalSettings(
-            app_env="production",
-            allow_eval_search_mode=False,
             internal_api_token="dev-internal-token",
-            litellm_master_key="prod-master-key",
+            litellm_master_key="dev-litellm-master-key",
         ),
-        RetrievalSettings(
+        open_db_pool=False,
+    )
+    async with prod_ok_app.router.lifespan_context(prod_ok_app):
+        assert prod_ok_app.state.runtime.settings.app_env == "production"
+
+    blank_token_app = create_retrieval_app(
+        settings=RetrievalSettings(
+            _env_file=None,
             app_env="production",
-            allow_eval_search_mode=False,
-            internal_api_token="prod-secret-token",
-            litellm_master_key="dev-litellm-key",
+            internal_api_token="   ",
         ),
-    ):
-        prod_app = create_retrieval_app(settings=bad_settings, open_db_pool=False)
-        with pytest.raises(RuntimeError):
-            async with prod_app.router.lifespan_context(prod_app):
-                pass
+        open_db_pool=False,
+    )
+    with pytest.raises(RuntimeError, match="INTERNAL_API_TOKEN"):
+        async with blank_token_app.router.lifespan_context(blank_token_app):
+            pass
 
     restricted_settings = make_retrieval_settings(knowledge_test_db_dsn, allow_eval_search_mode=False)
     assert RetrievalSettings(_env_file=None).allow_eval_search_mode is False

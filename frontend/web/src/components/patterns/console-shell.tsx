@@ -93,7 +93,6 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
     bootstrapStatus,
     currentUser,
     activeUserKey,
-    switchingEnabled,
     users,
     switchUser,
     isStreaming,
@@ -166,13 +165,10 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
     return { visible: false, tone: "ok" as const, label: "" };
   }, [syncBadgeQuery.data, syncBadgeQuery.isError]);
 
-  const isReadOnlySwitching = !switchingEnabled && Boolean(currentUser);
-  const triggerDisabled = isStreaming || isReadOnlySwitching || switchingBusy;
+  const triggerDisabled = isStreaming || switchingBusy;
   const triggerTitle = isStreaming
     ? "답변을 생성하는 중에는 계정을 바꿀 수 없습니다."
-    : isReadOnlySwitching
-      ? "현재 환경에서는 사용자 계정을 전환할 수 없습니다."
-      : "사용자 계정 전환";
+    : "사용자 계정 전환";
 
   const hidePopoverDomOnly = React.useCallback(() => {
     const el = popoverRef.current;
@@ -735,37 +731,7 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="overflow-y-auto px-2 py-1.5 flex flex-col gap-0.5 flex-1 min-h-0">
-            {isReadOnlySwitching && currentUser ? (
-              <button
-                type="button"
-                aria-pressed="true"
-                onClick={hidePopoverSafe}
-                className="w-full rounded-lg bg-nav-active px-2 py-2 text-left grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 cursor-pointer"
-              >
-                <span
-                  aria-hidden="true"
-                  className="w-7 h-7 rounded-full bg-subtle border border-line text-ink-secondary text-xs font-semibold grid place-items-center"
-                >
-                  {initialsForName(currentUser.display_name, currentUser.user_key)}
-                </span>
-                <span className="flex flex-col gap-0.5 min-w-0">
-                  <span className="text-[13px] font-semibold text-ink truncate">
-                    {currentUser.display_name}
-                  </span>
-                  <span className="text-xs text-ink-subtle truncate">
-                    {formatUserMeta(currentUser)}
-                  </span>
-                </span>
-                <span className="flex flex-col items-end gap-0.5 flex-none">
-                  <Badge tone={currentUser.actor_role === "OPERATOR" ? "ok" : "neutral"}>
-                    {formatActorRoleLabel(currentUser.actor_role)}
-                  </Badge>
-                  <span className="text-xs num-tabular text-ink-faint">
-                    {currentUser.user_key}
-                  </span>
-                </span>
-              </button>
-            ) : users.length === 0 ? (
+            {users.length === 0 ? (
               <div className="m-1 text-xs text-ink-faint leading-relaxed">
                 {currentUser
                   ? "전환 가능한 사용자 목록이 없습니다."
@@ -817,57 +783,55 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
 
-          {!isReadOnlySwitching ? (
-            <details
-              ref={customDetailsRef}
-              open={!currentUser && users.length === 0 ? true : undefined}
-              className="profile-custom-box border-t border-line-subtle px-3.5 py-2.5 bg-recessed"
+          <details
+            ref={customDetailsRef}
+            open={!currentUser && users.length === 0 ? true : undefined}
+            className="profile-custom-box border-t border-line-subtle px-3.5 py-2.5 bg-recessed"
+          >
+            <summary className="text-xs font-medium text-ink-subtle cursor-pointer list-none inline-flex items-center gap-1 hover:text-ink">
+              <ChevronRight className="h-3 w-3 chevron" aria-hidden="true" />
+              <span>사용자 키 입력</span>
+            </summary>
+            <form
+              onSubmit={handleCustomUserSubmit}
+              noValidate
+              className="mt-2 flex items-center gap-1.5"
             >
-              <summary className="text-xs font-medium text-ink-subtle cursor-pointer list-none inline-flex items-center gap-1 hover:text-ink">
-                <ChevronRight className="h-3 w-3 chevron" aria-hidden="true" />
-                <span>사용자 키 입력</span>
-              </summary>
-              <form
-                onSubmit={handleCustomUserSubmit}
-                noValidate
-                className="mt-2 flex items-center gap-1.5"
+              <label htmlFor="profile-custom-input" className="sr-only">
+                사용자 키 입력
+              </label>
+              <Input
+                ref={customInputRef}
+                id="profile-custom-input"
+                name="custom_user_id"
+                type="text"
+                maxLength={64}
+                value={customUserKey}
+                onChange={(e) => {
+                  setCustomUserKey(e.target.value);
+                  if (customKeyError) setCustomKeyError("");
+                }}
+                aria-invalid={customKeyError ? "true" : undefined}
+                placeholder="사용자 키 입력"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                className="h-[30px] px-2 font-mono text-xs rounded-md"
+              />
+              <Button type="submit" variant="primary" size="xs" disabled={switchingBusy}>
+                적용
+              </Button>
+            </form>
+            {customKeyError ? (
+              <p
+                role="alert"
+                className="mt-1.5 mb-0 rounded-md border border-danger-border bg-danger-bg px-2.5 py-1.5 text-xs text-danger-text-strong leading-snug"
               >
-                <label htmlFor="profile-custom-input" className="sr-only">
-                  사용자 키 입력
-                </label>
-                <Input
-                  ref={customInputRef}
-                  id="profile-custom-input"
-                  name="custom_user_id"
-                  type="text"
-                  maxLength={64}
-                  value={customUserKey}
-                  onChange={(e) => {
-                    setCustomUserKey(e.target.value);
-                    if (customKeyError) setCustomKeyError("");
-                  }}
-                  aria-invalid={customKeyError ? "true" : undefined}
-                  placeholder="사용자 키 입력"
-                  autoComplete="off"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  className="h-[30px] px-2 font-mono text-xs rounded-md"
-                />
-                <Button type="submit" variant="primary" size="xs" disabled={switchingBusy}>
-                  적용
-                </Button>
-              </form>
-              {customKeyError ? (
-                <p
-                  role="alert"
-                  className="mt-1.5 mb-0 rounded-md border border-danger-border bg-danger-bg px-2.5 py-1.5 text-xs text-danger-text-strong leading-snug"
-                >
-                  {customKeyError}
-                </p>
-              ) : null}
-            </details>
-          ) : null}
+                {customKeyError}
+              </p>
+            ) : null}
+          </details>
         </div>
 
         <main id="main-stage" className="flex-1 flex flex-col min-h-0">

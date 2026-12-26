@@ -42,7 +42,6 @@ async def get_current_user_profile(
     session_factory: async_sessionmaker[AsyncSession],
     *,
     current_user: CurrentUser,
-    is_production: bool,
 ) -> CurrentUserResponse:
     async with session_factory() as session:
         current_row = await fetch_user_directory_item(session, current_user.id)
@@ -56,17 +55,12 @@ async def get_current_user_profile(
         department_name=current_row.department_name,
         has_employee_profile=current_row.has_employee_profile,
         actor_role=ActorRole(current_row.actor_role),
-        switching_enabled=not is_production,
     )
 
 
 async def list_active_users(
     session_factory: async_sessionmaker[AsyncSession],
-    *,
-    is_production: bool,
 ) -> UserListResponse:
-    if is_production:
-        return UserListResponse(items=[])
     async with session_factory() as session:
         rows = await fetch_active_users_directory(session)
     return UserListResponse(items=[_to_user_item(row) for row in rows])

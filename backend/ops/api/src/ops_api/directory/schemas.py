@@ -23,7 +23,7 @@ class UserDirectoryItem(BaseResponse):
 
 
 class CurrentUserResponse(UserDirectoryItem):
-    switching_enabled: bool
+    pass
 
 
 class UserListResponse(ListResponse[UserDirectoryItem]):

@@ -30,7 +30,6 @@ ROUTER  | 단명 세션 사용자 조회 (형식 오류 400 · 미등록 401 · 
 SERVICE | 단명 세션 열기:
 REPO    |   현재 사용자 디렉터리 항목 조회 (ACTIVE 직원 LEFT JOIN)
 SERVICE |     없음 → 404
-        |   운영 환경 여부로 switching_enabled 계산
 ROUTER  | 200 반환
 ```
 
@@ -40,8 +39,7 @@ ROUTER  | 200 반환
 
 ```text
 ROUTER  | 단명 세션 사용자 조회 (형식 오류 400 · 미등록 401 · 비활성 403)
-SERVICE | 운영 환경(production)이면 목록 조회 생략 후 빈 items 반환
-        | 단명 세션 열기:
+SERVICE | 단명 세션 열기:
 REPO    |   활성 사용자 목록 조회 (ACTIVE 직원 LEFT JOIN, 상한 500)
 ROUTER  | 200 반환
 ```

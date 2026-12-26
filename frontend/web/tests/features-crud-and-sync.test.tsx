@@ -79,7 +79,6 @@ const OPERATOR_USER = {
   has_employee_profile: true,
   department_name: "총무팀",
   dept_code: "GA",
-  switching_enabled: true,
 };
 
 const SAMPLE_POST_ID = "019b76da-a800-7000-8000-000000000010";

@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -251,8 +252,13 @@ class TestMcpServerLoggingAndDbParity:
         }
         shared_parsed = json.loads(shared_fmt.format(rec))
 
-        default_passwords = sorted(shared_config.DEFAULT_LOCAL_DSN_PASSWORDS)
         pg_schemes = list(shared_config.PG_DSN_SCHEMES)
+        expected_normalized_dsns = {
+            scheme: shared_sqlalchemy.to_sqlalchemy_psycopg_dsn(
+                f"{scheme}://mcp_readonly:mcp_ro_pass@postgres:5432/ops_flow"
+            )
+            for scheme in pg_schemes
+        }
         probe = (
             "import json, logging, sys\n"
             "from unittest.mock import patch\n"
@@ -290,24 +296,8 @@ class TestMcpServerLoggingAndDbParity:
             "assert out['nested']['api_key'] == '[REDACTED]' and 'apw' not in out['nested']['dsn']\n"
             "assert 'rpw' not in out['message'] and 'boom_secret' not in out['exception']\n"
             "assert out['lock_token'] == 'keep' and out['output_tokens'] == 9\n"
-            f"for weak_pw in {default_passwords!r}:\n"
-            "    bad = McpServerSettings(\n"
-            "        _env_file=None, app_env='production', mcp_api_token='prod-mcp-tok',\n"
-            '        webhook_channels_json=\'{"ops_alert":"https://hooks.prod.internal/a"}\',\n'
-            "        mcp_readonly_db_dsn=f'postgresql://mcp_readonly:{weak_pw}@db.prod.internal:5432/ops_flow',\n"
-            "    )\n"
-            "    try:\n"
-            "        validate_mcp_settings(bad)\n"
-            "        raise AssertionError(f'weak password accepted: {weak_pw}')\n"
-            "    except RuntimeError:\n"
-            "        pass\n"
-            f"for scheme in {pg_schemes!r}:\n"
-            "    good = McpServerSettings(\n"
-            "        _env_file=None, app_env='production', mcp_api_token='prod-mcp-tok',\n"
-            '        webhook_channels_json=\'{"ops_alert":"https://hooks.prod.internal/a"}\',\n'
-            "        mcp_readonly_db_dsn=f'{scheme}://mcp_readonly:Str0ngMcp99@db.prod.internal:5432/ops_flow',\n"
-            "    )\n"
-            "    validate_mcp_settings(good)\n"
+            "validate_mcp_settings(McpServerSettings(_env_file=None, app_env='production'))\n"
+            f"mcp_normalized_dsns = {{scheme: mcp_database.to_sqlalchemy_psycopg_dsn(f'{{scheme}}://mcp_readonly:mcp_ro_pass@postgres:5432/ops_flow') for scheme in {pg_schemes!r}}}\n"
             "print(json.dumps({\n"
             "    'redacted_value': mcp_log_config.REDACTED_VALUE,\n"
             "    'sensitive_keys': sorted(mcp_log_config._SENSITIVE_EXACT_KEYS),\n"
@@ -316,10 +306,19 @@ class TestMcpServerLoggingAndDbParity:
             "    'query_cache_size': mcp_database.DEFAULT_QUERY_CACHE_SIZE,\n"
             "    'connect_timeout': mcp_database.DEFAULT_CONNECT_TIMEOUT_SEC,\n"
             "    'connect_args': mcp_connect_args,\n"
+            "    'mcp_normalized_dsns': mcp_normalized_dsns,\n"
             "    'mcp_parsed': mcp_parsed,\n"
             "}))\n"
         )
-        proc = subprocess.run([str(MCP_PYTHON), "-c", probe], cwd=ROOT_DIR, capture_output=True, text=True, check=False)
+        minimal_env = {k: os.environ[k] for k in ("PATH", "HOME", "SYSTEMROOT") if k in os.environ}
+        proc = subprocess.run(
+            [str(MCP_PYTHON), "-c", probe],
+            cwd=ROOT_DIR,
+            env=minimal_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         assert proc.returncode == 0, proc.stderr
         mcp_data = json.loads(proc.stdout.strip().splitlines()[-1])
 
@@ -330,6 +329,7 @@ class TestMcpServerLoggingAndDbParity:
         assert mcp_data["query_cache_size"] == shared_sqlalchemy.DEFAULT_QUERY_CACHE_SIZE
         assert mcp_data["connect_timeout"] == shared_sqlalchemy.DEFAULT_CONNECT_TIMEOUT_SEC
         assert mcp_data["connect_args"] == shared_connect_args
+        assert mcp_data["mcp_normalized_dsns"] == expected_normalized_dsns
 
         for parsed in (shared_parsed, mcp_data["mcp_parsed"]):
             assert parsed["message"] == "연결 postgresql://[REDACTED]@postgres:5432/ops_flow"

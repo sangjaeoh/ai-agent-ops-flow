@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import json
 from datetime import date
 
 import pytest
 
-from ops_mcp.core.config import McpServerSettings
+from ops_mcp.core.config import McpServerSettings, validate_mcp_settings
 from ops_mcp.tools.external import (
     LOCAL_HOLIDAYS_PATH,
     PreparedWebhookRequest,
@@ -24,6 +25,101 @@ class TestMcpPackageDefaults:
         assert LOCAL_HOLIDAYS_PATH.is_file()
         holidays = load_local_kr_holidays(LOCAL_HOLIDAYS_PATH)
         assert {2025, 2026, 2027}.issubset(holidays.keys())
+
+    def test_validate_mcp_settings_allows_production_defaults_and_enforces_common_guards(self) -> None:
+        # APP_ENV=production accepts default dev- token, default DSN, blank mock webhooks, and http:// webhooks
+        validate_mcp_settings(
+            McpServerSettings(
+                _env_file=None,
+                app_env="production",
+                webhook_channels_json='{"general_affairs":"","ops_alert":"http://hooks.local:9000/ops"}',
+            )
+        )
+
+        with pytest.raises(RuntimeError, match="MCP_API_TOKEN"):
+            validate_mcp_settings(McpServerSettings(_env_file=None, app_env="production", mcp_api_token="   "))
+        secret_like = "mcp-dsn-secret-check"
+        for bad_dsn in (
+            "",
+            "   ",
+            f"mysql://mcp_readonly:{secret_like}@postgres:3306/ops_flow",
+            f"postgresql://mcp_readonly:{secret_like}@:5432/ops_flow",
+            f"postgresql://mcp_readonly:{secret_like}@postgres:0/ops_flow",
+            f"postgresql://mcp_readonly:{secret_like}@bad host:5432/ops_flow",
+            f"postgresql://mcp_readonly:{secret_like}@postgres:5432/ops_flow\n",
+            f" postgresql://mcp_readonly:{secret_like}@postgres:5432/ops_flow ",
+            f"postgresql://mcp_readonly:{secret_like}@postgres:5432/ops_flow ",
+            f"postgresql://mcp_readonly:{secret_like}@postgres:/ops_flow",
+            f"postgresql://mcp_readonly:{secret_like}@[::1]:/ops_flow",
+            f"POSTGRESQL://mcp_readonly:{secret_like}@postgres:5432/ops_flow",
+            f"PostgreSQL+psycopg://mcp_readonly:{secret_like}@postgres:5432/ops_flow",
+            f"postgresql://mcp_readonly:{secret_like}@extra:notaport@postgres:5432/ops_flow",
+            f"postgresql://mcp_readonly:{secret_like}@postgres:5432#frag",
+            f"postgresql://mcp_readonly:{secret_like}@postgres:5432#",
+            f"postgresql://mcp_readonly:{secret_like}@postgres\\evil:5432/ops_flow",
+            f"postgresql://mcp_readonly:{secret_like}@postgres\u200b:5432/ops_flow",
+            f"postgresql://mcp_readonly:{secret_like}@postgres\x80:5432/ops_flow",
+            f"postgresql://mcp_readonly:{secret_like}@[v1.a]:5432/ops_flow",
+            f"postgresql://mcp_readonly:{secret_like}@192.168.1.300:5432/ops_flow",
+            f"postgresql://mcp_readonly:{secret_like}@0177.0.0.1:5432/ops_flow",
+        ):
+            with pytest.raises(RuntimeError, match="MCP_READONLY_DB_DSN") as exc_info:
+                validate_mcp_settings(
+                    McpServerSettings(_env_file=None, app_env="production", mcp_readonly_db_dsn=bad_dsn)
+                )
+            assert secret_like not in str(exc_info.value)
+        for bad_webhook in (
+            "ftp://hooks.local/ops",
+            "http://:9000/ops",
+            "http://hooks.local:notaport/ops",
+            "http://hooks.local:0/ops",
+            "http://bad host:9000/ops",
+            "http://hooks.local:/ops",
+            "http://[::1]:/ops",
+            "HTTP://hooks.local:9000/ops",
+            "HTTPS://hooks.local/ops",
+            "http://[v1.a]:9000/ops",
+            "http://hooks.local\u200b/ops",
+            "http://hooks.local\x80/ops",
+            "http://hooks.local/ops#frag",
+            "http://hooks.local/ops\ufeff",
+            "http://evil.com\\@hooks.local/ops",
+            "http://192.168.1.300:8000/ops",
+            "http://0177.0.0.1:8000/ops",
+        ):
+            with pytest.raises(RuntimeError, match="webhook URL"):
+                validate_mcp_settings(
+                    McpServerSettings(
+                        _env_file=None,
+                        app_env="production",
+                        webhook_channels_json=json.dumps({"ops_alert": bad_webhook}),
+                    )
+                )
+        for bad_nager in (
+            "ftp://bad.example",
+            "http://:8080",
+            "https://date.nager.at:notaport/api/v3",
+            " https://date.nager.at/api/v3 ",
+            "https://date.nager.at/api/v3 ",
+            "https://date.nager.at:/api/v3",
+            "https://[::1]:/api/v3",
+            "HTTPS://date.nager.at/api/v3",
+            "HTTP://date.nager.at/api/v3",
+            "https://[v1.a]/api/v3",
+            "https://date.nager.at\u200b/api/v3",
+            "https://date.nager.at/api/v3\ufeff",
+            "https://date.nager.at/api/v3#frag",
+            "https://evil.com\\@date.nager.at/api/v3",
+            "http://192.168.1.300:8000/api/v3",
+            "http://0177.0.0.1:8000/api/v3",
+        ):
+            with pytest.raises(RuntimeError, match="NAGER_API_BASE_URL"):
+                validate_mcp_settings(McpServerSettings(_env_file=None, nager_api_base_url=bad_nager))
+        validate_mcp_settings(McpServerSettings(_env_file=None, nager_api_base_url="https://[::1]/api/v3"))
+        with pytest.raises(RuntimeError, match="MCP_DB_POOL_SIZE"):
+            validate_mcp_settings(McpServerSettings(_env_file=None, mcp_db_pool_size=0))
+        with pytest.raises(RuntimeError, match="MCP_DB_MAX_OVERFLOW"):
+            validate_mcp_settings(McpServerSettings(_env_file=None, mcp_db_max_overflow=-1))
 
 
 class TestMcpHolidayPureRules:
@@ -137,6 +233,17 @@ class TestMcpWebhookPureRules:
             "ops_alert": " https://hooks.internal.example/ops ",
             "bad_scheme": "ftp://hooks.internal.example/ops",
             "no_host": "https:///only-path",
+            "missing_host_port": "http://:9000/ops",
+            "bad_port": "http://hooks.internal.example:notaport/ops",
+            "empty_port": "http://hooks.internal.example:/ops",
+            "ipv6_empty_port": "http://[::1]:/ops",
+            "upper_scheme": "HTTP://hooks.internal.example/ops",
+            "ipvfuture": "http://[v1.a]:9000/ops",
+            "zero_width": "http://hooks.internal.example\u200b/ops",
+            "fragment": "http://hooks.internal.example/ops#frag",
+            "backslash": "http://evil.com\\@hooks.internal.example/ops",
+            "bad_ipv4_overflow": "http://192.168.1.300:8000/ops",
+            "bad_ipv4_octal": "http://0177.0.0.1:8000/ops",
         }
 
         mock_req = prepare_webhook_request(
@@ -211,7 +318,21 @@ class TestMcpWebhookPureRules:
                     **bad_kwargs,
                 )
 
-        for bad_channel in ("bad_scheme", "no_host"):
+        for bad_channel in (
+            "bad_scheme",
+            "no_host",
+            "missing_host_port",
+            "bad_port",
+            "empty_port",
+            "ipv6_empty_port",
+            "upper_scheme",
+            "ipvfuture",
+            "zero_width",
+            "fragment",
+            "backslash",
+            "bad_ipv4_overflow",
+            "bad_ipv4_octal",
+        ):
             with pytest.raises(ValueError, match="invalid"):
                 prepare_webhook_request(
                     channel_key=bad_channel,

@@ -321,10 +321,6 @@
             "title": "Has Employee Profile",
             "type": "boolean"
           },
-          "switching_enabled": {
-            "title": "Switching Enabled",
-            "type": "boolean"
-          },
           "user_key": {
             "title": "User Key",
             "type": "string"
@@ -334,8 +330,7 @@
           "user_key",
           "display_name",
           "has_employee_profile",
-          "actor_role",
-          "switching_enabled"
+          "actor_role"
         ],
         "title": "CurrentUserResponse",
         "type": "object"

@@ -11,7 +11,7 @@ import psycopg
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import dict_row
 
-from shared.runtime.config import PG_DSN_SCHEMES, BaseServiceSettings, validate_production_dsn
+from shared.runtime.config import PG_DSN_SCHEMES, BaseServiceSettings, to_psycopg_dsn, validate_connection_url
 from shared.runtime.logging import configure_logging
 
 logger = logging.getLogger(__name__)
@@ -52,13 +52,8 @@ class _MigrationSettings(BaseServiceSettings):
 
 
 def validate_migration_dsn(settings: _MigrationSettings, dsn: str) -> None:
-    settings.validate_common_startup()
-    if settings.is_production:
-        validate_production_dsn(
-            "MIGRATION_DB_DSN",
-            dsn,
-            allowed_schemes=PG_DSN_SCHEMES,
-        )
+    settings.validate_startup()
+    validate_connection_url("MIGRATION_DB_DSN", dsn, allowed_schemes=PG_DSN_SCHEMES)
 
 
 def resolve_migration_dsn(cli_dsn: str | None = None) -> str:
@@ -72,7 +67,7 @@ def resolve_migration_dsn(cli_dsn: str | None = None) -> str:
 
 async def _setup_langgraph_tables(dsn: str) -> None:
     async with await psycopg.AsyncConnection.connect(
-        dsn,
+        to_psycopg_dsn(dsn),
         autocommit=True,
         row_factory=dict_row,
         prepare_threshold=None,
@@ -104,9 +99,10 @@ def _run_alembic_sync(
 async def apply_migrations(dsn: str, migrations_dir: Path = MIGRATIONS_DIR) -> list[str]:
     """마이그레이션 단일 진입점. Alembic upgrade, LangGraph 테이블 초기화, 3개 역할 GRANT·REVOKE를 순서대로 실행한다."""
     applied_now: list[str] = []
+    psycopg_dsn = to_psycopg_dsn(dsn)
 
     async with await psycopg.AsyncConnection.connect(
-        dsn,
+        psycopg_dsn,
         autocommit=False,
         prepare_threshold=None,
     ) as conn:

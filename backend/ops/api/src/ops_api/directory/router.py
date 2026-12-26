@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-from typing import Annotated
-
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 
 from ops_api.core.auth import CurrentUserDep
 from ops_api.core.dependencies import OpsSessionFactoryDep
@@ -16,7 +14,6 @@ from ops_api.directory.service import (
     list_active_departments,
     list_active_users,
 )
-from ops_common.config import OpsSettings, get_ops_settings
 
 router = APIRouter(prefix="/api/v1", tags=["directory"])
 
@@ -33,12 +30,10 @@ async def get_departments(
 async def get_my_profile(
     current_user: CurrentUserDep,
     session_factory: OpsSessionFactoryDep,
-    settings: Annotated[OpsSettings, Depends(get_ops_settings)],
 ) -> CurrentUserResponse:
     return await get_current_user_profile(
         session_factory,
         current_user=current_user,
-        is_production=settings.is_production,
     )
 
 
@@ -46,9 +41,5 @@ async def get_my_profile(
 async def get_users(
     _current_user: CurrentUserDep,
     session_factory: OpsSessionFactoryDep,
-    settings: Annotated[OpsSettings, Depends(get_ops_settings)],
 ) -> UserListResponse:
-    return await list_active_users(
-        session_factory,
-        is_production=settings.is_production,
-    )
+    return await list_active_users(session_factory)

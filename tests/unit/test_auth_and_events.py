@@ -207,40 +207,38 @@ class TestSharedEventsAndContent:
 
 
 class TestAuthAndFailClosed:
-    def test_production_startup_fails_closed_for_default_user_id_and_dev_secrets(self) -> None:
-        valid_prod = OpsSettings(
+    def test_startup_allows_production_defaults_and_rejects_blank_required_tokens(self) -> None:
+        for env in ("local", "production"):
+            cfg = OpsSettings(_env_file=None, app_env=env, mcp_enabled=True)
+            validate_auth_settings(cfg)
+            validate_auth_settings(cfg.model_copy(update={"mcp_enabled": False, "mcp_api_token": ""}))
+            validate_auth_settings(cfg.model_copy(update={"litellm_master_key": ""}))
+
+            with pytest.raises(RuntimeError, match="INTERNAL_API_TOKEN"):
+                validate_auth_settings(cfg.model_copy(update={"internal_api_token": "   "}))
+            with pytest.raises(RuntimeError, match="MCP_API_TOKEN"):
+                validate_auth_settings(cfg.model_copy(update={"mcp_api_token": "   "}))
+
+    async def test_production_app_lifespan_allows_defaults_and_rejects_blank_internal_token(self) -> None:
+        prod_settings = OpsSettings(
+            _env_file=None,
             app_env="production",
-            default_user_id="",
-            internal_api_token="prod-internal-secret",
-            mcp_enabled=True,
-            mcp_api_token="prod-mcp-secret",
-            litellm_master_key="prod-litellm-secret",
-            ops_db_dsn="postgresql://ops_api_rw:StrongOpsPass99@db.prod.internal:5432/ops_flow",
-            redis_lock_url="redis://:StrongRedisPass99@redis.prod.internal:6379/0",
+            default_user_id="EMP-001",
+            mcp_enabled=False,
+            langfuse_public_key="",
+            langfuse_secret_key="",
         )
-        validate_auth_settings(valid_prod)
-
-        # When MCP is disabled, default MCP_API_TOKEN does not block startup
-        validate_auth_settings(valid_prod.model_copy(update={"mcp_enabled": False, "mcp_api_token": "dev-mcp-secret"}))
-
-        with pytest.raises(RuntimeError, match="DEFAULT_USER_ID"):
-            validate_auth_settings(valid_prod.model_copy(update={"default_user_id": "EMP-001"}))
-
-        for field_name, env_name in (
-            ("internal_api_token", "INTERNAL_API_TOKEN"),
-            ("mcp_api_token", "MCP_API_TOKEN"),
-            ("litellm_master_key", "LITELLM_MASTER_KEY"),
-        ):
-            with pytest.raises(RuntimeError, match=env_name):
-                validate_auth_settings(valid_prod.model_copy(update={field_name: "dev-secret"}))
-            with pytest.raises(RuntimeError, match=env_name):
-                validate_auth_settings(valid_prod.model_copy(update={field_name: "   "}))
-
-    async def test_production_app_lifespan_fails_closed(self) -> None:
-        prod_settings = OpsSettings(app_env="production", default_user_id="EMP-001")
         app = create_app(settings=prod_settings, open_db_pool=False, open_redis=False)
-        with pytest.raises(RuntimeError, match="DEFAULT_USER_ID"):
-            async with app.router.lifespan_context(app):
+        async with app.router.lifespan_context(app):
+            assert app.state.runtime.settings.app_env == "production"
+
+        bad_app = create_app(
+            settings=prod_settings.model_copy(update={"internal_api_token": "   "}),
+            open_db_pool=False,
+            open_redis=False,
+        )
+        with pytest.raises(RuntimeError, match="INTERNAL_API_TOKEN"):
+            async with bad_app.router.lifespan_context(bad_app):
                 pass
 
     async def test_get_current_user_validation_fallback_inactive_and_require_operator(
@@ -287,16 +285,10 @@ class TestAuthAndFailClosed:
                 ),
             }
         )
-        prod_settings = OpsSettings(
-            app_env="production",
-            default_user_id="",
-            internal_api_token="prod-internal",
-            mcp_api_token="prod-mcp",
-            litellm_master_key="prod-litellm",
-            ops_db_dsn="postgresql://ops_api_rw:StrongOpsPass99@db.prod.internal:5432/ops_flow",
-            redis_lock_url="redis://:StrongRedisPass99@redis.prod.internal:6379/0",
-        )
-        local_settings = OpsSettings(app_env="local", default_user_id="EMP-001")
+        prod_no_default = OpsSettings(_env_file=None, app_env="production", default_user_id="")
+        prod_with_default = OpsSettings(_env_file=None, app_env="production", default_user_id="EMP-001")
+        local_no_default = OpsSettings(_env_file=None, app_env="local", default_user_id="")
+        local_with_default = OpsSettings(_env_file=None, app_env="local", default_user_id="EMP-001")
 
         # 400 bad_request for overlong (including space-only/padded) or control chars
         for bad_user in (
@@ -313,7 +305,7 @@ class TestAuthAndFailClosed:
             "\t",
             "\x1f",
         ):
-            for settings_case in (local_settings, prod_settings):
+            for settings_case in (local_with_default, prod_no_default):
                 with pytest.raises(ApiError) as exc_info:
                     await get_current_user(
                         x_user_id=bad_user,
@@ -323,34 +315,37 @@ class TestAuthAndFailClosed:
                 assert exc_info.value.status_code == 400
                 assert exc_info.value.code == "bad_request"
 
-        # 401 unauthorized in production when missing/blank or unknown user_key
-        for missing in (None, "   ", "UNKNOWN-USER"):
-            with pytest.raises(ApiError) as exc_info:
-                await get_current_user(
-                    x_user_id=missing,
-                    settings=prod_settings,
+        # 401 unauthorized when DEFAULT_USER_ID is empty and header is missing/blank, or unknown user_key
+        for settings_case in (local_no_default, prod_no_default):
+            for missing in (None, "   ", "UNKNOWN-USER"):
+                with pytest.raises(ApiError) as exc_info:
+                    await get_current_user(
+                        x_user_id=missing,
+                        settings=settings_case,
+                        session_factory=session_factory,
+                    )
+                assert exc_info.value.status_code == 401
+                assert exc_info.value.code == "unauthorized"
+
+        # Fallback resolves DEFAULT_USER_ID identically in both local and production
+        for settings_case in (local_with_default, prod_with_default):
+            for header_val in (None, "   "):
+                resolved = await get_current_user(
+                    x_user_id=header_val,
+                    settings=settings_case,
                     session_factory=session_factory,
                 )
-            assert exc_info.value.status_code == 401
-            assert exc_info.value.code == "unauthorized"
-
-        # Local fallback resolves DEFAULT_USER_ID
-        resolved_local = await get_current_user(
-            x_user_id=None,
-            settings=local_settings,
-            session_factory=session_factory,
-        )
-        assert resolved_local.id == active_uid
-        assert resolved_local.user_key == "EMP-001"
-        assert resolved_local.actor_role == ActorRole.MEMBER
-        assert resolved_local.emp_code == "EMP-001"
-        assert resolved_local.employment_status == EmploymentStatus.ACTIVE
+                assert resolved.id == active_uid
+                assert resolved.user_key == "EMP-001"
+                assert resolved.actor_role == ActorRole.MEMBER
+                assert resolved.emp_code == "EMP-001"
+                assert resolved.employment_status == EmploymentStatus.ACTIVE
 
         # 403 user_inactive on INACTIVE user + structured auth_user_rejected log
         with caplog.at_level("WARNING"), pytest.raises(ApiError) as inactive_exc:
             await get_current_user(
                 x_user_id="INACTIVE-1",
-                settings=local_settings,
+                settings=local_with_default,
                 session_factory=session_factory,
             )
         assert inactive_exc.value.status_code == 403
@@ -359,13 +354,13 @@ class TestAuthAndFailClosed:
 
         # require_operator rejects MEMBER with 403 operator_required, allows OPERATOR
         with pytest.raises(ApiError) as op_exc:
-            require_operator(resolved_local)
+            require_operator(resolved)
         assert op_exc.value.status_code == 403
         assert op_exc.value.code == "operator_required"
 
         resolved_op = await get_current_user(
             x_user_id="  EMP-002 ",
-            settings=prod_settings,
+            settings=prod_no_default,
             session_factory=session_factory,
         )
         assert require_operator(resolved_op) == resolved_op

@@ -376,8 +376,6 @@ export interface components {
             display_name: string;
             /** Has Employee Profile */
             has_employee_profile: boolean;
-            /** Switching Enabled */
-            switching_enabled: boolean;
             /** User Key */
             user_key: string;
         };

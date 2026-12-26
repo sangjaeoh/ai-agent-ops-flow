@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import ipaddress
 import math
+import re
+import unicodedata
 from collections.abc import Collection
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -12,17 +15,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 KST = timezone(timedelta(hours=9))
 PG_DSN_SCHEMES: tuple[str, ...] = ("postgresql", "postgres", "postgresql+psycopg")
 AMQP_DSN_SCHEMES: tuple[str, ...] = ("amqp", "amqps")
-
-DEFAULT_LOCAL_DSN_PASSWORDS: frozenset[str] = frozenset(
-    {
-        "postgres",
-        "ops_rw_pass",
-        "knowledge_rw_pass",
-        "mcp_ro_pass",
-        "ops_flow_pass",
-    }
-)
-DEFAULT_LOCAL_REDIS_LOCK_URL = "redis://redis:6379/0"
+REDIS_DSN_SCHEMES: tuple[str, ...] = ("redis", "rediss")
+_IPV4_STYLE_HOST_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$")
 
 
 def now_kst() -> datetime:
@@ -57,20 +51,8 @@ class BaseServiceSettings(BaseSettings):
             return value.strip().lower()
         return value
 
-    @property
-    def is_production(self) -> bool:
-        return self.app_env == "production"
-
-    def validate_common_startup(self) -> None:
-        pass
-
-    def validate_production_startup(self) -> None:
-        pass
-
     def validate_startup(self) -> None:
-        self.validate_common_startup()
-        if self.is_production:
-            self.validate_production_startup()
+        pass
 
 
 def require_positive_finite(name: str, value: float) -> None:
@@ -83,85 +65,69 @@ def require_non_negative_finite(name: str, value: float) -> None:
         raise RuntimeError(f"{name} must be a non-negative finite number.")
 
 
-def validate_http_url(name: str, value: str) -> None:
-    stripped = value.strip()
+def _is_valid_ip_literal(hostport: str, hostname: str) -> bool:
+    if hostport.startswith("["):
+        try:
+            ipaddress.IPv6Address(hostname)
+        except ValueError:
+            return False
+    elif _IPV4_STYLE_HOST_RE.match(hostname):
+        try:
+            ipaddress.IPv4Address(hostname)
+        except ValueError:
+            return False
+    return True
+
+
+def _is_valid_url_with_schemes(raw: str, *, allowed_schemes: Collection[str]) -> bool:
+    if not raw or "#" in raw or any(ch.isspace() or unicodedata.category(ch) in ("Cc", "Cf") for ch in raw):
+        return False
+    try:
+        parsed = urlparse(raw)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return False
+    if parsed.scheme not in allowed_schemes or not raw.startswith(f"{parsed.scheme}://") or not hostname:
+        return False
+    if parsed.netloc.count("@") > 1 or "\\" in parsed.netloc:
+        return False
+    hostport = parsed.netloc.rpartition("@")[2]
+    if hostport.endswith(":") or not _is_valid_ip_literal(hostport, hostname):
+        return False
+    return port is None or 1 <= port <= 65535
+
+
+def to_psycopg_dsn(dsn: str) -> str:
+    """SQLAlchemy용 `postgresql+psycopg://` 접두사를 순수 `psycopg` 연결용 `postgresql://`로 정규화한다."""
+    stripped = dsn.strip()
     if not stripped:
+        raise ValueError("Database DSN must not be blank.")
+    if stripped.startswith("postgresql+psycopg://"):
+        return "postgresql://" + stripped[len("postgresql+psycopg://") :]
+    if stripped.startswith(("postgresql://", "postgres://")):
+        return stripped
+    raise ValueError(
+        "Unsupported PostgreSQL DSN scheme (expected postgres://, postgresql://, or postgresql+psycopg://)."
+    )
+
+
+def validate_http_url(name: str, value: str) -> None:
+    if not value.strip():
         raise RuntimeError(f"{name} must not be blank.")
-    parsed = urlparse(stripped)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    if not _is_valid_url_with_schemes(value, allowed_schemes=("http", "https")):
         raise RuntimeError(f"{name} must be a valid http:// or https:// URL.")
 
 
-def validate_production_secret(name: str, value: str) -> None:
-    stripped = value.strip()
-    if not stripped or stripped.lower().startswith("dev-"):
-        raise RuntimeError(
-            f"APP_ENV=production forbids blank or 'dev-' prefixed {name}. Configure a strong production secret."
-        )
-
-
-def validate_production_dsn(
+def validate_connection_url(
     name: str,
     url: str,
     *,
     allowed_schemes: Collection[str],
-    forbidden_passwords: Collection[str] = DEFAULT_LOCAL_DSN_PASSWORDS,
 ) -> None:
-    # 예외 메시지에 원문 DSN이 노출되지 않도록 환경변수 이름만 사용한다.
-    stripped = url.strip()
-    if not stripped:
-        raise RuntimeError(f"APP_ENV=production requires a non-blank {name}.")
-
-    parsed = urlparse(stripped)
-    if parsed.scheme not in allowed_schemes or not parsed.hostname:
-        raise RuntimeError(f"{name} is not a valid connection URL for production.")
-
-    raw_password = parsed.password
-    if raw_password is None:
-        raise RuntimeError(f"APP_ENV=production requires a strong password in {name}.")
-    decoded_password = unquote(raw_password).strip()
-    if not decoded_password or decoded_password.lower().startswith("dev-") or decoded_password in forbidden_passwords:
-        raise RuntimeError(
-            f"APP_ENV=production forbids blank, default, or 'dev-' prefixed password in {name}. "
-            "Configure a strong production credential."
-        )
-
-
-def validate_production_redis_url(
-    name: str,
-    url: str,
-    *,
-    forbidden_passwords: Collection[str] = DEFAULT_LOCAL_DSN_PASSWORDS,
-) -> None:
-    stripped = url.strip()
-    if not stripped:
-        raise RuntimeError(f"APP_ENV=production requires a non-blank {name}.")
-
-    parsed = urlparse(stripped)
-    if parsed.scheme not in ("redis", "rediss") or not parsed.hostname:
-        raise RuntimeError(f"{name} must be a valid redis:// or rediss:// URL.")
-
-    normalized_no_slash = stripped.rstrip("/")
-    if normalized_no_slash == DEFAULT_LOCAL_REDIS_LOCK_URL:
-        raise RuntimeError(
-            f"APP_ENV=production forbids the default unauthenticated local URL in {name}. "
-            "Configure an authenticated or TLS-protected production Redis URL."
-        )
-
-    if parsed.password is None and parsed.scheme != "rediss":
-        raise RuntimeError(
-            f"APP_ENV=production forbids unauthenticated plaintext redis:// URL in {name}. "
-            "Configure a strong password or use rediss://."
-        )
-
-    if parsed.password is not None:
-        decoded_password = unquote(parsed.password).strip()
-        if (
-            not decoded_password
-            or decoded_password.lower().startswith("dev-")
-            or decoded_password in forbidden_passwords
-        ):
-            raise RuntimeError(
-                f"APP_ENV=production forbids blank, default, or 'dev-' prefixed password in {name}. "
-                "Configure a strong production credential."
-            )
+    # 예외 메시지에 원문 DSN(자격증명 포함 가능)이 노출되지 않도록 환경변수 이름만 사용한다.
+    if not url.strip():
+        raise RuntimeError(f"{name} must not be blank.")
+    if not _is_valid_url_with_schemes(url, allowed_schemes=allowed_schemes):
+        schemes = ", ".join(allowed_schemes)
+        raise RuntimeError(f"{name} must be a valid URL with scheme ({schemes}).")

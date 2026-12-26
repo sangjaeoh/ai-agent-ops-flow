@@ -38,18 +38,6 @@ def _resolve_user_key(x_user_id: str | None, settings: OpsSettings) -> str:
         if cleaned:
             return cleaned
 
-    if settings.is_production:
-        logger.warning(
-            "프로덕션 환경에서 X-User-Id 헤더 누락으로 인증 거부",
-            extra={"event": "auth_user_rejected", "reason": "missing_user"},
-        )
-        raise ApiError(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            code="unauthorized",
-            detail="X-User-Id header is required in production.",
-            headers=_WWW_AUTHENTICATE_HEADERS,
-        )
-
     fallback = settings.default_user_id.strip()
     if fallback:
         return fallback

@@ -126,11 +126,11 @@ PostgreSQL 17 단일 인스턴스를 `ops`와 `knowledge` 두 스키마로 나�
 
 ### 보안 경계
 - **사용자 인증과 역할 인가**: 모든 인증과 쓰기 경로는 `ops.users`를 `X-User-Id` 단명 세션으로 조회해 검증합니다. 계정 상태가 `ACTIVE`가 아니면 `403 user_inactive`, 게시글·규정 쓰기에서 `actor_role`이 `OPERATOR`가 아니면 `403 operator_required`를 돌려줍니다.
-  - 앱 안에 로그인, JWT, 게이트웨이 서명 검증은 없습니다. 따라서 `APP_ENV=production`에서는 반드시 `API_BIND_ADDR=127.0.0.1` 내부 바인딩을 쓰고, 앞단 신뢰 리버스 프록시가 클라이언트 `X-User-Id`를 지운 뒤 검증된 `user_key`만 주입해야 합니다. 프로덕션 기동 시 `DEFAULT_USER_ID` 폴백은 막히며, `GET /api/v1/users/me`는 `switching_enabled=false`, `GET /api/v1/users`는 `items=[]`만 반환해 전사 계정 열거를 차단합니다.
+  - 앱 안에 로그인, JWT, 게이트웨이 서명 검증은 없습니다. `X-User-Id` 헤더가 비어 있으면 환경과 무관하게 `DEFAULT_USER_ID` 폴백을 사용하며, 둘 다 비어 있을 때만 `401 unauthorized`를 돌려줍니다. 운영 배포에서는 `API_BIND_ADDR=127.0.0.1` 내부 바인딩을 쓰고, 앞단 신뢰 리버스 프록시가 클라이언트 `X-User-Id`를 지운 뒤 검증된 `user_key`만 주입하며 `DEFAULT_USER_ID=`를 명시적으로 비워 폴백을 끌 수 있습니다.
   - `GET /api/v1/posts`, `/api/v1/posts/{post_id}`, `/api/v1/policies`, `/api/v1/policies/{doc_code}`, `/api/v1/rag/sync-status`는 무인증 공개 읽기이며, 운영 환경에서는 앞단 리버스 프록시 보호를 전제합니다.
 - **스레드 IDOR와 HITL 보호**: `thread_id`는 소문자 하이픈 UUID로 정규화합니다. `POST /api/v1/chat/stream`은 락 전후로 체크포인트와 `ops.chat_threads` 소유자를 두 번 확인해 불일치 시 `403`을 돌려줍니다. `POST /api/v1/chat/resume`은 락 전에 소유권을 먼저 검사해 타인이나 미존재 스레드를 `403`/`404`로 막고, 락 안에서 대기 승인 상태와 `approval_id`가 어긋나면 `409`를 돌려줍니다.
 - **도구 권한과 프롬프트 격리**: `get_employee_profile`은 LLM 인자에서 사번을 빼고 서버가 `CurrentUser.emp_code`를 직접 넣습니다. 비직원이거나 `employment_status`가 `ACTIVE`가 아니면 MCP를 부르지 않고 `employee_profile_unavailable`을 반환하며, `ops.v_employee_ops_profile` 뷰도 `ACTIVE` 직원만 노출합니다. 검색 문서는 `<untrusted_retrieved_data>` 태그로 감싸고, `chat_audit_logs.sources_json`에는 원문 발췌 대신 `content_hash` 지문만 남깁니다.
-- **웹훅, 내부 토큰, 시크릿**: 웹훅은 허용 채널 allowlist, `follow_redirects=False`, HITL 승인, SHA-256 `X-Idempotency-Key`로 SSRF와 중복 발송을 막습니다. 내부 서비스는 Bearer 토큰으로 인증하고, JSON 로그는 민감 키와 DSN을 `"[REDACTED]"`로 가립니다. `APP_ENV=production`에서 기본 시크릿이나 무인증 Redis가 남아 있으면 기동하지 않습니다.
+- **웹훅, 내부 토큰, 시크릿**: 웹훅은 허용 채널 allowlist, `follow_redirects=False`, HITL 승인, SHA-256 `X-Idempotency-Key`로 SSRF와 중복 발송을 막습니다. 내부 서비스는 Bearer 토큰으로 인증하고, JSON 로그는 민감 키와 DSN을 `"[REDACTED]"`로 가립니다. 모든 서비스는 환경과 무관하게 빈 필수 토큰(`INTERNAL_API_TOKEN`, 활성 시 `MCP_API_TOKEN`), 잘못된 연결 URL/스킴, 수치 경계 위반을 기동 시점에 차단합니다.
 
 ### 주요 장애 모드와 격리
 

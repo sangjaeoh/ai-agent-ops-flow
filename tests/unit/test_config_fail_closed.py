@@ -30,9 +30,12 @@ from ops_api.policies.service import list_active_policies
 from ops_common.config import OpsSettings, RelaySettings, validate_relay_settings
 from shared.runtime import config as shared_config
 from shared.runtime.config import (
+    AMQP_DSN_SCHEMES,
+    PG_DSN_SCHEMES,
+    REDIS_DSN_SCHEMES,
     BaseServiceSettings,
-    validate_production_dsn,
-    validate_production_redis_url,
+    validate_connection_url,
+    validate_http_url,
 )
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
@@ -40,33 +43,237 @@ MCP_PYTHON = ROOT_DIR / "backend" / "ops" / "mcp" / ".venv" / "bin" / "python"
 
 
 class TestAppEnvAndDsnValidation:
-    def test_app_env_and_dsn_redis_validation(self) -> None:
-        assert BaseServiceSettings(_env_file=None, app_env="  PRODUCTION ").is_production is True
-        assert BaseServiceSettings(_env_file=None, app_env=" Local ").is_production is False
+    def test_app_env_and_connection_url_validation(self) -> None:
+        assert BaseServiceSettings(_env_file=None, app_env="  PRODUCTION ").app_env == "production"
+        assert BaseServiceSettings(_env_file=None, app_env=" Local ").app_env == "local"
         for bad_env in ("prod", "staging", "dev", ""):
             with pytest.raises(ValidationError):
                 BaseServiceSettings(_env_file=None, app_env=bad_env)
 
-        secret_like = "dev-super-secret-leak-check"
+        secret_like = "super-secret-leak-check"
         for bad_url in (
             "",
+            "   ",
             "not-a-url",
-            "postgresql://ops_api_rw:ops_rw_pass@postgres:5432/ops_flow",
-            f"postgresql://ops_api_rw:{secret_like}@postgres:5432/ops_flow",
+            f"http://ops_api_rw:{secret_like}@postgres:5432/ops_flow",
+            f"postgresql://ops_api_rw:{secret_like}@/ops_flow",
+            f"postgresql://ops_api_rw:{secret_like}@:5432/ops_flow",
+            f"postgresql://ops_api_rw:{secret_like}@[bad/ops_flow",
+            f"postgresql://ops_api_rw:{secret_like}@postgres:notaport/ops_flow",
+            f"postgresql://ops_api_rw:{secret_like}@postgres:0/ops_flow",
+            f"postgresql://ops_api_rw:{secret_like}@postgres:65536/ops_flow",
+            f"postgresql://ops_api_rw:{secret_like}@bad host:5432/ops_flow",
+            f"postgresql://ops_api_rw:{secret_like}@postgres\n:5432/ops_flow",
+            f"postgresql://ops_api_rw:{secret_like}@postgres:5432/ops_flow\n",
+            f" postgresql://ops_api_rw:{secret_like}@postgres:5432/ops_flow ",
+            f"postgresql://ops_api_rw:{secret_like}@postgres:5432/ops_flow ",
+            f"postgresql://ops_api_rw:{secret_like}@postgres:/ops_flow",
+            f"postgresql://ops_api_rw:{secret_like}@[::1]:/ops_flow",
+            f"POSTGRESQL://ops_api_rw:{secret_like}@postgres:5432/ops_flow",
+            f"Postgres://ops_api_rw:{secret_like}@postgres:5432/ops_flow",
+            f"PostgreSQL+psycopg://ops_api_rw:{secret_like}@postgres:5432/ops_flow",
+            f"postgresql://ops_api_rw:{secret_like}@extra:notaport@postgres:5432/ops_flow",
+            f"postgresql://ops_api_rw:{secret_like}@extra:@postgres:5432/ops_flow",
+            f"postgresql://ops_api_rw:{secret_like}@postgres:5432#frag",
+            f"postgresql://ops_api_rw:{secret_like}@postgres:5432#",
+            f"postgresql://ops_api_rw:{secret_like}@postgres\\evil:5432/ops_flow",
+            f"postgresql://ops_api_rw:{secret_like}@postgres\u200b:5432/ops_flow",
+            f"postgresql://ops_api_rw:{secret_like}@postgres\x80:5432/ops_flow",
+            f"postgresql://ops_api_rw:{secret_like}@postgres:5432/ops_flow\ufeff",
+            f"postgresql://ops_api_rw:{secret_like}@[v1.a]:5432/ops_flow",
         ):
-            with pytest.raises(RuntimeError) as exc_info:
-                validate_production_dsn("OPS_DB_DSN", bad_url, allowed_schemes=("postgresql", "postgres"))
+            with pytest.raises(RuntimeError, match="OPS_DB_DSN") as exc_info:
+                validate_connection_url("OPS_DB_DSN", bad_url, allowed_schemes=PG_DSN_SCHEMES)
             assert secret_like not in str(exc_info.value)
-        validate_production_dsn(
-            "OPS_DB_DSN",
-            "postgresql://ops_api_rw:Str0ng%40Pass%3A99@db.prod.internal:5432/ops_flow",
-            allowed_schemes=("postgresql", "postgres"),
-        )
 
-        for bad_redis in ("", "redis://redis:6379/0", "redis://redis:6379/1", "redis://:dev-redis-pass@redis:6379/0"):
-            with pytest.raises(RuntimeError, match="REDIS_LOCK_URL"):
-                validate_production_redis_url("REDIS_LOCK_URL", bad_redis)
-        validate_production_redis_url("REDIS_LOCK_URL", "rediss://:Str0ngRedis99@cache.prod.internal:6379/0")
+        for bad_amqp in (
+            f" amqp://ops_flow:{secret_like}@rabbitmq:5672/ops_flow ",
+            f"amqp://ops_flow:{secret_like}@rabbitmq:/ops_flow",
+            f"amqp://ops_flow:{secret_like}@[::1]:/ops_flow",
+            f"AMQP://ops_flow:{secret_like}@rabbitmq:5672/ops_flow",
+            f"amqp://ops_flow:{secret_like}@extra@rabbitmq:5672/ops_flow",
+            f"amqp://ops_flow:{secret_like}@rabbitmq\\evil:5672/ops_flow",
+            f"amqp://ops_flow:{secret_like}@rabbitmq\u200b:5672/ops_flow",
+            f"amqp://ops_flow:{secret_like}@rabbitmq\x80:5672/ops_flow",
+            f"amqp://ops_flow:{secret_like}@rabbitmq:5672/ops_flow#frag",
+        ):
+            with pytest.raises(RuntimeError, match="RABBITMQ_URL") as exc_info:
+                validate_connection_url("RABBITMQ_URL", bad_amqp, allowed_schemes=AMQP_DSN_SCHEMES)
+            assert secret_like not in str(exc_info.value)
+
+        for bad_redis in (
+            f" redis://:{secret_like}@redis:6379/0 ",
+            f"redis://:{secret_like}@redis:/0",
+            f"redis://:{secret_like}@[::1]:/0",
+            f"REDIS://:{secret_like}@redis:6379/0",
+            f"redis://:{secret_like}@extra@redis:6379/0",
+            f"redis://:{secret_like}@redis\\evil:6379/0",
+            f"redis://:{secret_like}@redis\x80:6379/0",
+            f"redis://:{secret_like}@redis:6379/0#frag",
+        ):
+            with pytest.raises(RuntimeError, match="REDIS_LOCK_URL") as exc_info:
+                validate_connection_url("REDIS_LOCK_URL", bad_redis, allowed_schemes=REDIS_DSN_SCHEMES)
+            assert secret_like not in str(exc_info.value)
+
+        for bad_http in (
+            "",
+            "   ",
+            "ftp://litellm:4000",
+            "http://:8000",
+            "http://litellm:notaport/v1",
+            "http://litellm:0/v1",
+            "http://bad host:4000/v1",
+            "http://litellm:4000/v1\n",
+            " https://[::1]:4000/v1 ",
+            "https://[::1]:4000/v1 ",
+            " http://litellm:4000/v1",
+            "http://litellm:/v1",
+            "http://[::1]:/v1",
+            "HTTP://litellm:4000/v1",
+            "HTTPS://[::1]:4000/v1",
+            "http://[v1.a]:4000/v1",
+            "http://litellm\u200b:4000/v1",
+            "http://litellm\x80:4000/v1",
+            "http://litellm:4000/v1\ufeff",
+            "http://evil.com\\@litellm:4000/v1",
+            "http://u:p@ss@litellm:4000/v1",
+            "http://litellm:4000/v1#frag",
+            "http://litellm:4000/v1#",
+        ):
+            with pytest.raises(RuntimeError, match="LITELLM_LLM_BASE_URL"):
+                validate_http_url("LITELLM_LLM_BASE_URL", bad_http)
+        validate_http_url("LITELLM_LLM_BASE_URL", "https://[::1]:4000/v1")
+        validate_http_url("LITELLM_LLM_BASE_URL", "https://[::1]/v1")
+        validate_http_url("LITELLM_LLM_BASE_URL", "http://[2001:db8::]/v1")
+        validate_http_url("LITELLM_LLM_BASE_URL", "http://[fe80::1%25eth0]:4000/v1")
+        validate_http_url("LITELLM_LLM_BASE_URL", "https://hooks.local/ops?token=abc")
+
+        for scheme in PG_DSN_SCHEMES:
+            validate_connection_url(
+                "OPS_DB_DSN",
+                f"{scheme}://ops_api_rw:ops_rw_pass@postgres:5432/ops_flow",
+                allowed_schemes=PG_DSN_SCHEMES,
+            )
+        validate_connection_url(
+            "OPS_DB_DSN",
+            "postgresql://ops_api_rw:ops_rw_pass@[::1]/ops_flow",
+            allowed_schemes=PG_DSN_SCHEMES,
+        )
+        validate_connection_url(
+            "OPS_DB_DSN",
+            "postgresql://ops_api_rw:@postgres/ops_flow",
+            allowed_schemes=PG_DSN_SCHEMES,
+        )
+        for scheme in AMQP_DSN_SCHEMES:
+            validate_connection_url(
+                "RABBITMQ_URL",
+                f"{scheme}://ops_flow:p%40ss%3A1@[::1]:5672/ops_flow",
+                allowed_schemes=AMQP_DSN_SCHEMES,
+            )
+        for scheme in REDIS_DSN_SCHEMES:
+            validate_connection_url(
+                "REDIS_LOCK_URL",
+                f"{scheme}://redis:6379/0",
+                allowed_schemes=REDIS_DSN_SCHEMES,
+            )
+
+    def test_url_validator_driver_consistency_and_ops_mcp_parity(self) -> None:
+        """`shared`와 독립 `ops-mcp`의 URL 검증 결과가 동일하고, 허용된 URL은 실제 드라이버 파서를 모두 통과함을 검증한다."""
+        import aio_pika.connection
+        import psycopg.conninfo
+        import redis.asyncio as redis_asyncio
+        from sqlalchemy.engine.url import make_url
+
+        from shared.db.pool import create_langgraph_pool
+        from shared.db.sqlalchemy import to_sqlalchemy_psycopg_dsn
+        from shared.runtime.config import to_psycopg_dsn
+
+        parity_vectors: list[tuple[str, list[str], bool]] = [
+            ("postgresql://ops_api_rw:ops_rw_pass@postgres:5432/ops_flow", list(PG_DSN_SCHEMES), True),
+            ("postgres://ops_api_rw:ops_rw_pass@[::1]/ops_flow", list(PG_DSN_SCHEMES), True),
+            ("postgresql+psycopg://ops_api_rw:@postgres/ops_flow", list(PG_DSN_SCHEMES), True),
+            (" postgresql://ops_api_rw:pw@postgres:5432/ops_flow ", list(PG_DSN_SCHEMES), False),
+            ("postgresql://ops_api_rw:pw@postgres:/ops_flow", list(PG_DSN_SCHEMES), False),
+            ("postgresql://ops_api_rw:pw@[::1]:/ops_flow", list(PG_DSN_SCHEMES), False),
+            ("POSTGRESQL://ops_api_rw:pw@postgres:5432/ops_flow", list(PG_DSN_SCHEMES), False),
+            ("postgresql://ops_api_rw:p@ss:notaport@postgres:5432/ops_flow", list(PG_DSN_SCHEMES), False),
+            ("postgresql://ops_api_rw:pw@postgres:5432#frag", list(PG_DSN_SCHEMES), False),
+            ("postgresql://ops_api_rw:pw@postgres:5432#", list(PG_DSN_SCHEMES), False),
+            ("postgresql://ops_api_rw:pw@postgres\\evil:5432/ops_flow", list(PG_DSN_SCHEMES), False),
+            ("postgresql://ops_api_rw:pw@postgres\u200b:5432/ops_flow", list(PG_DSN_SCHEMES), False),
+            ("postgresql://ops_api_rw:pw@postgres\x80:5432/ops_flow", list(PG_DSN_SCHEMES), False),
+            ("postgresql://ops_api_rw:pw@[v1.a]:5432/ops_flow", list(PG_DSN_SCHEMES), False),
+            ("postgresql://ops_api_rw:pw@192.168.1.300:5432/ops_flow", list(PG_DSN_SCHEMES), False),
+            ("postgresql://ops_api_rw:pw@0177.0.0.1:5432/ops_flow", list(PG_DSN_SCHEMES), False),
+            ("postgresql://ops_api_rw:pw@127.0.0.1:5432/ops_flow", list(PG_DSN_SCHEMES), True),
+            ("https://[::1]:4000/v1", ["http", "https"], True),
+            ("https://[::1]/v1", ["http", "https"], True),
+            ("http://[2001:db8::]/v1", ["http", "https"], True),
+            ("http://[fe80::1%25eth0]:4000/v1", ["http", "https"], True),
+            ("http://127.0.0.1:4000/v1", ["http", "https"], True),
+            ("http://192.168.1.300:8000/v1", ["http", "https"], False),
+            ("http://0177.0.0.1:8000/v1", ["http", "https"], False),
+            ("https://date.nager.at/api/v3", ["http", "https"], True),
+            (" https://date.nager.at/api/v3 ", ["http", "https"], False),
+            ("http://litellm:/v1", ["http", "https"], False),
+            ("http://[::1]:/v1", ["http", "https"], False),
+            ("HTTP://litellm:4000/v1", ["http", "https"], False),
+            ("http://[v1.a]:4000/v1", ["http", "https"], False),
+            ("http://litellm\u200b:4000/v1", ["http", "https"], False),
+            ("http://litellm\x80:4000/v1", ["http", "https"], False),
+            ("https://date.nager.at/api/v3\ufeff", ["http", "https"], False),
+            ("http://evil.com\\@litellm:4000/v1", ["http", "https"], False),
+            ("http://litellm:4000/v1#frag", ["http", "https"], False),
+            ("amqp://ops_flow:p%40ss%3A1@[::1]:5672/ops_flow", list(AMQP_DSN_SCHEMES), True),
+            ("amqp://ops_flow:pw@rabbitmq\\evil:5672/ops_flow", list(AMQP_DSN_SCHEMES), False),
+            ("amqp://ops_flow:pw@rabbitmq\u200b:5672/ops_flow", list(AMQP_DSN_SCHEMES), False),
+            ("redis://:secret@redis:6379/0", list(REDIS_DSN_SCHEMES), True),
+            ("redis://:secret@redis:/0", list(REDIS_DSN_SCHEMES), False),
+        ]
+
+        shared_results: list[bool] = []
+        for raw, schemes, expected in parity_vectors:
+            actual = shared_config._is_valid_url_with_schemes(raw, allowed_schemes=tuple(schemes))
+            assert actual is expected, f"Shared URL validation mismatch for {raw!r}: got {actual}, expected {expected}"
+            shared_results.append(actual)
+            if expected:
+                if schemes == list(PG_DSN_SCHEMES):
+                    make_url(to_sqlalchemy_psycopg_dsn(raw))
+                    psycopg_dsn = to_psycopg_dsn(raw)
+                    psycopg.conninfo.conninfo_to_dict(psycopg_dsn)
+                    lg_pool = create_langgraph_pool(raw)
+                    assert lg_pool.conninfo == psycopg_dsn
+                elif schemes == ["http", "https"]:
+                    httpx.URL(raw)
+                elif schemes == list(AMQP_DSN_SCHEMES):
+                    aio_pika.connection.make_url(raw)
+                elif schemes == list(REDIS_DSN_SCHEMES):
+                    redis_asyncio.Redis.from_url(raw)
+
+        assert MCP_PYTHON.exists(), f"Expected independent ops-mcp venv at {MCP_PYTHON}. Run 'make setup' first."
+        minimal_env = {k: os.environ[k] for k in ("PATH", "HOME", "SYSTEMROOT") if k in os.environ}
+        probe = (
+            "import json, sys\n"
+            "from ops_mcp.core.config import _is_valid_url\n"
+            "from ops_mcp.tools.external import is_valid_url\n"
+            "vectors = json.loads(sys.stdin.read())\n"
+            "ext = [is_valid_url(raw, allowed_schemes=tuple(schemes)) for raw, schemes in vectors]\n"
+            "cfg = [_is_valid_url(raw, allowed_schemes=tuple(schemes)) for raw, schemes in vectors]\n"
+            "print(json.dumps({'ext': ext, 'cfg': cfg}))\n"
+        )
+        proc = subprocess.run(
+            [str(MCP_PYTHON), "-c", probe],
+            cwd=str(ROOT_DIR),
+            env=minimal_env,
+            input=json.dumps([[raw, schemes] for raw, schemes, _ in parity_vectors]),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stderr
+        mcp_results = json.loads(proc.stdout.strip().splitlines()[-1])
+        assert mcp_results["ext"] == shared_results
+        assert mcp_results["cfg"] == shared_results
 
 
 class TestServiceFailClosedMatrix:
@@ -78,11 +285,17 @@ class TestServiceFailClosedMatrix:
         base.validate_startup()
 
         for field, val, pattern in (
+            ("ops_db_dsn", "", "OPS_DB_DSN"),
+            ("ops_db_dsn", "mysql://ops_api_rw:secret@db:3306/ops", "OPS_DB_DSN"),
+            ("redis_lock_url", "   ", "REDIS_LOCK_URL"),
+            ("redis_lock_url", "http://:secret@redis:6379/0", "REDIS_LOCK_URL"),
             ("chat_history_window_turns", 0, "CHAT_HISTORY_WINDOW_TURNS"),
             ("lock_ttl_ms", 0, "LOCK_TTL_MS"),
             ("sse_drain_timeout_sec", 73, "Total shutdown budget"),
             ("max_iterations", 11, "MAX_ITERATIONS"),
+            ("internal_api_token", "   ", "INTERNAL_API_TOKEN"),
             ("litellm_llm_base_url", "ftp://bad", "LITELLM_LLM_BASE_URL"),
+            ("litellm_llm_base_url", "http://:4000/v1", "LITELLM_LLM_BASE_URL"),
             ("retrieval_service_url", "", "RETRIEVAL_SERVICE_URL"),
             ("retrieval_read_timeout_sec", float("nan"), "RETRIEVAL_READ_TIMEOUT_SEC"),
             ("mcp_retry_cooldown_sec", -0.1, "MCP_RETRY_COOLDOWN_SEC"),
@@ -92,66 +305,61 @@ class TestServiceFailClosedMatrix:
 
         with pytest.raises(RuntimeError, match="MCP_SERVER_URL"):
             base.model_copy(update={"mcp_enabled": True, "mcp_server_url": "bad-url"}).validate_startup()
+        with pytest.raises(RuntimeError, match="MCP_API_TOKEN"):
+            base.model_copy(update={"mcp_enabled": True, "mcp_api_token": "   "}).validate_startup()
+        base.model_copy(update={"mcp_enabled": False, "mcp_api_token": ""}).validate_startup()
         with pytest.raises(RuntimeError, match="LANGFUSE_BASE_URL"):
             base.model_copy(
                 update={"langfuse_public_key": "pk-test", "langfuse_base_url": "bad-url"}
             ).validate_startup()
 
-        prod = OpsSettings(
-            _env_file=None,
-            app_env="production",
-            default_user_id="",
-            internal_api_token="prod-internal-secret",
-            litellm_master_key="prod-litellm-secret",
-            mcp_enabled=False,
-            ops_db_dsn="postgresql://ops_api_rw:Str0ngOps99@db.prod.internal:5432/ops_flow",
-            redis_lock_url="redis://:Str0ngRedis99@redis.prod.internal:6379/0",
-        )
+        # APP_ENV=production allows default dev settings without blocking startup
+        prod = OpsSettings(_env_file=None, app_env="production", mcp_enabled=True)
         prod.validate_startup()
-        with pytest.raises(RuntimeError, match="OPS_DB_DSN"):
-            prod.model_copy(
-                update={"ops_db_dsn": "postgresql://ops_api_rw:ops_rw_pass@postgres:5432/ops_flow"}
-            ).validate_startup()
+        with pytest.raises(RuntimeError, match="INTERNAL_API_TOKEN"):
+            prod.model_copy(update={"internal_api_token": ""}).validate_startup()
+        with pytest.raises(RuntimeError, match="MCP_API_TOKEN"):
+            prod.model_copy(update={"mcp_api_token": "   "}).validate_startup()
 
     def test_worker_retrieval_relay_migration_and_mcp_fail_closed(self) -> None:
-        worker = KnowledgeWorkerSettings(
-            _env_file=None,
-            app_env="production",
-            litellm_master_key="prod-litellm",
-            knowledge_db_dsn="postgresql://knowledge_rw:Str0ngKnow99@db.prod.internal:5432/ops_flow",
-            rabbitmq_url="amqps://ops_flow:Str0ngMq99@mq.prod.internal:5671/ops_flow",
-        )
+        # APP_ENV=production allows default settings across all services
+        worker = KnowledgeWorkerSettings(_env_file=None, app_env="production")
         validate_worker_settings(worker)
         with pytest.raises(RuntimeError, match="CHUNK_OVERLAP"):
             validate_worker_settings(
                 KnowledgeWorkerSettings(_env_file=None, app_env="local", max_chunk_chars=100, chunk_overlap=100)
             )
+        for bad_rmq in ("", "http://rabbitmq:5672/ops_flow", "amqp:///ops_flow", "amqp://bad host:5672/ops_flow"):
+            with pytest.raises(RuntimeError, match="RABBITMQ_URL"):
+                validate_worker_settings(
+                    KnowledgeWorkerSettings(_env_file=None, app_env="production", rabbitmq_url=bad_rmq)
+                )
+        with pytest.raises(RuntimeError, match="KNOWLEDGE_DB_DSN"):
+            validate_worker_settings(
+                KnowledgeWorkerSettings(_env_file=None, app_env="production", knowledge_db_dsn="mysql://u:p@db/k")
+            )
 
-        retrieval = RetrievalSettings(
-            _env_file=None,
-            app_env="production",
-            allow_eval_search_mode=False,
-            internal_api_token="prod-internal",
-            litellm_master_key="prod-litellm",
-            knowledge_db_dsn="postgresql://knowledge_rw:Str0ngKnow99@db.prod.internal:5432/ops_flow",
-        )
+        retrieval = RetrievalSettings(_env_file=None, app_env="production", allow_eval_search_mode=True)
         validate_retrieval_settings(retrieval)
         with pytest.raises(RuntimeError, match="RERANK_TOP_K"):
             validate_retrieval_settings(RetrievalSettings(_env_file=None, app_env="local", rerank_top_k=30))
+        with pytest.raises(RuntimeError, match="INTERNAL_API_TOKEN"):
+            validate_retrieval_settings(
+                RetrievalSettings(_env_file=None, app_env="production", internal_api_token="   ")
+            )
+        with pytest.raises(RuntimeError, match="KNOWLEDGE_DB_DSN"):
+            validate_retrieval_settings(RetrievalSettings(_env_file=None, app_env="production", knowledge_db_dsn="   "))
 
-        relay = RelaySettings(
-            _env_file=None,
-            app_env="production",
-            ops_db_dsn="postgresql://ops_api_rw:Str0ngOps99@db.prod.internal:5432/ops_flow",
-            rabbitmq_url="amqps://ops_flow:Str0ngMq99@mq.prod.internal:5671/ops_flow",
-        )
+        relay = RelaySettings(_env_file=None, app_env="production")
         validate_relay_settings(relay)
         for relay_field, relay_val, relay_pattern in (
+            ("ops_db_dsn", "http://postgres:5432/ops_flow", "OPS_DB_DSN"),
             ("batch_size", 0, "BATCH_SIZE"),
             ("poll_interval_sec", float("nan"), "POLL_INTERVAL_SEC"),
             ("poll_interval_sec", 0.0, "POLL_INTERVAL_SEC"),
             ("backoff_min_sec", -1.0, "BACKOFF_MIN_SEC"),
             ("backoff_max_sec", float("inf"), "BACKOFF_MAX_SEC"),
+            ("rabbitmq_url", "http://rabbitmq:5672", "RABBITMQ_URL"),
         ):
             with pytest.raises(RuntimeError, match=relay_pattern):
                 validate_relay_settings(RelaySettings(_env_file=None, app_env="local", **{relay_field: relay_val}))
@@ -161,23 +369,40 @@ class TestServiceFailClosedMatrix:
             )
 
         mig_prod = _MigrationSettings(_env_file=None, app_env="production")
-        with pytest.raises(RuntimeError, match="MIGRATION_DB_DSN"):
-            validate_migration_dsn(mig_prod, "postgresql://postgres:postgres@postgres:5432/ops_flow")
+        validate_migration_dsn(mig_prod, "postgresql://postgres:postgres@postgres:5432/ops_flow")
+        for bad_dsn in ("", "mysql://postgres:postgres@postgres:3306/ops_flow", "postgresql:///ops_flow"):
+            with pytest.raises(RuntimeError, match="MIGRATION_DB_DSN"):
+                validate_migration_dsn(mig_prod, bad_dsn)
 
         assert MCP_PYTHON.exists(), f"Expected independent ops-mcp venv at {MCP_PYTHON}. Run 'make setup' first."
-        res = subprocess.run(
+        minimal_env = {k: os.environ[k] for k in ("PATH", "HOME", "SYSTEMROOT") if k in os.environ}
+        res_bad_env = subprocess.run(
             [
                 str(MCP_PYTHON),
                 "-c",
                 "from ops_mcp.core.config import McpServerSettings, validate_mcp_settings; validate_mcp_settings(McpServerSettings(_env_file=None))",
             ],
             cwd=str(ROOT_DIR),
-            env={**os.environ, "APP_ENV": "prod"},
+            env={**minimal_env, "APP_ENV": "prod"},
             capture_output=True,
             text=True,
             check=False,
         )
-        assert res.returncode != 0
+        assert res_bad_env.returncode != 0
+
+        res_prod_ok = subprocess.run(
+            [
+                str(MCP_PYTHON),
+                "-c",
+                "from ops_mcp.core.config import McpServerSettings, validate_mcp_settings; validate_mcp_settings(McpServerSettings(_env_file=None))",
+            ],
+            cwd=str(ROOT_DIR),
+            env={**minimal_env, "APP_ENV": "production"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res_prod_ok.returncode == 0, res_prod_ok.stderr
 
 
 class TestRuntimeContractsComposeAndStaticHygiene:

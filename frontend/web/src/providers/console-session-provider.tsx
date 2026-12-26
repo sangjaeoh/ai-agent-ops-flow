@@ -47,7 +47,6 @@ export interface ConsoleSessionContextValue {
   bootstrapError: unknown;
   currentUser: CurrentUser | null;
   activeUserKey: string;
-  switchingEnabled: boolean;
   isOperator: boolean;
   users: UserDirectoryItem[];
   departments: DepartmentItem[];
@@ -112,7 +111,6 @@ export function ConsoleSessionProvider({ children }: { children: React.ReactNode
   const switchingInFlightRef = React.useRef(false);
 
   const activeUserKey = currentUser?.user_key ?? "";
-  const switchingEnabled = currentUser ? Boolean(currentUser.switching_enabled) : true;
   const isOperator = currentUser?.actor_role === "OPERATOR";
 
   React.useEffect(() => {
@@ -190,9 +188,7 @@ export function ConsoleSessionProvider({ children }: { children: React.ReactNode
   const directoryReady = bootstrapStatus === "ready" && Boolean(activeUserKey);
 
   const departmentsQuery = useQuery(departmentsQueryOptions(activeUserKey, directoryReady));
-  const usersQuery = useQuery(
-    usersListQueryOptions(activeUserKey, directoryReady && switchingEnabled),
-  );
+  const usersQuery = useQuery(usersListQueryOptions(activeUserKey, directoryReady));
 
   const pendingHitlStorageKey = React.useCallback(
     (threadId: string) =>
@@ -378,7 +374,6 @@ export function ConsoleSessionProvider({ children }: { children: React.ReactNode
       bootstrapError,
       currentUser,
       activeUserKey,
-      switchingEnabled,
       isOperator,
       users: usersQuery.data ?? [],
       departments: departmentsQuery.data ?? [],
@@ -408,7 +403,6 @@ export function ConsoleSessionProvider({ children }: { children: React.ReactNode
       bootstrapError,
       currentUser,
       activeUserKey,
-      switchingEnabled,
       isOperator,
       usersQuery.data,
       departmentsQuery.data,
