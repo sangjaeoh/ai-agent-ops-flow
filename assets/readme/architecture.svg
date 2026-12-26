@@ -1,0 +1,193 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 680" width="1200" height="680" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">ai-agent-ops-flow 시스템 아키텍처</title>
+  <desc id="arch-desc">Web, MCP, Ops, Knowledge, Infrastructure, AI Gateway 및 외부 연동을 응집된 계층 구조로 정리한 12컨테이너 아키텍처</desc>
+
+  <defs>
+    <marker id="arr-ink" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#78716c"/>
+    </marker>
+    <marker id="arr-rust" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#9a5b38"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas: crisp warm-white editorial card -->
+  <rect x="1" y="1" width="1198" height="678" rx="14" fill="#ffffff" stroke="#e4e4e7" stroke-width="1.5"/>
+
+  <!-- Header & Legend -->
+  <text x="36" y="40" font-family="-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" font-size="18.5" font-weight="700" fill="#18181b">System Architecture</text>
+  <text x="232" y="40" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" fill="#71717a">12 Containers</text>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" font-size="12" fill="#52525b">
+    <line x1="874" y1="35" x2="910" y2="35" stroke="#475569" stroke-width="1.6" marker-end="url(#arr-ink)"/>
+    <text x="920" y="39">실시간 요청</text>
+    <line x1="1006" y1="35" x2="1042" y2="35" stroke="#78716c" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arr-muted)"/>
+    <text x="1052" y="39">비동기 · 외부 호출</text>
+  </g>
+  <line x1="36" y1="56" x2="1164" y2="56" stroke="#f4f4f5" stroke-width="1.5"/>
+
+  <!-- ==================== TIER 1: CLIENT & WEB (CENTER-ALIGNED OVER OPS) ==================== -->
+  <!-- Client -->
+  <rect x="64" y="78" width="192" height="66" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="160" y="107" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" font-size="15" font-weight="700" fill="#18181b">Browser</text>
+  <text x="160" y="127" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" font-size="12" fill="#64748b">웹 콘솔</text>
+
+  <!-- Web Zone (Muted Steel Gray) -->
+  <rect x="336" y="70" width="364" height="82" rx="12" fill="#f5f7f9" stroke="#cbd5e1" stroke-width="1.4"/>
+  <text x="352" y="89" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#475569">WEB</text>
+  <rect x="352" y="97" width="332" height="44" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.4"/>
+  <text x="518" y="116" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700" fill="#1e293b">web :3000</text>
+  <text x="518" y="133" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" font-size="12" fill="#475569">Next.js 16 · React</text>
+
+  <!-- ==================== TIER 2: 3 COHESIVE APPLICATION ZONES ==================== -->
+  <!-- Left Wing: MCP (Muted Warm Sand) -->
+  <rect x="36" y="194" width="248" height="190" rx="12" fill="#f9f6f0" stroke="#d8ccb8" stroke-width="1.4"/>
+  <text x="52" y="215" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#7c5e34">MCP</text>
+  <rect x="52" y="246" width="216" height="90" rx="9" fill="#ffffff" stroke="#c4ae8c" stroke-width="1.4"/>
+  <text x="160" y="284" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5" font-weight="700" fill="#292524">ops-mcp :8001</text>
+  <text x="160" y="307" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" font-size="12.5" fill="#7c5e34">FastMCP · Standalone</text>
+
+  <!-- Center Spine: OPS (Muted Slate Blue) -->
+  <rect x="336" y="194" width="364" height="190" rx="12" fill="#f3f6fa" stroke="#c3d0e0" stroke-width="1.4"/>
+  <text x="352" y="215" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#355273">OPS</text>
+
+  <rect x="352" y="229" width="332" height="62" rx="9" fill="#ffffff" stroke="#8da6c2" stroke-width="1.4"/>
+  <text x="518" y="255" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5" font-weight="700" fill="#1e293b">ops-api :8000</text>
+  <text x="518" y="276" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" font-size="12.5" fill="#355273">FastAPI · LangGraph</text>
+
+  <rect x="352" y="307" width="332" height="62" rx="9" fill="#ffffff" stroke="#8da6c2" stroke-width="1.4"/>
+  <text x="518" y="333" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700" fill="#1e293b">outbox-publisher</text>
+  <text x="518" y="354" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" font-size="12.5" fill="#355273">Python · Outbox Worker</text>
+
+  <!-- Right Wing: KNOWLEDGE (Muted Sage Green) -->
+  <rect x="752" y="194" width="412" height="190" rx="12" fill="#f3f7f4" stroke="#bfd4c6" stroke-width="1.4"/>
+  <text x="768" y="215" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#335c45">KNOWLEDGE</text>
+
+  <rect x="768" y="229" width="380" height="62" rx="9" fill="#ffffff" stroke="#8db39c" stroke-width="1.4"/>
+  <text x="958" y="255" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5" font-weight="700" fill="#1e293b">knowledge-api :8002</text>
+  <text x="958" y="276" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" font-size="12.5" fill="#335c45">FastAPI · Hybrid RAG</text>
+
+  <rect x="768" y="307" width="380" height="62" rx="9" fill="#ffffff" stroke="#8db39c" stroke-width="1.4"/>
+  <text x="958" y="333" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700" fill="#1e293b">index-worker</text>
+  <text x="958" y="354" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" font-size="12.5" fill="#335c45">Kiwi · Embedding Worker</text>
+
+  <!-- ==================== TIER 3: COHESIVE INFRASTRUCTURE & AI BAND ==================== -->
+  <!-- Left: Webhook Target (Directly under MCP — zero outer wrap!) -->
+  <rect x="52" y="486" width="216" height="74" rx="10" fill="#ffffff" stroke="#a8a29e" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="160" y="518" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" font-size="14" font-weight="700" fill="#292524">Webhook Target</text>
+  <text x="160" y="539" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" font-size="12" fill="#78716c">External HTTP</text>
+
+  <!-- Center: DATA & QUEUE (Warm Stone Neutral, x=298..752 — sits right under Ops & bridges MCP and Knowledge!) -->
+  <rect x="298" y="454" width="454" height="126" rx="12" fill="#f5f5f3" stroke="#d4d4d0" stroke-width="1.4"/>
+  <text x="314" y="474" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#57534e">DATA &amp; QUEUE</text>
+
+  <!-- Postgres (Left of Data & Queue — right next to MCP & under Ops) -->
+  <rect x="312" y="486" width="144" height="80" rx="8" fill="#ffffff" stroke="#a8a29e" stroke-width="1.4"/>
+  <text x="384" y="519" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700" fill="#1c1917">postgres :5432</text>
+  <text x="384" y="542" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" font-size="11.5" fill="#57534e">PostgreSQL 17</text>
+  <text x="384" y="557" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#78716c">pgvector</text>
+
+  <!-- RabbitMQ (Center of Data & Queue — right between outbox-publisher and index-worker!) -->
+  <rect x="468" y="486" width="142" height="80" rx="8" fill="#ffffff" stroke="#c89f85" stroke-width="1.4"/>
+  <text x="539" y="520" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700" fill="#1c1917">rabbitmq :5672</text>
+  <text x="539" y="544" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" font-size="12" fill="#9a5b38">RabbitMQ 3.13</text>
+
+  <!-- Redis (Right of Data & Queue — immediately adjacent to LiteLLM!) -->
+  <rect x="622" y="486" width="116" height="80" rx="8" fill="#ffffff" stroke="#a8a29e" stroke-width="1.4"/>
+  <text x="680" y="520" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700" fill="#1c1917">redis :6379</text>
+  <text x="680" y="544" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" font-size="12" fill="#57534e">Redis 7.4</text>
+
+  <!-- Right: AI GATEWAY & LOCAL ML (Muted Plum-Gray, x=782..1164 — directly under Knowledge!) -->
+  <rect x="782" y="454" width="382" height="126" rx="12" fill="#f6f4f8" stroke="#cfc6d9" stroke-width="1.4"/>
+  <text x="1148" y="474" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#5b4b6e">AI GATEWAY &amp; LOCAL ML</text>
+
+  <!-- LiteLLM (Left of AI Gateway — right next to Redis!) -->
+  <rect x="798" y="486" width="154" height="80" rx="8" fill="#ffffff" stroke="#a898ba" stroke-width="1.4"/>
+  <text x="875" y="520" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700" fill="#1e1b24">litellm :4000</text>
+  <text x="875" y="544" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" font-size="12" fill="#5b4b6e">LiteLLM</text>
+
+  <!-- Infinity (Right of AI Gateway) -->
+  <rect x="984" y="486" width="164" height="80" rx="8" fill="#ffffff" stroke="#a898ba" stroke-width="1.4"/>
+  <text x="1066" y="514" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700" fill="#1e1b24">infinity :7997</text>
+  <text x="1066" y="536" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" font-size="11.5" fill="#5b4b6e">ONNX Runtime</text>
+  <text x="1066" y="553" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" fill="#716582">bge-m3 · reranker</text>
+
+  <!-- ==================== TIER 4: EXTERNAL LLM (DIRECTLY UNDER LITELLM) ==================== -->
+  <rect x="782" y="608" width="192" height="50" rx="9" fill="#ffffff" stroke="#a8a29e" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="878" y="630" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" font-size="13.5" font-weight="700" fill="#292524">Gemini API</text>
+  <text x="878" y="647" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif" font-size="11.5" fill="#78716c">Google Gemini</text>
+
+  <!-- ==================== CLEAN, SHORT, COHESIVE CONNECTORS ==================== -->
+  <!-- Browser -> Web -->
+  <line x1="256" y1="111" x2="332" y2="111" stroke="#475569" stroke-width="1.7" marker-end="url(#arr-ink)"/>
+  <rect x="262" y="90" width="66" height="16" rx="3" fill="#ffffff"/>
+  <text x="295" y="102" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" fill="#475569">HTTP/SSE</text>
+
+  <!-- Web -> Ops API -->
+  <line x1="518" y1="141" x2="518" y2="225" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-ink)"/>
+  <rect x="476" y="162" width="84" height="18" rx="4" fill="#ffffff"/>
+  <text x="518" y="175" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600" fill="#475569">HTTP / SSE</text>
+
+  <!-- ops-api -> ops-mcp -->
+  <line x1="352" y1="264" x2="272" y2="264" stroke="#475569" stroke-width="1.7" marker-end="url(#arr-ink)"/>
+  <rect x="294" y="244" width="36" height="16" rx="3" fill="#ffffff"/>
+  <text x="312" y="256" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="600" fill="#475569">MCP</text>
+
+  <!-- ops-api -> knowledge-api -->
+  <line x1="684" y1="260" x2="764" y2="260" stroke="#475569" stroke-width="1.7" marker-end="url(#arr-ink)"/>
+  <rect x="706" y="240" width="36" height="16" rx="3" fill="#ffffff"/>
+  <text x="724" y="252" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="600" fill="#475569">HTTP</text>
+
+  <!-- MCP -> Webhook Target (SHORT straight vertical drop!) -->
+  <line x1="160" y1="336" x2="160" y2="482" stroke="#78716c" stroke-width="1.7" stroke-dasharray="5 4" marker-end="url(#arr-muted)"/>
+  <rect x="122" y="410" width="76" height="17" rx="3" fill="#ffffff"/>
+  <text x="160" y="422" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="600" fill="#7c5e34">HTTP POST</text>
+
+  <!-- MCP -> Postgres (enters LEFT edge of Postgres cleanly, zero collision with DATA & QUEUE header!) -->
+  <path d="M 224 336 L 224 440 L 284 440 L 284 526 L 308 526" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr-ink)"/>
+
+  <!-- Ops -> Postgres (enters right side of Postgres at x=420, clear of DATA & QUEUE header!) -->
+  <line x1="420" y1="384" x2="420" y2="482" stroke="#475569" stroke-width="1.6" marker-end="url(#arr-ink)"/>
+  <rect x="402" y="416" width="36" height="16" rx="3" fill="#ffffff"/>
+  <text x="420" y="428" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" fill="#475569">SQL</text>
+
+  <!-- outbox-publisher -> RabbitMQ (SHORT straight dashed drop!) -->
+  <line x1="518" y1="369" x2="518" y2="482" stroke="#9a5b38" stroke-width="1.7" stroke-dasharray="5 4" marker-end="url(#arr-rust)"/>
+  <rect x="488" y="416" width="60" height="16" rx="3" fill="#ffffff"/>
+  <text x="518" y="428" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="600" fill="#9a5b38">publish</text>
+
+  <!-- RabbitMQ -> index-worker (SHORT tight bridge across to Knowledge!) -->
+  <path d="M 564 486 L 564 438 L 814 438 L 814 373" fill="none" stroke="#9a5b38" stroke-width="1.7" stroke-dasharray="5 4" marker-end="url(#arr-rust)"/>
+  <rect x="580" y="428" width="60" height="16" rx="3" fill="#ffffff"/>
+  <text x="610" y="440" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="600" fill="#9a5b38">consume</text>
+
+  <!-- Ops -> Redis (SHORT straight drop at x=664) -->
+  <line x1="664" y1="384" x2="664" y2="482" stroke="#475569" stroke-width="1.6" marker-end="url(#arr-ink)"/>
+
+  <!-- Ops -> LiteLLM (dedicated track y=400 -> x=846, never overlaps Knowledge -> Postgres!) -->
+  <path d="M 684 384 L 684 400 L 846 400 L 846 482" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr-ink)"/>
+
+  <!-- Knowledge -> LiteLLM (SHORT straight drop at x=898!) -->
+  <line x1="898" y1="384" x2="898" y2="482" stroke="#475569" stroke-width="1.6" marker-end="url(#arr-ink)"/>
+  <rect x="850" y="424" width="102" height="16" rx="3" fill="#ffffff"/>
+  <text x="901" y="436" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" fill="#335c45">embed · rerank</text>
+
+  <!-- Knowledge -> Postgres (dedicated track y=414 -> vertical gutter x=767 -> bottom y=596 -> Postgres) -->
+  <path d="M 964 384 L 964 414 L 767 414 L 767 596 L 384 596 L 384 570" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr-ink)"/>
+  <rect x="498" y="587" width="122" height="17" rx="3" fill="#ffffff"/>
+  <text x="559" y="599" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" fill="#335c45">vector · lexical</text>
+
+  <!-- LiteLLM -> Redis (TINY direct horizontal hop!) -->
+  <line x1="798" y1="526" x2="742" y2="526" stroke="#475569" stroke-width="1.6" marker-end="url(#arr-ink)"/>
+
+  <!-- LiteLLM -> Infinity (TINY direct horizontal hop!) -->
+  <line x1="952" y1="526" x2="980" y2="526" stroke="#475569" stroke-width="1.7" marker-end="url(#arr-ink)"/>
+
+  <!-- LiteLLM -> Gemini API (SHORT straight dashed drop!) -->
+  <line x1="878" y1="566" x2="878" y2="604" stroke="#78716c" stroke-width="1.7" stroke-dasharray="5 4" marker-end="url(#arr-muted)"/>
+  <rect x="886" y="582" width="32" height="15" rx="3" fill="#ffffff"/>
+  <text x="902" y="593" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="600" fill="#5b4b6e">LLM</text>
+</svg>
